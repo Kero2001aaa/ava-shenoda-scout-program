@@ -9,7 +9,7 @@ var logEdit = /* @__PURE__ */ __name(async (env, rec) => {
     list.push({
       id: Date.now() * 1e3 + Math.floor(Math.random() * 1e3),
       ts: (/* @__PURE__ */ new Date()).toISOString(),
-      who: String(rec.who || "\u0623\u062F\u0645\u0646").slice(0, 40),
+      who: String(rec.who || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40),
       what: String(rec.what || "").slice(0, 60),
       target: String(rec.target || "").slice(0, 120),
       field: String(rec.field || "").slice(0, 40),
@@ -70,7 +70,7 @@ var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
   const mem = o.memberId ? await env.DB.prepare("SELECT id, name, sector, req, paid FROM members WHERE id = ?").bind(o.memberId).first() : await resolveMember(env, o.key, o.name);
   const { seq, receipt } = await nextReceipt(env);
   const ts = o.ts || (/* @__PURE__ */ new Date()).toISOString();
-  const actor = String(o.actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+  const actor = String(o.actor || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
   const way = String(o.way || "Cash").slice(0, 20);
   const who = mem ? mem.name : String(o.name || "");
   const note = String(o.note || "\u062F\u0641\u0639\u0629 " + who).slice(0, 120);
@@ -100,7 +100,7 @@ var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
 var voidPayment = /* @__PURE__ */ __name(async (env, receipt, actor) => {
   const p0 = await env.DB.prepare("SELECT * FROM rel_payment WHERE receipt = ?").bind(String(receipt || "")).first();
   if (!p0) return { error: "\u0627\u0644\u0625\u064A\u0635\u0627\u0644 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", code: 404 };
-  const who = String(actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+  const who = String(actor || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
   if (p0.voided) return { ok: true, already: true, receipt, id: p0.id };
   const ts = (/* @__PURE__ */ new Date()).toISOString();
   const stmts = [
@@ -152,7 +152,7 @@ var purgeVoid = /* @__PURE__ */ __name(async (env, receipt0, actor) => {
     await env.SCOUT_KV.put("cash", JSON.stringify(books));
   } catch (e) {
   }
-  const who = String(actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+  const who = String(actor || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
   const ts1 = (/* @__PURE__ */ new Date()).toISOString();
   await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(ts1, who, "\u0645\u0633\u062D \u062D\u0631\u0643\u0629 \u0645\u0644\u063A\u064A\u0629", p0.member_id || null, `\u0625\u064A\u0635\u0627\u0644 ${receipt} \xB7 ${p0.amount} \u062C.\u0645 \xB7 \u0627\u062A\u0634\u0627\u0644 ${cn ? cn.n : 0} \u0642\u064A\u062F \u062E\u0632\u0646\u0629`).run();
   await logEdit(env, { who, what: "\u0645\u0633\u062D \u062D\u0631\u0643\u0629 \u0645\u0644\u063A\u064A\u0629", target: receipt, field: "\u0627\u0644\u0645\u0628\u0644\u063A", before: String(p0.amount), after: "\u0627\u062A\u0645\u0633\u062D\u062A \u0646\u0647\u0627\u0626\u064A\u064B\u0627" });
@@ -268,7 +268,7 @@ var applyMemberEdit = /* @__PURE__ */ __name(async (env, sess, ids, patch, actor
     }
   }
   const out = { ok: true, dry: !!dry, updated: 0, scanned: 0, changed: [] };
-  const who = String(actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+  const who = String(actor || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
   for (const id0 of ids) {
     const id = Number(id0);
     if (!id) continue;
@@ -825,7 +825,7 @@ var index_default = {
           return json(out);
         }
         const b = await req.json().catch(() => ({}));
-        const who = String(b.actor || sess.name || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        const who = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
         const nowTs = /* @__PURE__ */ __name(() => (/* @__PURE__ */ new Date()).toISOString(), "nowTs");
         if (b.op === "add") {
           const name = String(b.name || "").trim().slice(0, 40);
@@ -1035,7 +1035,7 @@ var index_default = {
         const id = parseInt(body.id || 0, 10);
         const amount = Number(body.amount || 0);
         const way = String(body.way || "Cash").slice(0, 20);
-        const actor = String(body.actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        const actor = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
         if (!id || !(amount > 0)) return bad("\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
         const m = await env.DB.prepare("SELECT * FROM members WHERE id = ?").bind(id).first();
         if (!m) return bad("\u0627\u0644\u0639\u0636\u0648 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
@@ -1191,7 +1191,7 @@ var index_default = {
         ids = ids.map(Number).filter(Boolean);
         if (!ids.length) return bad("\u0645\u062D\u062A\u0627\u062C \u062A\u062D\u062F\u062F \u0641\u0631\u062F \u0648\u0627\u062D\u062F \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644");
         if (ids.length > 200) return bad("\u0627\u0644\u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u062C\u0645\u0627\u0639\u064A \u0623\u0642\u0635\u0649 \u0662\u0660\u0660 \u0641\u0631\u062F \u0641\u064A \u0627\u0644\u0645\u0631\u0629");
-        const res = await applyMemberEdit(env, sess, ids, b.patch || {}, String(b.actor || sess.name || "\u0623\u062F\u0645\u0646"), !!b.dry);
+        const res = await applyMemberEdit(env, sess, ids, b.patch || {}, String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645"), !!b.dry);
         if (res.error) return bad(res.error, res.code || 400);
         return json(res);
       }
@@ -1207,7 +1207,7 @@ var index_default = {
       }
       if (p === "/api/member" && req.method === "POST") {
         const b = await req.json().catch(() => ({}));
-        const actor = String(b.actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        const actor = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
         const admin = sess.kind === "master" || (sess.perms || {}).accounts === "edit" && (sess.perms || {}).edit === "edit";
         if (!admin) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0639\u0645\u0644\u064A\u0629 \u062F\u064A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", code: 403 }, 403);
         if (b.op === "reset_sheet_paid") {
@@ -1226,7 +1226,7 @@ var index_default = {
       }
       if (p === "/api/pay2" && req.method === "POST") {
         const b = await req.json().catch(() => ({}));
-        const actor = String(b.actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        const actor = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
         if (b.purge) {
           if (!isAdminMoney(sess)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0633\u062D \u062D\u0631\u0643\u0629 \u0645\u0644\u063A\u064A\u0629 \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", code: 403 }, 403);
           const res2 = await purgeVoid(env, String(b.purge), actor);
@@ -1282,7 +1282,7 @@ var index_default = {
           }
         } catch (e) {
         }
-        const who = String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        const who = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
         const dev = String(b.device || "").slice(0, 60);
         const raw = await env.SCOUT_KV.get("logins");
         const arr = raw ? JSON.parse(raw) : [];
@@ -1322,7 +1322,7 @@ var index_default = {
         const ledger = rawL ? JSON.parse(rawL) : [];
         ledger.push({ key, amount: 0, way: on ? "\u0627\u0634\u062A\u0631\u0627\u0643 \u0633\u0646\u0648\u064A: \u0627\u062A\u0633\u062F\u062F" : "\u0627\u0634\u062A\u0631\u0627\u0643 \u0633\u0646\u0648\u064A: \u0627\u062A\u0644\u063A\u0649", actor: "\u0623\u062F\u0645\u0646", name, ts: (/* @__PURE__ */ new Date()).toISOString(), receipt: "\u0627\u0634\u062A\u0631\u0627\u0643" });
         await env.SCOUT_KV.put("ledger", JSON.stringify(ledger));
-        await logEdit(env, { who: b.who || b.actor || "\u0623\u062F\u0645\u0646", what: on ? "\u062A\u0633\u062F\u064A\u062F \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A" : "\u0625\u0644\u063A\u0627\u0621 \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A", target: name || key, field: "\u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A", before: on ? "\u0644\u0633\u0647" : "\u0645\u0633\u062F\u062F", after: on ? "\u0645\u0633\u062F\u062F" : "\u0644\u0633\u0647" });
+        await logEdit(env, { who: sess.name, what: on ? "\u062A\u0633\u062F\u064A\u062F \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A" : "\u0625\u0644\u063A\u0627\u0621 \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A", target: name || key, field: "\u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A", before: on ? "\u0644\u0633\u0647" : "\u0645\u0633\u062F\u062F", after: on ? "\u0645\u0633\u062F\u062F" : "\u0644\u0633\u0647" });
         return json({ ok: true, count: Object.keys(subs).length });
       }
       if (p === "/api/store") {
@@ -1340,7 +1340,7 @@ var index_default = {
         const b = await req.json().catch(() => ({}));
         const op = String(b.op || "");
         const ts = (/* @__PURE__ */ new Date()).toISOString();
-        const who = String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        const who = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
         if (op === "item.add") {
           if (!b.name) return bad("\u0627\u0633\u0645 \u0627\u0644\u0635\u0646\u0641 \u0646\u0627\u0642\u0635");
           await env.DB.prepare("INSERT INTO lk_item(name, qty, type) VALUES(?,?,?)").bind(String(b.name).slice(0, 60), Number(b.qty || 0), b.type === "\u0645\u0633\u062A\u0647\u0644\u0643" ? "\u0645\u0633\u062A\u0647\u0644\u0643" : "\u0628\u064A\u0631\u062C\u0639").run();
@@ -1411,9 +1411,9 @@ var index_default = {
         if (!op || !keys.length) return bad("\u0645\u0641\u064A\u0634 \u0646\u0627\u0633 \u0645\u062E\u062A\u0627\u0631\u0629");
         const raw = await env.SCOUT_KV.get("year_moves");
         const moves = raw ? JSON.parse(raw) : [];
-        moves.push({ id: Date.now(), op, keys, to, ts: (/* @__PURE__ */ new Date()).toISOString(), by: String(b.by || "\u0623\u062F\u0645\u0646").slice(0, 40) });
+        moves.push({ id: Date.now(), op, keys, to, ts: (/* @__PURE__ */ new Date()).toISOString(), by: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40) });
         await env.SCOUT_KV.put("year_moves", JSON.stringify(moves));
-        await logEdit(env, { who: b.by, what: "\u062D\u0631\u0643\u0629 \u0646\u0647\u0627\u064A\u0629 \u0633\u0646\u0629: " + op, target: n2(keys.length) + " \u0641\u0631\u062F", field: "\u0627\u0644\u0645\u0631\u062D\u0644\u0629/\u0627\u0644\u0642\u0637\u0627\u0639", before: "", after: to });
+        await logEdit(env, { who: sess.name, what: "\u062D\u0631\u0643\u0629 \u0646\u0647\u0627\u064A\u0629 \u0633\u0646\u0629: " + op, target: n2(keys.length) + " \u0641\u0631\u062F", field: "\u0627\u0644\u0645\u0631\u062D\u0644\u0629/\u0627\u0644\u0642\u0637\u0627\u0639", before: "", after: to });
         return json({ ok: true, count: keys.length, moves });
       }
       if (p === "/api/freeze") {
@@ -1424,7 +1424,7 @@ var index_default = {
         if (b.op === "add") {
           if (!b.target) return bad("\u0627\u062E\u062A\u0627\u0631 \u0627\u0644\u062D\u0627\u062C\u0629 \u0627\u0644\u0644\u064A \u062A\u062A\u062C\u0645\u062F");
           if (list.some((f) => f.kind === b.kind && f.target === b.target)) return bad("\u0645\u062A\u062C\u0645\u062F\u0629 \u0623\u0635\u0644\u0627\u064B");
-          list.push({ id: Date.now(), kind: String(b.kind || "").slice(0, 30), target: String(b.target).slice(0, 80), label: String(b.label || b.target).slice(0, 100), note: String(b.note || "").slice(0, 160), who: String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
+          list.push({ id: Date.now(), kind: String(b.kind || "").slice(0, 30), target: String(b.target).slice(0, 80), label: String(b.label || b.target).slice(0, 100), note: String(b.note || "").slice(0, 160), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
         } else if (b.op === "remove") {
           const i2 = list.findIndex((f) => f.id === Number(b.id));
           if (i2 < 0) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
@@ -1436,7 +1436,7 @@ var index_default = {
           const kind = String(b.kind || "person").slice(0, 30);
           const batch = "bz" + Date.now();
           const ts = (/* @__PURE__ */ new Date()).toISOString();
-          const who = String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40);
+          const who = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
           const filter = String(b.filter || "").slice(0, 200);
           const note = String(b.note || "").slice(0, 160);
           let added = 0;
@@ -1458,11 +1458,11 @@ var index_default = {
           list.length = 0;
           kept.forEach((f) => list.push(f));
           await env.SCOUT_KV.put("freezes", JSON.stringify(list));
-          await logEdit(env, { who: b.who, what: "\u0641\u0643 \u062F\u0641\u0639\u0629 \u062A\u062C\u0645\u064A\u062F", target: batch, field: "\u0639\u062F\u062F \u0627\u0644\u0623\u0641\u0631\u0627\u062F", before: removed + " \u0645\u062A\u062C\u0645\u0651\u062F", after: "\u0645\u0641\u062A\u0648\u062D" });
+          await logEdit(env, { who: sess.name, what: "\u0641\u0643 \u062F\u0641\u0639\u0629 \u062A\u062C\u0645\u064A\u062F", target: batch, field: "\u0639\u062F\u062F \u0627\u0644\u0623\u0641\u0631\u0627\u062F", before: removed + " \u0645\u062A\u062C\u0645\u0651\u062F", after: "\u0645\u0641\u062A\u0648\u062D" });
           return json({ ok: true, removed, freezes: list });
         } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
         await env.SCOUT_KV.put("freezes", JSON.stringify(list));
-        await logEdit(env, { who: b.who, what: b.op === "remove" ? "\u0641\u0643 \u062A\u062C\u0645\u064A\u062F" : "\u062A\u062C\u0645\u064A\u062F", target: b.label || b.target || "", field: b.kind || "", before: b.op === "remove" ? "\u0645\u062A\u062C\u0645\u0651\u062F" : "\u0645\u0641\u062A\u0648\u062D", after: b.op === "remove" ? "\u0645\u0641\u062A\u0648\u062D" : "\u0645\u062A\u062C\u0645\u0651\u062F" });
+        await logEdit(env, { who: sess.name, what: b.op === "remove" ? "\u0641\u0643 \u062A\u062C\u0645\u064A\u062F" : "\u062A\u062C\u0645\u064A\u062F", target: b.label || b.target || "", field: b.kind || "", before: b.op === "remove" ? "\u0645\u062A\u062C\u0645\u0651\u062F" : "\u0645\u0641\u062A\u0648\u062D", after: b.op === "remove" ? "\u0645\u0641\u062A\u0648\u062D" : "\u0645\u062A\u062C\u0645\u0651\u062F" });
         return json({ ok: true, freezes: list });
       }
       if (p === "/api/act") {
@@ -1614,9 +1614,9 @@ var index_default = {
           }
           if (!fields.length) return bad("\u0645\u0641\u064A\u0634 \u062D\u0642\u0648\u0644 {{...}} \u0641\u064A \u0627\u0644\u0642\u0627\u0644\u0628 \u2014 \u062D\u0637 \u062D\u0642\u0648\u0644 \u0632\u064A {{\u0627\u0644\u0627\u0633\u0645}} \u062C\u0648\u0647 \u0627\u0644\u0645\u0644\u0641");
           await env.SCOUT_KV.put("tpl:" + id, b64);
-          meta.push({ id, name, kind: ext, size: Math.round(b64.length * 0.75), fields, who: String(body.who || "\u0623\u062F\u0645\u0646").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
+          meta.push({ id, name, kind: ext, size: Math.round(b64.length * 0.75), fields, who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
           await env.SCOUT_KV.put("tpl_meta", JSON.stringify(meta));
-          await logEdit(env, { who: body.who, what: "\u0631\u0641\u0639 \u0642\u0627\u0644\u0628", target: name, field: "\u062D\u0642\u0648\u0644", before: "", after: fields.length + " \u062D\u0642\u0644" });
+          await logEdit(env, { who: sess.name, what: "\u0631\u0641\u0639 \u0642\u0627\u0644\u0628", target: name, field: "\u062D\u0642\u0648\u0644", before: "", after: fields.length + " \u062D\u0642\u0644" });
           return json({ ok: true, template: meta[meta.length - 1] });
         }
         if (body.op === "del") {
@@ -1625,7 +1625,7 @@ var index_default = {
           if (i2 < 0) return bad("\u0627\u0644\u0642\u0627\u0644\u0628 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
           meta.splice(i2, 1);
           await env.SCOUT_KV.put("tpl_meta", JSON.stringify(meta));
-          await logEdit(env, { who: body.who, what: "\u062D\u0630\u0641 \u0642\u0627\u0644\u0628", target: id, field: "", before: "\u0645\u0648\u062C\u0648\u062F", after: "\u0645\u062D\u0630\u0648\u0641" });
+          await logEdit(env, { who: sess.name, what: "\u062D\u0630\u0641 \u0642\u0627\u0644\u0628", target: id, field: "", before: "\u0645\u0648\u062C\u0648\u062F", after: "\u0645\u062D\u0630\u0648\u0641" });
           return json({ ok: true, templates: meta });
         }
         if (body.op === "fill") {
@@ -1682,7 +1682,7 @@ var index_default = {
           const items = (Array.isArray(b.items) ? b.items : []).slice(0, 5e3).map((it) => ({ key: String(it.key || "").slice(0, 120), field: String(it.field || ""), value: it.value })).filter((it) => it.key && FIELDS.indexOf(it.field) >= 0);
           if (!items.length) return bad("\u0645\u0641\u064A\u0634 \u062A\u063A\u064A\u064A\u0631\u0627\u062A");
           const people = new Set(items.map((i2) => i2.key)).size;
-          const rec = { id: Date.now(), ts: (/* @__PURE__ */ new Date()).toISOString(), who: String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), note: String(b.note || "").slice(0, 160), count: items.length, people, items };
+          const rec = { id: Date.now(), ts: (/* @__PURE__ */ new Date()).toISOString(), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), note: String(b.note || "").slice(0, 160), count: items.length, people, items };
           log.push(rec);
           while (log.length > 60) log.shift();
           await env.SCOUT_KV.put("imports", JSON.stringify(log));
@@ -1696,7 +1696,7 @@ var index_default = {
           const removed = log[i2].count;
           log.splice(i2, 1);
           await env.SCOUT_KV.put("imports", JSON.stringify(log));
-          await logEdit(env, { who: b.who, what: "\u0631\u062C\u0648\u0639 \u0627\u0633\u062A\u064A\u0631\u0627\u062F", target: "\u0627\u0633\u062A\u064A\u0631\u0627\u062F " + id, field: "\u0639\u062F\u062F \u0627\u0644\u062A\u063A\u064A\u064A\u0631\u0627\u062A", before: removed + " \u062A\u063A\u064A\u064A\u0631", after: "0" });
+          await logEdit(env, { who: sess.name, what: "\u0631\u062C\u0648\u0639 \u0627\u0633\u062A\u064A\u0631\u0627\u062F", target: "\u0627\u0633\u062A\u064A\u0631\u0627\u062F " + id, field: "\u0639\u062F\u062F \u0627\u0644\u062A\u063A\u064A\u064A\u0631\u0627\u062A", before: removed + " \u062A\u063A\u064A\u064A\u0631", after: "0" });
           return json({ ok: true, removed });
         }
         return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
@@ -1882,7 +1882,7 @@ var index_default = {
         await ensureBooks();
         if (req.method === "GET") return json({ books: await readBooks(), src: "d1" });
         const b = await req.json().catch(() => ({}));
-        const who = String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        const who = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
         if (b.op === "addbook") {
           const id = "b" + Date.now();
           await env.DB.prepare("INSERT INTO cash_book(id,name,kind,sort) VALUES(?,?,?,?)").bind(id, String(b.name || "\u062E\u0632\u0646\u0629").slice(0, 60), String(b.kind || "\u0639\u0627\u0645").slice(0, 20), 99).run();
@@ -1959,7 +1959,7 @@ var index_default = {
           else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
         }
         await env.SCOUT_KV.put("events", JSON.stringify(list));
-        await logEdit(env, { who: b.who, what: "\u062A\u0639\u062F\u064A\u0644 \u0641\u0639\u0627\u0644\u064A\u0629: " + (b.op || ""), target: b.name || b.id || "", field: b.list || "", before: "", after: "" });
+        await logEdit(env, { who: sess.name, what: "\u062A\u0639\u062F\u064A\u0644 \u0641\u0639\u0627\u0644\u064A\u0629: " + (b.op || ""), target: b.name || b.id || "", field: b.list || "", before: "", after: "" });
         return json({ ok: true, events: list });
       }
       if (p === "/api/settings") {
@@ -1972,7 +1972,7 @@ var index_default = {
           const v = Number(b.value || 0);
           if (!(v >= 0)) return bad("\u0633\u0639\u0631 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
           st.subLog = st.subLog || [];
-          st.subLog.push({ from: st.subPrice, to: v, who: String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
+          st.subLog.push({ from: st.subPrice, to: v, who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
           st.subPrice = v;
         } else if (b.op === "set") {
           const patch = b.patch || {};
@@ -1984,7 +1984,7 @@ var index_default = {
         } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
         try {
           const _p = b.patch || {};
-          for (const _k of Object.keys(_p)) await logEdit(env, { who: b.who, what: b.op === "subPrice" ? "\u062A\u063A\u064A\u064A\u0631 \u0633\u0639\u0631 \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643" : "\u062A\u063A\u064A\u064A\u0631 \u0625\u0639\u062F\u0627\u062F", target: _k, field: _k, before: _oldSt[_k] == null ? "" : JSON.stringify(_oldSt[_k]), after: JSON.stringify(_p[_k]) });
+          for (const _k of Object.keys(_p)) await logEdit(env, { who: sess.name, what: b.op === "subPrice" ? "\u062A\u063A\u064A\u064A\u0631 \u0633\u0639\u0631 \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643" : "\u062A\u063A\u064A\u064A\u0631 \u0625\u0639\u062F\u0627\u062F", target: _k, field: _k, before: _oldSt[_k] == null ? "" : JSON.stringify(_oldSt[_k]), after: JSON.stringify(_p[_k]) });
         } catch (e) {
         }
         await env.SCOUT_KV.put("settings", JSON.stringify(st));
@@ -1997,7 +1997,7 @@ var index_default = {
         }, "readAtt");
         if (req.method === "GET") return json({ att: await readAtt(), src: "d1" });
         const b = await req.json().catch(() => ({}));
-        const who = String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        const who = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
         if (b.op === "mark") {
           const keys = Array.isArray(b.keys) ? b.keys.slice(0, 3e3) : [];
           const ev = String(b.event || "\u0627\u062C\u062A\u0645\u0627\u0639").slice(0, 60);
@@ -2053,11 +2053,11 @@ var index_default = {
         const b = await req.json().catch(() => ({}));
         if (b.op === "add") {
           if (!b.key || !b.name) return bad("\u0646\u0627\u0642\u0635 \u0628\u064A\u0627\u0646\u0627\u062A");
-          list.push({ id: Date.now(), key: String(b.key).slice(0, 120), name: String(b.name).slice(0, 80), year: Number(b.year || (/* @__PURE__ */ new Date()).getFullYear()), who: String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
+          list.push({ id: Date.now(), key: String(b.key).slice(0, 120), name: String(b.name).slice(0, 80), year: Number(b.year || (/* @__PURE__ */ new Date()).getFullYear()), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
         } else if (b.op === "del") list = list.filter((x2) => x2.id !== Number(b.id));
         else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
         await env.SCOUT_KV.put("badges", JSON.stringify(list));
-        await logEdit(env, { who: b.who, what: b.op === "del" ? "\u062D\u0630\u0641 \u0634\u0627\u0631\u0629" : "\u0645\u0646\u062D \u0634\u0627\u0631\u0629", target: b.name || b.key || "", field: "\u0634\u0627\u0631\u0629", before: "", after: b.op === "del" ? "\u0645\u062D\u0630\u0648\u0641\u0629" : b.name || "" });
+        await logEdit(env, { who: sess.name, what: b.op === "del" ? "\u062D\u0630\u0641 \u0634\u0627\u0631\u0629" : "\u0645\u0646\u062D \u0634\u0627\u0631\u0629", target: b.name || b.key || "", field: "\u0634\u0627\u0631\u0629", before: "", after: b.op === "del" ? "\u0645\u062D\u0630\u0648\u0641\u0629" : b.name || "" });
         return json({ ok: true, badges: list });
       }
       if (p === "/api/years") {
@@ -2083,7 +2083,7 @@ var index_default = {
           if (!(price >= 0)) return bad("\u0633\u0639\u0631 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
           const before = await env.DB.prepare("SELECT price FROM lk_year WHERE label = ?").bind(label).first();
           await env.DB.prepare("INSERT INTO lk_year(label, price, starts, ends) VALUES(?,?,?,?) ON CONFLICT(label) DO UPDATE SET price = excluded.price").bind(label, price, String(b.starts || "").slice(0, 20), String(b.ends || "").slice(0, 20)).run();
-          await logEdit(env, { who: b.who, what: "\u0633\u0639\u0631 \u0627\u0634\u062A\u0631\u0627\u0643 \u0633\u0646\u0629", target: label, field: "\u0627\u0644\u0633\u0639\u0631", before: before ? String(before.price) : "", after: String(price) });
+          await logEdit(env, { who: sess.name, what: "\u0633\u0639\u0631 \u0627\u0634\u062A\u0631\u0627\u0643 \u0633\u0646\u0629", target: label, field: "\u0627\u0644\u0633\u0639\u0631", before: before ? String(before.price) : "", after: String(price) });
           const r2 = await env.DB.prepare("SELECT id, label, price, starts, ends, closed_at, closed_by, people FROM lk_year ORDER BY id").all();
           return json({ ok: true, years: (r2.results || []).map((y) => ({ id: y.id, label: y.label, price: Number(y.price || 0), starts: y.starts || "", ends: y.ends || "", closedAt: y.closed_at || "", who: y.closed_by || "", people: y.people || 0 })), src: "d1" });
         }
@@ -2094,7 +2094,7 @@ var index_default = {
           const camp = await env.DB.prepare("SELECT id, year_id FROM rel_camp WHERE id = ?").bind(Number(b.camp_id)).first();
           if (!camp) return bad("\u0627\u0644\u0645\u0639\u0633\u0643\u0631 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F");
           await env.DB.prepare("UPDATE rel_camp SET year_id = ? WHERE id = ?").bind(y.id, camp.id).run();
-          await logEdit(env, { who: b.who, what: "\u0631\u0628\u0637 \u0645\u0639\u0633\u0643\u0631 \u0628\u0633\u0646\u0629", target: String(camp.id), field: "\u0627\u0644\u0633\u0646\u0629", before: camp.year_id == null ? "" : String(camp.year_id), after: label });
+          await logEdit(env, { who: sess.name, what: "\u0631\u0628\u0637 \u0645\u0639\u0633\u0643\u0631 \u0628\u0633\u0646\u0629", target: String(camp.id), field: "\u0627\u0644\u0633\u0646\u0629", before: camp.year_id == null ? "" : String(camp.year_id), after: label });
           return json({ ok: true, camp_id: camp.id, year_id: y.id });
         }
         if (b.op === "close") {
@@ -2123,8 +2123,8 @@ var index_default = {
               passPct: b.passPct && b.passPct[k] != null ? b.passPct[k] : null
             });
           });
-          data.years.push({ label, closedAt: (/* @__PURE__ */ new Date()).toISOString(), who: String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), people: keys.size });
-          await env.DB.prepare("INSERT INTO lk_year(label, price, closed_at, closed_by, people) VALUES(?,?,?,?,?) ON CONFLICT(label) DO NOTHING").bind(label, Number(b.price || 0), (/* @__PURE__ */ new Date()).toISOString(), String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), keys.size).run();
+          data.years.push({ label, closedAt: (/* @__PURE__ */ new Date()).toISOString(), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), people: keys.size });
+          await env.DB.prepare("INSERT INTO lk_year(label, price, closed_at, closed_by, people) VALUES(?,?,?,?,?) ON CONFLICT(label) DO NOTHING").bind(label, Number(b.price || 0), (/* @__PURE__ */ new Date()).toISOString(), String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), keys.size).run();
         } else if (b.op === "delYear") {
           const label = String(b.label);
           data.years = (data.years || []).filter((y) => y.label !== label);
