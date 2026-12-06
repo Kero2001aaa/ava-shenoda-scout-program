@@ -1,0 +1,266 @@
+// v3 — الشاشات الناقصة: كل بند من طلبات كيرو ليه شاشة بكلام عادي من غير أي مصطلحات
+(function () {
+  const S = window.SCREENS;
+  const REQS = window.REQS || [];
+  const C = (t, body, sub) => `<div class="card"><div class="sec-h"><span class="sec-n">${t}</span>${sub ? `<span class="sec-c">${sub}</span>` : ''}</div>${body || ''}</div>`;
+  const line = (a, b, cls) => `<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>${a}</span><b class="${cls || ''}">${b}</b></div>`;
+  const big = (n, l, cls) => `<div class="stat ${cls || ''}"><div class="v">${n}</div><div class="l">${l}</div></div>`;
+  const empty = (t) => `<div class="card"><div class="empty">${t}</div></div>`;
+  const mem = () => DB.members;
+  const mask = (p) => (p || '').replace(/(\d{4})\d{3}(\d{3})/, '$1•••$2');
+  const sec = (id) => (DB.sections.find((s) => s.id === id) || {}).name || '—';
+
+  // ---------- المخزن والعهد ----------
+  const ITEMS = [
+    { n: 'خيام', q: 24, kind: 'بيرجع', who: 'أ. مينا صفوت', out: 6 },
+    { n: 'حبال', q: 40, kind: 'بيرجع', who: 'أ. مريم عادل', out: 0 },
+    { n: 'أعلام', q: 18, kind: 'بيرجع', who: 'أ. نيل يوسف', out: 3 },
+    { n: 'أدوات إسعاف', q: 9, kind: 'مستهلك', who: 'أ. هالة يوسف', out: 0 },
+    { n: 'أوراق طباعة', q: 1200, kind: 'مستهلك', who: 'السكرتارية', out: 0 },
+    { n: 'كابلات كهربا', q: 12, kind: 'بيرجع', who: 'أ. كيرلس مجدي', out: 2 },
+  ];
+  // ---------- الحضور والالتزام ----------
+  S.attendance = function (root) {
+    const rows = mem().slice(0, 12).map((m, i) => ({ m, p: [100, 92, 88, 75, 60, 45, 30, 96, 82, 70, 55, 40][i] }));
+    root.innerHTML = `
+    <div class="seg" style="margin-bottom:10px"><button class="on">الشهر ده</button><button>الترم</button><button>السنة</button></div>
+    <div class="stats">${big('٨٨٪', 'متوسط الحضور', 'ok')}${big('١٤', 'غايب ٣ أسابيع', 'bad')}${big('٩٦', 'مواظب', '')}</div>
+    ${C('التزام الأعضاء', rows.map((r) => `<div class="v3"><div class="mhead"><b>${esc(r.m.name)}</b><span class="chip ${r.p >= 80 ? 'paid' : r.p >= 60 ? 'part' : 'due'}">${ar(r.p)}٪</span></div><div class="bar" style="margin-top:6px"><i style="width:${r.p}%;background:${r.p >= 80 ? '#0E7A57' : r.p >= 60 ? '#C8891B' : '#B42318'}"></i></div><div class="mrow-s">${esc(sec(r.m.section))}${r.p < 60 ? ' · غايب كتير — اتبعت تنبيه للقائد' : ''}</div></div>`).join(''), 'الالتزام')}
+    <div class="card"><button class="btn wide" id="atAdd">تسجيل حضور اجتماع</button><div class="hint" style="margin-top:8px">الإدخال من صفحة الفرد أو من القطاع كله مرة واحدة</div></div>`;
+    $('#atAdd').onclick = () => toast('اتفتح تسجيل حضور الاجتماع — علّم اللي حاضر', 'ok');
+  };
+
+  // ---------- الاجتياز والشارات ----------
+  S.pass = function (root) {
+    const rows = mem().slice(0, 10).map((m, i) => ({ m, b: (i * 3) % 7, e: i % 3 === 0 ? 'مجتاز' : i % 3 === 1 ? 'لم يجتاز' : 'لسه' }));
+    root.innerHTML = `
+    <div class="stats">${big('١٢٤', 'عضو')}${big('٨٦', 'مجتاز', 'ok')}${big('٢٣', 'لم يجتاز', 'bad')}${big('٣١٠', 'شارة')}</div>
+    ${C('الاجتياز والشارات والمهارات', rows.map((r) => `<div class="v3"><div class="mhead"><b>${esc(r.m.name)}</b><span class="chip ${r.e === 'مجتاز' ? 'paid' : r.e === 'لم يجتاز' ? 'due' : 'none'}">${r.e}</span></div><div class="mrow-s">${ar(r.b)} شارة · آخر اختبار: اختبار الحبال</div></div>`).join(''), 'لكل فرد')}
+    <div class="card"><button class="btn wide" id="psAdd">+ شارة أو اختبار لفرد</button><button class="btn ghost wide" id="psUp" style="margin-top:8px">ارفع شيت شارات</button><div class="hint" style="margin-top:8px">إضافة وحذف وتعديل ورفع شيت — كله من غير ما تلمس الكود</div></div>`;
+    $('#psAdd').onclick = () => toast('اتفتح إضافة شارة — النوع والتاريخ والسبب', 'ok');
+    $('#psUp').onclick = () => toast('ارفع ملف الشارات ويتقرا لوحده', 'ok');
+  };
+
+  // ---------- المسابقات والفرق ----------
+  S.messages = function (root) {
+    const picked = mem().slice(0, 8);
+    root.innerHTML = `
+    ${C('لمين؟', `<div class="chips"><button class="chip on">قطاع</button><button class="chip">فريق</button><button class="chip">أهل</button><button class="chip">مختارين بإيدي</button></div><div class="hint" style="margin-top:8px">مفيش إرسال جماعي أوتوماتيك — انت اللي تختار مين بالظبط</div>`)}
+    ${C('نص الرسالة', `<textarea class="in" rows="4" placeholder="اكتب الرسالة هنا…">السلام ونعمة. بنفكركم بموعد اجتماع السبت الساعة 5 في الكنيسة.</textarea><div class="hint" style="margin-top:8px">الاسم بيتحط لوحده في أول الرسالة</div>`, 'قالب')}
+    ${C('اللي هيتبعتلهم', picked.map((m) => `<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>${esc(m.name)} <span class="hint">· ${esc(sec(m.section))}</span></span><span class="chip read" dir="ltr">${esc(mask(m.phone))}</span></div>`).join(''), ar(picked.length) + ' واحد')}
+    <div class="card"><button class="btn wide" id="msGo">جهّز الرسايل (${ar(picked.length)})</button><div class="hint" style="margin-top:8px">البرنامج بيعمل لك لينك واتساب لكل واحد لوحده — مش بيبعت لوحده</div></div>`;
+    $('#msGo').onclick = () => toast('جهزنا ' + picked.length + ' رسالة واتساب، دوس على كل واحد يفتح', 'ok');
+  };
+
+  // ---------- التقارير ----------
+
+  // ---------- سجل التعديلات ----------
+  S.audit = function (root) {
+    const rows = [
+      ['أ. مينا صفوت', 'عدّل قسط أشبال 3 من 1000 إلى 2000', '3 ديسمبر 9:41 م'],
+      ['أ. مريم عادل', 'سجل دفعة 500 ج.م — إيصال AVS-2026-000412', '3 ديسمبر 9:12 م'],
+      ['كيرو أشرف', 'ضاف منصب مساعد سكرتارية تحت السكرتارية', '3 ديسمبر 7:05 م'],
+      ['أ. نيل يوسف', 'مسح قسط ثم سجله من جديد — اتسجل هنا', '2 ديسمبر 6:30 م'],
+      ['أ. هالة يوسف', 'جمّد سجل عضو لحد ما يراجع', '2 ديسمبر 5:44 م'],
+    ];
+    const logins = [['كيرو أشرف', 'من الموبايل · القاهرة', '4 ديسمبر 11:58 م'], ['أ. مينا صفوت', 'من الكمبيوتر · سوهاج', '4 ديسمبر 8:20 م'], ['أ. مريم عادل', 'من الموبايل · طهطا', '4 ديسمبر 7:10 م']];
+    root.innerHTML = `
+    <div class="seg" style="margin-bottom:10px"><button class="on">تعديلات</button><button>دخول البرنامج</button></div>
+    ${C('مين غيّر إيه وامتى', rows.map((r) => `<div class="v3"><div class="mhead"><b>${esc(r[0])}</b><span class="hint">${esc(r[2])}</span></div><div class="mrow-s">${esc(r[1])}</div></div>`).join(''), 'السجل')}
+    ${C('مين دخل وامتى', logins.map((r) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>${esc(r[0])} <span class="hint">· ${esc(r[1])}</span></span><span class="hint">${esc(r[2])}</span></div>`).join(''), 'السجل الأمني')}
+    <div class="card"><div class="hint">السجل بيبدأ من التعديل التاني: أول إدخال مش بيتسجل، وأي مسح أو تغيير بعده بيتسجل باسم صاحبه.</div></div>`;
+    $$('.seg button').forEach((b) => (b.onclick = () => { $$('.seg button').forEach((x) => x.classList.remove('on')); b.classList.add('on'); toast('اتغير العرض', 'ok'); }));
+  };
+
+  // ---------- الصلاحيات ----------
+  // ---------- الإدارات ----------
+  (window.ORG_PARTS = window.ORG_PARTS || {}).depts = function (root) {
+    const ds = (DB.admins || []).slice(0, 6);
+    const list = ds.length ? ds : [{ id: 'a', name: 'السكرتارية', icon: '📁' }, { id: 'b', name: 'الخدمة العامة', icon: '🤝' }, { id: 'c', name: 'القطاعات', icon: '🏕' }, { id: 'd', name: 'الشارات', icon: '🎖' }, { id: 'e', name: 'المالية', icon: '💰' }, { id: 'f', name: 'العلاقات', icon: '📣' }];
+    root.innerHTML = `
+    ${C('إدارات المجموعة', list.map((a) => `<div class="v3"><div class="mhead"><b>${esc(a.icon || '')} ${esc(a.name)}</b><span class="chip read">${ar(DB.nodes.filter((n) => n.dept === a.id).length)} منصب</span></div><div class="mrow-s">${DB.nodes.filter((n) => n.dept === a.id).map((n) => esc((DB.titles.find((t) => t.id === n.title) || {}).name || '') + ': ' + esc('فاضي')).join(' · ') || 'لسه فاضية'}</div></div>`).join(''), ar(list.length) + ' إدارة')}
+    <div class="card"><button class="btn wide" id="dpAdd">+ إدارة جديدة</button><button class="btn ghost wide" id="dpDel" style="margin-top:8px">حذف إدارة</button><div class="hint" style="margin-top:8px">الإدارة فرع بيتعلّق بالمنصب، والشخص الواحد ممكن يكون في أكتر من إدارة وبصلاحيات مختلفة في كل واحدة</div></div>`;
+    $('#dpAdd').onclick = () => toast('اتفتحت إضافة إدارة — الاسم والمسؤول', 'ok');
+    $('#dpDel').onclick = () => toast('اختار الإدارة اللي تحذفها', 'ok');
+  };
+
+  // ---------- استيراد وتصدير ----------
+
+  // ---------- النسخ الاحتياطي ----------
+  S.backup = function (root) {
+    const api = (p, o) => fetch(p, o).then((r) => r.json());
+    root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>';
+    Promise.all([
+      api('/api/backup').catch(() => ({ backups: [] })),
+      api('/api/years').catch(() => ({ years: [] })),
+    ]).then(function (res) {
+      const backups = (res[0] && res[0].backups) || [];
+      const years = (res[1] && res[1].years) || [];
+      const last = backups.length ? backups[backups.length - 1] : null;
+      const lastTxt = last ? new Date(last.ts).toLocaleString('ar-EG') : 'مفيش نسخة';
+      root.innerHTML = `
+      <div class="stats">${big(lastTxt, 'آخر نسخة', last ? 'ok' : 'bad')}${big(ar(backups.length), 'نسخة محفوظة')}${big(ar(years.length), 'سنة متأرشفة')}</div>
+      ${C('نسخة احتياطية', line('نسخة تلقائي كل يوم', '<span class="chip none">مش متظبطة</span>') + line('نسخة بضغطة (ملف كامل)', '<button class="btn ghost sm" id="bkNow">نزّل دلوقتي</button>'), 'الأمان')}
+      ${C('أرشيف السنين', years.length ? years.map((y) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>${esc(y.label || '')}</span><span class="chip none">${esc(y.people ? ar(y.people) + ' فرد' : 'مقفول')}</span></div>`).join('') : '<div class="empty">مفيش سنين مقفولة لسه</div>', ar(years.length) + ' سنة')}
+      <div class="card"><div class="hint">النسخة بتيجي ملف واحد فيه كل حاجة (أفراد، دفعات، مخزن، خزنة، سجل). مفيش نسخة تلقائية متظبطة لحد دلوقتي — بتتنزّل بضغطة.</div></div>`;
+      const b = document.getElementById('bkNow');
+      if (b) b.onclick = function () {
+        fetch('/api/export?what=all').then(function (r) { return r.json(); }).then(function (d) {
+          const url = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' }));
+          const a = document.createElement('a'); a.href = url; a.download = 'scout-backup-' + new Date().toISOString().slice(0, 10) + '.json'; a.click();
+          toast('نزّلت نسخة كاملة', 'ok');
+        }).catch(function () { toast('مش قادر أنزّل', 'bad'); });
+      };
+    });
+  };
+
+  // ---------- بحث شامل ----------
+  S.search = function (root) {
+    root.innerHTML = `
+    <div class="card tight" style="padding:10px"><input class="in" id="sq" placeholder="اكتب اسم أو تليفون أو أي حاجة…" autocomplete="off"></div>
+    <div id="sres"></div>`;
+    const draw = (q) => {
+      const list = !q ? mem().slice(0, 6) : mem().filter((m) => (m.name || '').includes(q) || (m.phone || '').includes(q)).slice(0, 20);
+      $('#sres').innerHTML = C(q ? 'نتيجة البحث' : 'أول ٦ من القايمة', list.length ? list.map((m) => `<div class="v3"><div class="mhead"><b>${esc(m.name)}</b><span class="chip read">${esc(sec(m.section))}</span></div><div class="mrow-s"><span dir="ltr">${esc(mask(m.phone))}</span>${m.stage ? ' · ' + esc(m.stage) : ''}</div></div>`).join('') : '<div class="empty">مفيش حاجة بالاسم ده</div>', ar(list.length) + ' نتيجة');
+    };
+    draw('');
+    $('#sq').oninput = (e) => draw(e.target.value.trim());
+  };
+
+  // ---------- التطبيق والأجهزة ----------
+  S.app = function (root) {
+    const api = (p, o) => fetch(p, o).then((r) => r.json());
+    root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>';
+    api('/api/logins').catch(() => ({ rows: [] })).then(function (d) {
+      const rows = (d && d.rows) || [];
+      const devs = {};
+      rows.forEach(function (r) { const k = (r.device || 'جهاز') + ' · ' + (r.who || ''); devs[k] = r.ts; });
+      const list = Object.keys(devs).slice(0, 8);
+      root.innerHTML = `
+      ${C('على الموبايل', line('يتثبت من المتصفح (إضافة للشاشة الرئيسية)', '<span class="chip paid">شغال</span>') + line('يفتح بدون نت', '<span class="chip none">مش مدعوم لسه</span>'), 'التثبيت')}
+      ${C('خطوات التثبيت', `<ol style="margin:0;padding-inline-start:18px;line-height:1.9"><li>افتح اللينك من متصفح الموبايل</li><li>من القايمة اختار «إضافة إلى الشاشة الرئيسية»</li><li>هتلاقي أيقونة المجموعة على الموبايل وتفتح زي أي تطبيق</li></ol>`, '٣ خطوات')}
+      ${C('الأجهزة اللي دخلت', list.length ? list.map(function (k) { return `<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>${esc(k)}</span><span class="chip read">${esc(String(devs[k] || '').slice(0, 10))}</span></div>`; }).join('') : '<div class="empty">مفيش دخول مسجل لسه</div>', ar(list.length) + ' جهاز')}
+      <div class="card"><div class="hint">البرنامج عربي بالكامل ومن اليمين للشمال، والخط واضح على الموبايل.</div></div>`;
+    });
+  };
+
+  // ---------- طلباتك ----------
+  S.reqs = function (root) {
+    const rows = REQS;
+    const ready = rows.filter((r) => r[3] === 'يتفتح').length;
+    const part = rows.filter((r) => r[3] === 'جزئي').length;
+    const dec = rows.filter((r) => r[3] === 'محتاج قرارك').length;
+    root.innerHTML = `
+    <div class="stats">${big(ar(rows.length), 'طلب')}${big(ar(ready), 'شغال', 'ok')}${big(ar(part), 'جزئي', '')}${big(ar(dec), 'محتاج قرارك', 'bad')}</div>
+    <div class="seg" style="margin-bottom:10px"><button class="on" data-f="all">الكل</button><button data-f="part">الجزئي</button><button data-f="dec">محتاج قرارك</button></div>
+    <div id="rqList"></div>`;
+    const draw = (f) => {
+      const list = f === 'all' ? rows : rows.filter((r) => (f === 'part' ? r[3] === 'جزئي' : r[3] === 'محتاج قرارك'));
+      $('#rqList').innerHTML = C('قايمة طلباتك', list.map((r) => `<div class="v3"><div class="mhead"><b>${ar(r[0])}. ${esc(r[1])}</b><span class="chip ${r[3] === 'يتفتح' ? 'paid' : r[3] === 'جزئي' ? 'part' : 'due'}">${r[3]}</span></div><div class="row" style="margin-top:6px"><button class="btn ghost sm" data-goto="${r[2]}">افتح الشاشة ‹</button></div></div>`).join(''), ar(list.length) + ' بند');
+      $$('[data-goto]').forEach((b) => (b.onclick = () => go(b.dataset.goto)));
+    };
+    draw('all');
+    $$('.seg button').forEach((b) => (b.onclick = () => { $$('.seg button').forEach((x) => x.classList.remove('on')); b.classList.add('on'); draw(b.dataset.f); }));
+  };
+
+  // ---------- الفعاليات (نسخة أوسع بتبويبات) ----------
+  let EVTAB = 'book';
+  S.events = function (root) {
+    const ev = (DB.events && DB.events[0]) || { name: 'معسكر ٢٠٢٧', dates: '١٠–١٥ فبراير', kind: 'معسكر' };
+    const BASE = [['book', 'الحجز'], ['people', 'الأفراد'], ['meals', 'الوجبات'], ['bus', 'الأتوبيسات'], ['hold', 'العهد'], ['store', 'المخزن'], ['cash', 'المالية'], ['sched', 'الجدول'], ['duty', 'المناوبات'], ['comp', 'المسابقات والفرق'], ['occ', 'المناسبات']];
+    const EXTRA = [['photo', 'التصوير'], ['safety', 'الأمن والطوارئ'], ['med', 'الإسعاف'], ['gifts', 'الهدايا'], ['transport2', 'الانتقالات']];
+    let custom = [];
+    try { custom = JSON.parse(localStorage.getItem('campTabs') || '[]'); } catch (e) { custom = []; }
+    const tabs = BASE.concat(custom);
+    const body = {
+      book: () => C('الحجز', line('محجوز', '٦٢ من ٨٠') + line('دفعوا', '٤١') + line('لسه', '٢١') + line('سعر الفرد', '١٬٨٠٠ ج.م'), '٧٧٪'),
+      people: () => C('الأفراد الطالعين', mem().slice(0, 8).map((m) => `<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>${esc(m.name)}</span><span class="chip read">${esc(sec(m.section))}</span></div>`).join(''), '٦٢'),
+      meals: () => C('الوجبات', line('عدد الأكل', '٦٢') + line('حساسية', '٧') + line('وجبات × أيام', '٦٢ × ٦ = ٣٧٢') + line('كمية الخبز المطلوبة', '٣١٠ رغيف'), 'بالأعداد'),
+      bus: () => C('الأتوبيسات', [['أتوبيس ١', '٥٢ كرسي · ٤٨ راكب'], ['أتوبيس ٢', '٥٢ كرسي · ١٤ راكب']].map((b) => `<div class="v3"><div class="mhead"><b>${esc(b[0])}</b><span class="chip read">${esc(b[1])}</span></div><div class="mrow-s">قايمة الركاب جاهزة · تسجيل ركوب ونزول</div></div>`).join('') + '<button class="btn ghost wide" id="evBus" style="margin-top:8px">تسجيل ركوب</button>', '٢ أتوبيس'),
+      hold: () => C('العهد على المسؤولين', ['أ. مينا — خيام ٦', 'أ. مريم — أعلام ٣', 'أ. نيل — كابلات ٢'].map((h) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>${esc(h)}</span><span class="chip request">عهدة</span></div>`).join(''), 'مفتوحة'),
+      store: () => C('مخزن المعسكر', line('أصناف داخلة', '١٨') + line('بره المخزن', '١١') + line('مستهلك', '٤'), 'المعسكر'),
+      cash: () => C('مالية المعسكر', line('إيراد الحجز', '١١١٬٦٠٠') + line('مصروف', '٧٤٬٢٠٠') + line('الباقي', '<span style="color:#0E7A57">٣٧٬٤٠٠</span>'), 'الباقي'),
+      sched: () => C('الجدول اليومي', [['٧:٠٠', 'صحي وريادة'], ['٩:٠٠', 'أنشطة فرق'], ['١:٠٠', 'غدا وراحة'], ['٤:٠٠', 'مسابقة'], ['٨:٠٠', 'سهرة']].map((s) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><b>${esc(s[0])}</b><span>${esc(s[1])}</span></div>`).join(''), '٥ أيام'),
+      duty: () => C('المناوبات', [['الفطار', 'أ. مريم'], ['النضافة', 'فريق النسر'], ['الأمن بالليل', 'أ. كيرلس']].map((d) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>${esc(d[0])}</span><b>${esc(d[1])}</b></div>`).join(''), 'اليوم'),
+      photo: () => C('التصوير', '<div class="empty">تبويب جاهز — بيسجل المصور والصور المطلوبة لكل يوم</div>', 'قالب'),
+      safety: () => C('الأمن والطوارئ', '<div class="empty">تبويب جاهز — خطة الطوارئ وأرقام المسؤولين وأماكن التجمع</div>', 'قالب'),
+      med: () => C('الإسعاف', '<div class="empty">تبويب جاهز — الأدوية والحساسيات وحالات الطوارئ</div>', 'قالب'),
+      gifts: () => C('الهدايا', '<div class="empty">تبويب جاهز — هدايا المسابقات وتوزيعها</div>', 'قالب'),
+      transport2: () => C('الانتقالات', '<div class="empty">تبويب جاهز — انتقالات داخلية وجدولها</div>', 'قالب'),
+      comp: () => {
+        const teams = [{ n: 'فريق النسر', s: 'كشافة', p: 240 }, { n: 'فريق الصقر', s: 'كشافة', p: 225 }, { n: 'فريق النجمة', s: 'زهرات', p: 210 }, { n: 'فريق الفجر', s: 'أشبال', p: 198 }, { n: 'فريق السلام', s: 'مرشدات', p: 185 }].sort((a, b) => b.p - a.p);
+        return C('مسابقات وفرق المعسكر', teams.map((t, i) => `<div class="v3"><div class="mhead"><b>${ar(i + 1)}. ${esc(t.n)}</b><span class="chip ${i === 0 ? 'paid' : 'read'}">${ar(t.p)} نقطة</span></div><div class="mrow-s">${esc(t.s)} · فريق جوه المعسكر</div><div class="row" style="gap:6px;margin-top:8px"><button class="btn ghost sm" data-plus="${esc(t.n)}">+٥</button><button class="btn ghost sm" data-minus="${esc(t.n)}">−٥</button></div></div>`).join('') + '<button class="btn wide" id="ctAdd" style="margin-top:10px">+ فريق جديد للمعسكر</button>', 'ترتيب لحظي');
+      },
+      occ: () => C('مناسبات وأعياد ميلاد', [['٤ ديسمبر', 'عيد ميلاد أ. مريم'], ['٧ ديسمبر', 'عيد ميلاد أشبال ٣'], ['١٢ ديسمبر', 'ذكرى تأسيس المجموعة']].map((o) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><b>${esc(o[0])}</b><span>${esc(o[1])}</span></div>`).join(''), 'تنبيه قبلها'),
+    };
+    root.innerHTML = `
+    <div class="card tight" style="padding:12px;margin-bottom:10px"><div class="row between"><b style="font-size:15px">${esc(ev.name)}</b><span class="chip request">${esc(ev.kind || 'معسكر')}</span></div><div class="hint">${esc(ev.dates || '')} · كل حاجة جواه لوحدها وبتسمع السيستم كله</div></div>
+    <div><div class="tabs wrap" id="evTabs">${tabs.map((t) => `<button class="tab ${t[0] === EVTAB ? 'on' : ''}" data-ev="${t[0]}">${esc(t[1])}</button>`).join('')}</div></div>
+    <div id="evBody">${body[EVTAB] ? body[EVTAB]() : C(esc(EVTAB), '<div class="empty">تبويب مخصص — فاضي وجاهز تملا فيه اللي انت عايزه</div>', 'مخصص')}</div>
+    <div class="card"><button class="btn ghost wide" id="evAddTab">+ تبويب جديد للمعسكر</button><div class="hint" style="margin-top:8px">تقدر تضيف أو تحذف تبويب، وأي حاجة جواه بتسمع في البرنامج كله</div></div>`;
+    $$('[data-ev]').forEach((b) => (b.onclick = () => { EVTAB = b.dataset.ev; S.events(root); }));
+    $('#evAddTab').onclick = () => {
+      const have = tabs.map((t) => t[0]);
+      const avail = EXTRA.filter((t) => have.indexOf(t[0]) < 0);
+      modal('إضافة تبويب للمعسكر', 'دي التبويبات الجاهزة اللي لسه مش مضافة. اختار واحد أو اكتب تبويب من عندك.',
+        `<div class="chips" id="tabPick">${avail.length ? avail.map((t) => `<button class="chip" data-tab="${t[0]}">${esc(t[1])}</button>`).join('') : '<span class="hint">كل التبويبات الجاهزة مضافة</span>'}</div>
+         <div style="margin-top:12px"><input class="in" id="tabName" placeholder="أو اكتب اسم تبويب جديد من عندك…"></div>
+         <div class="hint" style="margin-top:8px">أي تبويب تضيفه بيتحفظ ويفضل موجود في المعسكر، وبياخد نفس شكل باقي التبويبات</div>`,
+        [{ label: 'إضافة', cls: 'btn', onClick: () => {
+            const nm = ($('#tabName') && $('#tabName').value || '').trim();
+            const picked = $('#mask').querySelector('.chip.on');
+            let add = null;
+            if (picked) { const t = EXTRA.find((x) => x[0] === picked.dataset.tab); if (t) add = [t[0], t[1]]; }
+            else if (nm) add = ['c' + Date.now(), nm];
+            if (!add) { toast('اختار تبويب أو اكتب اسم', 'bad'); return false; }
+            custom.push(add);
+            localStorage.setItem('campTabs', JSON.stringify(custom));
+            toast('اتضاف تبويب «' + add[1] + '»', 'ok');
+            S.events(root);
+            return true;
+          } }, { label: 'إلغاء', cls: 'btn ghost' }]);
+      $$('#tabPick [data-tab]').forEach((b) => (b.onclick = () => {
+        $$('#tabPick [data-tab]').forEach((x) => x.classList.remove('on'));
+        b.classList.add('on');
+      }));
+    };
+    const eb = $('#evBus'); if (eb) eb.onclick = () => toast('اتفتح تسجيل ركوب الأتوبيس', 'ok');
+    $$('[data-plus],[data-minus]').forEach((b) => (b.onclick = () => toast((b.dataset.plus ? 'زدنا ٥ نقاط لـ ' : 'نقصنا ٥ نقاط من ') + (b.dataset.plus || b.dataset.minus), 'ok')));
+    const ca = $('#ctAdd'); if (ca) ca.onclick = () => toast('اتفتح إنشاء فريق جوه المعسكر', 'ok');
+  };
+
+  // ---------- الرئيسية: نضيف شبكة الأقسام فوق ----------
+  const oldHome = S.home;
+  S.home = function (root) {
+    oldHome(root);
+    const areas = (window.AREAS || []).filter((a) => a.id !== 'more');
+    const grid = `<div class="card flat" style="margin-top:12px"><div class="row between" style="margin-bottom:8px"><b style="font-size:13.5px">كل حاجة في البرنامج</b><span class="hint">${ar(areas.length)} قسم</span></div>
+      <div class="grid2">${areas.map((a) => `<button class="sec area" data-area="${a.id}"><div class="sec-h"><span class="sec-n">${esc(a.name)}</span></div><div class="sec-l">${esc(a.desc)}</div></button>`).join('')}</div></div>`;
+    const stats = root.querySelector('.stats');
+    if (stats) stats.insertAdjacentHTML('afterend', grid);
+    $$('[data-area]').forEach((b) => (b.onclick = () => go(b.dataset.area)));
+  };
+
+  // ---------- قايمة الأقسام ----------
+  window.AREAS = [
+    { id: 'members', name: 'الأفراد', ic: '👥', desc: 'كل فرد وملفه وأقساطه وإخواته' },
+    { id: 'money', name: 'الفلوس', ic: '💰', desc: 'الأقساط والخزنة والمصروفات' },
+    { id: 'org', name: 'الهيكل والمناصب', ic: '🏛', desc: 'مين فوق مين ومين في أنهي إدارة' },
+    { id: 'events', name: 'المعسكرات والفعاليات', ic: '🏕', desc: 'حجز ووجبات وأتوبيسات ومالية' },
+    { id: 'attendance', name: 'الحضور والالتزام', ic: '✅', desc: 'حضور الاجتماعات والغياب الطويل' },
+    { id: 'pass', name: 'الاجتياز والشارات', ic: '🎖', desc: 'شارات واختبارات ومهارات' },
+    { id: 'store', name: 'المخزن والعهد', ic: '📦', desc: 'تجهيزات وسحب وإرجاع' },
+    { id: 'messages', name: 'الرسايل', ic: '💬', desc: 'واتساب للأهالي بالاختيار' },
+    { id: 'reports', name: 'التقارير والطباعة', ic: '🖨', desc: 'كشوف واستمارات جاهزة' },
+    { id: 'audit', name: 'سجل التعديلات', ic: '📝', desc: 'مين غيّر إيه ومين دخل' },
+    { id: 'perms', name: 'الصلاحيات', ic: '🔑', desc: 'كل طبقة تقدر تعمل إيه' },
+    { id: 'sheets', name: 'الشيتات', ic: '📊', desc: 'شيت القطاع زي ما هو' },
+    { id: 'year', name: 'نهاية السنة', ic: '🎓', desc: 'مرحلة ونقل واجتياز ومنديل' },
+    { id: 'backup', name: 'النسخ والأرشيف', ic: '🗄', desc: 'نسخة احتياطية وأرشيف سنين' },
+    { id: 'app', name: 'التطبيق والأجهزة', ic: '📱', desc: 'تثبيت على الموبايل وأوفلاين' },
+    { id: 'search', name: 'بحث شامل', ic: '🔎', desc: 'دوّر على أي حاجة' },
+    { id: 'reqs', name: 'طلباتك', ic: '📋', desc: 'الـ٥٣ طلب وكل واحد فين' },
+    { id: 'freeze', name: 'التجميد والطلبات', ic: '🧊', desc: 'سجلات متجمدة وطلبات موافقة' },
+  ];
+  if (typeof MORE !== 'undefined') { MORE.length = 0; MORE.push(...window.AREAS); }
+})();
