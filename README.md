@@ -25,13 +25,24 @@
 | `templates/` | قوالب الشيتات CSV جاهزة للاستيراد |
 | `wrangler.toml` | إعداد النشر: نقطة الدخول، قاعدة D1، KV، مجلد الأصول |
 
-### ملف الواجهة الكامل (app-live.js)
+## ملفات الإصدار v1.0.0
 
-ملف الواجهة المبني كما هو منشور على Cloudflare Workers حجمه ٣٣٤٬٤١٣ بايت، وأكبر من إنه يتحط في شجرة المستودع مباشرة، فهو موجود كمُرفق إصدار:
+الملفات الكبيرة مش في شجرة المستودع، هي مرفقة على الإصدار:
 
-https://github.com/Kero2001aaa/ava-shenoda-scout-program/releases/download/v1.0.0/app-live.js
+https://github.com/Kero2001aaa/ava-shenoda-scout-program/releases/tag/v1.0.0
 
-نفس الكود موجود مفصول ومقروء في `public/` — الملف ده للتحميل المباشر أو للمقارنة مع المنشور.
+| الملف | الحجم | التحميل |
+|---|---|---|
+| `blueprint.pdf` | ١٬٨٨٦٬١٨٩ بايت (1.80 MB) | [blueprint.pdf](https://github.com/Kero2001aaa/ava-shenoda-scout-program/releases/download/v1.0.0/blueprint.pdf) |
+| `map-relations.png` | ٦٦٤٬٠٣١ بايت (649 KB) | [map-relations.png](https://github.com/Kero2001aaa/ava-shenoda-scout-program/releases/download/v1.0.0/map-relations.png) |
+| `map-relations.pdf` | ٤٤٥٬٠٧٩ بايت (435 KB) | [map-relations.pdf](https://github.com/Kero2001aaa/ava-shenoda-scout-program/releases/download/v1.0.0/map-relations.pdf) |
+| `app-live.js` | ٣٣٤٬٤١٣ بايت (327 KB) | [app-live.js](https://github.com/Kero2001aaa/ava-shenoda-scout-program/releases/download/v1.0.0/app-live.js) |
+| `scout-proto-history.bundle` | ٤٬٦٨٥٬٣٦٠ بايت (4.47 MB) | [scout-proto-history.bundle](https://github.com/Kero2001aaa/ava-shenoda-scout-program/releases/download/v1.0.0/scout-proto-history.bundle) |
+
+- `blueprint.pdf`: الدليل الكامل مطبوعًا (٥٢ صفحة، A4، عربي RTL) مع فهرس وأرقام صفحات. نفس المحتوى موجود نصًا في `docs/blueprint.html`.
+- `map-relations.png` و `map-relations.pdf`: خريطة الجداول والعلاقات بدقة ٣٦٠٠×٢٨٨٠ (٢٧ جدول).
+- `app-live.js`: ملف الواجهة المبني كما هو منشور على Cloudflare Workers. الكود مفصول ومقروء في `public/`.
+- `scout-proto-history.bundle`: تاريخ git كامل للمستودع، يتفتح بـ `git clone scout-proto-history.bundle`.
 
 ## الصلاحيات
 
