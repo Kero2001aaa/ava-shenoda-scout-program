@@ -1,0 +1,17 @@
+name = "scout-proto"
+main = "src/index.js"
+compatibility_date = "2025-11-01"
+
+[assets]
+directory = "./public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "scout-db"
+database_id = "cd6a5c43-e0fe-4273-ae8c-2ca78958cc05"
+
+[[kv_namespaces]]
+binding = "SCOUT_KV"
+id = "beb1933c26a44371847700b318d09c4e"
+
+# secret (not in the repo): SCOUT_PASS  ->  wrangler secret put SCOUT_PASS
