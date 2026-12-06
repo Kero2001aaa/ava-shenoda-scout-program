@@ -1,0 +1,2197 @@
+// src/index.js
+var json = /* @__PURE__ */ __name((o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } }), "json");
+var bad = /* @__PURE__ */ __name((m, s = 400) => json({ error: m }, s), "bad");
+var n2 = /* @__PURE__ */ __name((v) => Number(v || 0).toLocaleString("en-US"), "n2");
+var logEdit = /* @__PURE__ */ __name(async (env, rec) => {
+  try {
+    const raw = await env.SCOUT_KV.get("audit_log");
+    const list = raw ? JSON.parse(raw) : [];
+    list.push({
+      id: Date.now() * 1e3 + Math.floor(Math.random() * 1e3),
+      ts: (/* @__PURE__ */ new Date()).toISOString(),
+      who: String(rec.who || "\u0623\u062F\u0645\u0646").slice(0, 40),
+      what: String(rec.what || "").slice(0, 60),
+      target: String(rec.target || "").slice(0, 120),
+      field: String(rec.field || "").slice(0, 40),
+      before: rec.before == null ? "" : String(rec.before).slice(0, 200),
+      after: rec.after == null ? "" : String(rec.after).slice(0, 200),
+      note: String(rec.note || "").slice(0, 200)
+    });
+    while (list.length > 4e3) list.shift();
+    await env.SCOUT_KV.put("audit_log", JSON.stringify(list));
+  } catch (e) {
+  }
+}, "logEdit");
+var sha256hex = /* @__PURE__ */ __name(async (v) => {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v));
+  return Array.from(new Uint8Array(b)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
+}, "sha256hex");
+var authCookie = /* @__PURE__ */ __name(async (env) => sha256hex("scout-v1|" + String(env.SCOUT_PASS || "")), "authCookie");
+var randHex = /* @__PURE__ */ __name((n = 16) => Array.from(crypto.getRandomValues(new Uint8Array(n))).map((x2) => x2.toString(16).padStart(2, "0")).join(""), "randHex");
+var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(pass)), "PBKDF2", false, ["deriveBits"]);
+  const bits2 = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode(String(salt)), iterations: 1e5, hash: "SHA-256" }, key, 256);
+  return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
+}, "hashPass");
+var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
+var ruleVal = /* @__PURE__ */ __name(async (env, key, dflt2) => {
+  try {
+    const r = await env.DB.prepare("SELECT value, enabled FROM rules WHERE key = ?").bind(key).first();
+    if (!r || !r.enabled) return dflt2;
+    return r.value;
+  } catch (e) {
+    return dflt2;
+  }
+}, "ruleVal");
+var MONEY_EXPR = /* @__PURE__ */ __name((m) => `(${m}.paid + COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = ${m}.id AND r.voided = 0 AND r.reflected = 0), 0))`, "MONEY_EXPR");
+var CAMP_REQ = /* @__PURE__ */ __name((m) => `COALESCE((SELECT SUM(c.price) FROM rel_camp_reg r JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = ${m}.id), 0)`, "CAMP_REQ");
+var CAMP_REG = /* @__PURE__ */ __name((m) => `(SELECT COUNT(*) FROM rel_camp_reg r WHERE r.member_id = ${m}.id)`, "CAMP_REG");
+var MONEY_LEFT = /* @__PURE__ */ __name((m) => `(CASE WHEN ${CAMP_REQ(m)} > 0 THEN MAX(${CAMP_REQ(m)} - ${MONEY_EXPR(m)}, 0) ELSE 0 END)`, "MONEY_LEFT");
+var nextReceipt = /* @__PURE__ */ __name(async (env) => {
+  const c = await env.SCOUT_KV.get("seq");
+  const seq = (parseInt(c || "0", 10) || 0) + 1;
+  await env.SCOUT_KV.put("seq", String(seq));
+  return { seq, receipt: "AVS-2026-" + String(seq).padStart(6, "0") };
+}, "nextReceipt");
+var resolveMember = /* @__PURE__ */ __name(async (env, key, name) => {
+  const sec = String(key || "").split("|")[0];
+  const nm = String(name || "").trim();
+  if (nm) {
+    const byName = await env.DB.prepare("SELECT id, name, sector, req, paid FROM members WHERE sector = ? AND name = ? LIMIT 1").bind(sec, nm).first();
+    if (byName) return byName;
+  }
+  const rowNo = Number(String(key || "").split("|")[1] || 0);
+  if (rowNo) return await env.DB.prepare("SELECT id, name, sector, req, paid FROM members WHERE sector = ? AND sheet_row = ? LIMIT 1").bind(sec, rowNo).first();
+  return null;
+}, "resolveMember");
+var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
+  const amount = Number(o.amount || 0);
+  if (!(amount > 0)) return { error: "\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D", code: 400 };
+  const mem = o.memberId ? await env.DB.prepare("SELECT id, name, sector, req, paid FROM members WHERE id = ?").bind(o.memberId).first() : await resolveMember(env, o.key, o.name);
+  const { seq, receipt } = await nextReceipt(env);
+  const ts = o.ts || (/* @__PURE__ */ new Date()).toISOString();
+  const actor = String(o.actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+  const way = String(o.way || "Cash").slice(0, 20);
+  const who = mem ? mem.name : String(o.name || "");
+  const note = String(o.note || "\u062F\u0641\u0639\u0629 " + who).slice(0, 120);
+  const rawId = String(Date.now());
+  const stmts = [
+    env.DB.prepare("INSERT INTO rel_payment(member_id, amount, kind, receipt, ts, voided, raw_key, actor, reflected, camp_id, year_id) VALUES(?,?,?,?,?,0,?,?,1, (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?), (SELECT c.year_id FROM rel_camp c WHERE c.id = (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?)))").bind(mem ? mem.id : null, amount, way, receipt, ts, String(o.key || "").slice(0, 120), actor, mem ? mem.id : -1, mem ? mem.id : -1),
+    env.DB.prepare("INSERT INTO rel_cash(book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE receipt = ?").bind(o.book || "camp2027", ts, "in", amount, note, rawId, actor, receipt)
+  ];
+  if (mem) stmts.push(env.DB.prepare("UPDATE members SET paid = paid + ?, left_amt = CASE WHEN req > 0 THEN MAX(req - (paid + ?), 0) ELSE 0 END, updated_at = ? WHERE id = ?").bind(amount, amount, ts, mem.id));
+  (o.extra || []).forEach((x2) => stmts.push(x2));
+  await env.DB.batch(stmts);
+  const pay = { key: String(o.key || ""), amount, way, actor, name: who, ts, receipt };
+  try {
+    const ledger = await kvJson(env, "ledger", []);
+    ledger.push(pay);
+    await env.SCOUT_KV.put("ledger", JSON.stringify(ledger));
+    const books = await kvJson(env, "cash", []);
+    const bk = books.find((x2) => x2.id === (o.book || "camp2027"));
+    if (bk) {
+      bk.entries.push({ id: Number(rawId), dir: "in", amount, note, who: actor, ts, receipt });
+      await env.SCOUT_KV.put("cash", JSON.stringify(books));
+    }
+  } catch (e) {
+  }
+  return { ok: true, receipt, seq, memberId: mem ? mem.id : null, name: who, amount, way, actor, ts, pay };
+}, "recordPayment");
+var voidPayment = /* @__PURE__ */ __name(async (env, receipt, actor) => {
+  const p0 = await env.DB.prepare("SELECT * FROM rel_payment WHERE receipt = ?").bind(String(receipt || "")).first();
+  if (!p0) return { error: "\u0627\u0644\u0625\u064A\u0635\u0627\u0644 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", code: 404 };
+  const who = String(actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+  if (p0.voided) return { ok: true, already: true, receipt, id: p0.id };
+  const ts = (/* @__PURE__ */ new Date()).toISOString();
+  const stmts = [
+    env.DB.prepare("UPDATE rel_payment SET voided = 1, voided_by = ?, voided_ts = ? WHERE id = ? AND voided = 0").bind(who, ts, p0.id),
+    env.DB.prepare("INSERT INTO rel_cash(book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE id = ?").bind("camp2027", ts, "out", p0.amount, "\u0639\u0643\u0633 \u062F\u0641\u0639\u0629 " + receipt, String(Date.now()), who, p0.id)
+  ];
+  const reflected = !!(p0.member_id && p0.reflected);
+  if (reflected) stmts.push(env.DB.prepare("UPDATE members SET paid = MAX(paid - ?, 0), left_amt = CASE WHEN req > 0 THEN MAX(req - MAX(paid - ?, 0), 0) ELSE 0 END, updated_at = ? WHERE id = ?").bind(p0.amount, p0.amount, ts, p0.member_id));
+  await env.DB.batch(stmts);
+  try {
+    const led = await kvJson(env, "ledger", []);
+    const pay = led.find((x2) => x2.receipt === receipt);
+    if (pay) {
+      pay.voided = true;
+      pay.voidWho = who;
+      pay.voidTs = ts;
+      await env.SCOUT_KV.put("ledger", JSON.stringify(led));
+    }
+    const books = await kvJson(env, "cash", []);
+    const bk = books.find((x2) => x2.id === "camp2027");
+    if (bk) {
+      bk.entries.push({ id: Date.now(), dir: "out", amount: p0.amount, note: "\u0639\u0643\u0633 \u062F\u0641\u0639\u0629 " + receipt, who, ts, receipt });
+      await env.SCOUT_KV.put("cash", JSON.stringify(books));
+    }
+  } catch (e) {
+  }
+  return { ok: true, receipt, id: p0.id, reversed: reflected };
+}, "voidPayment");
+var isAdminMoney = /* @__PURE__ */ __name((sess) => !!sess && (sess.kind === "master" || (sess.perms || {}).accounts === "edit" && (sess.perms || {}).money === "edit"), "isAdminMoney");
+var purgeVoid = /* @__PURE__ */ __name(async (env, receipt0, actor) => {
+  const receipt = String(receipt0 || "").slice(0, 40);
+  const p0 = await env.DB.prepare("SELECT * FROM rel_payment WHERE receipt = ?").bind(receipt).first();
+  if (!p0) return { error: "\u0627\u0644\u0625\u064A\u0635\u0627\u0644 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", code: 404 };
+  if (!p0.voided) return { error: "\u0627\u0644\u062F\u0641\u0639\u0629 \u062F\u064A \u0645\u0634 \u0645\u0644\u063A\u064A\u0629 \u2014 \u0645\u0634 \u0647\u062A\u0645\u0633\u062D. \u0627\u0644\u063A\u064A\u0647\u0627 \u0627\u0644\u0623\u0648\u0644.", code: 400 };
+  const cn = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_cash WHERE payment_id = ?").bind(p0.id).first();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM rel_cash WHERE payment_id = ?").bind(p0.id),
+    env.DB.prepare("DELETE FROM rel_payment WHERE id = ? AND voided = 1").bind(p0.id)
+  ]);
+  const gone = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_payment WHERE id = ?").bind(p0.id).first();
+  if (gone && gone.n) return { error: "\u0627\u0644\u0645\u0633\u062D \u0645\u062A\u0645\u0651\u0634", code: 500 };
+  try {
+    const led = await kvJson(env, "ledger", []);
+    await env.SCOUT_KV.put("ledger", JSON.stringify(led.filter((x2) => x2.receipt !== receipt)));
+    const books = await kvJson(env, "cash", []);
+    books.forEach((bk) => {
+      bk.entries = (bk.entries || []).filter((e) => e.receipt !== receipt);
+    });
+    await env.SCOUT_KV.put("cash", JSON.stringify(books));
+  } catch (e) {
+  }
+  const who = String(actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+  const ts1 = (/* @__PURE__ */ new Date()).toISOString();
+  await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(ts1, who, "\u0645\u0633\u062D \u062D\u0631\u0643\u0629 \u0645\u0644\u063A\u064A\u0629", p0.member_id || null, `\u0625\u064A\u0635\u0627\u0644 ${receipt} \xB7 ${p0.amount} \u062C.\u0645 \xB7 \u0627\u062A\u0634\u0627\u0644 ${cn ? cn.n : 0} \u0642\u064A\u062F \u062E\u0632\u0646\u0629`).run();
+  await logEdit(env, { who, what: "\u0645\u0633\u062D \u062D\u0631\u0643\u0629 \u0645\u0644\u063A\u064A\u0629", target: receipt, field: "\u0627\u0644\u0645\u0628\u0644\u063A", before: String(p0.amount), after: "\u0627\u062A\u0645\u0633\u062D\u062A \u0646\u0647\u0627\u0626\u064A\u064B\u0627" });
+  return { ok: true, receipt, id: p0.id, amount: p0.amount, cash_removed: cn ? cn.n : 0 };
+}, "purgeVoid");
+var kvJson = /* @__PURE__ */ __name(async (env, k, dflt2) => {
+  try {
+    const v = await env.SCOUT_KV.get(k);
+    return v ? JSON.parse(v) : dflt2;
+  } catch (e) {
+    return dflt2;
+  }
+}, "kvJson");
+var getSession = /* @__PURE__ */ __name(async (req, env) => {
+  const want = await authCookie(env);
+  const got = readCookie(req, "scout_auth");
+  if (String(env.SCOUT_PASS || "") && got && got === want) return { kind: "master", uid: "master", name: "\u0623\u062F\u0645\u0646", user: "admin", role: "\u0623\u062F\u0645\u0646", perms: FULL_PERMS };
+  const tok = req.headers.get("x-scout-session") || readCookie(req, "scout_sid");
+  if (!tok) return null;
+  const sessions = await kvJson(env, "sessions", {});
+  const rec = sessions[tok];
+  if (!rec) return null;
+  if (rec.ts && Date.now() - new Date(rec.ts).getTime() > 30 * 864e5) return null;
+  const accounts = await kvJson(env, "accounts", []);
+  const acc = accounts.find((a) => a.id === rec.uid && a.active !== false && a.status !== "pending");
+  if (!acc) return null;
+  const st = await kvJson(env, "settings", {});
+  const role = (st.roles || []).find((r) => r.id === acc.roleId) || { name: "\u0628\u062F\u0648\u0646 \u062F\u0648\u0631", perms: {} };
+  const byName = (st.perms || {})[role.name] || {};
+  return { kind: "account", uid: acc.id, name: acc.name, user: acc.user, role: role.name, perms: Object.assign({}, byName, role.perms || {}, acc.perms || {}) };
+}, "getSession");
+var lv = /* @__PURE__ */ __name((sess, act) => {
+  if (!sess) return "none";
+  if (sess.kind === "master") return "edit";
+  return (sess.perms || {})[act] || "none";
+}, "lv");
+var canSee = /* @__PURE__ */ __name((sess, act) => lv(sess, act) === "view" || lv(sess, act) === "edit", "canSee");
+var canWrite = /* @__PURE__ */ __name((sess, act) => lv(sess, act) === "edit", "canWrite");
+var actFor = /* @__PURE__ */ __name((p, method, sess) => {
+  const isW = method !== "GET";
+  let act = "view", writeNeedsEdit = isW;
+  if (p === "/api/pays" && method === "GET") {
+    act = "paid";
+    if (!canSee(sess, "paid") && canSee(sess, "money")) act = "money";
+  } else if (p === "/api/pays" || p === "/api/cash" || p === "/api/pay" || p === "/api/pay2") act = "money";
+  else if (p === "/api/store") {
+    act = "view";
+    writeNeedsEdit = isW;
+  } else if (p === "/api/import") {
+    act = "edit";
+    writeNeedsEdit = true;
+  } else if (p === "/api/settings" || p === "/api/tpl" || p === "/api/backup" || p === "/api/freeze" || p === "/api/year" || p === "/api/years") {
+    act = "view";
+    writeNeedsEdit = isW;
+  } else if (p === "/api/audit") {
+    act = "view";
+    writeNeedsEdit = isW;
+  } else if (p === "/api/structure") {
+    act = "view";
+    writeNeedsEdit = isW;
+  } else if (p === "/api/rules") {
+    act = "view";
+    writeNeedsEdit = isW;
+  } else if (p === "/api/member" || p === "/api/member/edit") {
+    act = "edit";
+    writeNeedsEdit = method !== "GET";
+  } else if (p === "/api/fees") {
+    act = "money";
+    writeNeedsEdit = method !== "GET";
+  } else if (p === "/api/graph") {
+    act = "struct";
+    writeNeedsEdit = false;
+  } else if (p === "/api/export/members") {
+    act = "export";
+    writeNeedsEdit = false;
+  } else if (p === "/api/struct/parse") {
+    act = "edit";
+    writeNeedsEdit = true;
+  } else if (p === "/api/data") {
+    act = "view";
+    writeNeedsEdit = false;
+  } else if (p === "/api/export") {
+    act = "export";
+    writeNeedsEdit = false;
+  }
+  return { act, writeNeedsEdit };
+}, "actFor");
+var MEMBER_FIELDS = {
+  name: { max: 60, check: /* @__PURE__ */ __name((v) => String(v || "").trim().split(/\s+/).filter(Boolean).length >= 2 ? "" : "\u0627\u0644\u0627\u0633\u0645 \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0643\u0644\u0645\u062A\u064A\u0646 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644", "check") },
+  stage: { max: 20, check: /* @__PURE__ */ __name((v) => String(v || "").trim() ? "" : "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0645\u0637\u0644\u0648\u0628\u0629", "check") },
+  phone1: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
+  phone2: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
+  phone3: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
+  notes: { max: 200 },
+  sib_name: { max: 60 },
+  has_sib: { max: 10 },
+  req: { perm: "paid", check: /* @__PURE__ */ __name((v) => Number(v) >= 0 ? "" : "\u0627\u0644\u0645\u0628\u0644\u063A \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0635\u0641\u0631 \u0623\u0648 \u0623\u0643\u062A\u0631", "check") },
+  fee_cat_id: { perm: "paid", check: /* @__PURE__ */ __name((v) => v === "" || v == null || Number(v) >= 0 ? "" : "\u0641\u0626\u0629 \u0633\u0639\u0631 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D\u0629", "check") },
+  health: { max: 200, perm: "health" }
+};
+var applyMemberEdit = /* @__PURE__ */ __name(async (env, sess, ids, patch, actor, dry) => {
+  const keys = Object.keys(patch || {});
+  if (!keys.length) return { error: "\u0645\u0641\u064A\u0634 \u062D\u0642\u0644 \u0627\u062A\u0639\u062F\u0644", code: 400 };
+  for (const k of keys) {
+    const f = MEMBER_FIELDS[k];
+    if (!f) return { error: "\u062D\u0642\u0644 \u0645\u0634 \u0645\u0633\u0645\u0648\u062D: " + k, code: 400 };
+    if (f.perm && !canWrite(sess, f.perm)) return { error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u062A\u0639\u062F\u064A\u0644 \xAB" + k + "\xBB \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0639\u062F\u064A\u0644 \xAB" + f.perm + "\xBB", code: 403 };
+    const v = patch[k];
+    if (v != null && String(v).length > (f.max || 200)) return { error: "\u0642\u064A\u0645\u0629 \u0637\u0648\u064A\u0644\u0629 \u0623\u0648\u064A \u0641\u064A \xAB" + k + "\xBB", code: 400 };
+    if (f.check) {
+      const e = f.check(v);
+      if (e) return { error: e, code: 400 };
+    }
+  }
+  const out = { ok: true, dry: !!dry, updated: 0, scanned: 0, changed: [] };
+  const who = String(actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+  for (const id0 of ids) {
+    const id = Number(id0);
+    if (!id) continue;
+    out.scanned++;
+    const m = await env.DB.prepare("SELECT * FROM members WHERE id = ?").bind(id).first();
+    if (!m) {
+      out.changed.push({ id, skip: "\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F" });
+      continue;
+    }
+    const sets = [], binds = [], ch = [];
+    for (const k of keys) {
+      const before = m[k] == null ? "" : String(m[k]);
+      const raw = patch[k];
+      const after = k === "req" ? String(Number(raw || 0)) : raw == null ? "" : String(raw);
+      if (before === after) continue;
+      sets.push(k + " = ?");
+      binds.push(k === "req" ? Number(raw || 0) : raw);
+      ch.push({ field: k, before, after });
+    }
+    if (!ch.length) continue;
+    out.updated++;
+    out.changed.push({ id, fields: ch });
+    if (dry) continue;
+    const ts = (/* @__PURE__ */ new Date()).toISOString();
+    await env.DB.prepare("UPDATE members SET " + sets.join(", ") + ", updated_at = ? WHERE id = ?").bind(...binds, ts, id).run();
+    for (const c of ch) {
+      await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(ts, who, "\u062A\u0639\u062F\u064A\u0644 \u0641\u0631\u062F", id, c.field + ": " + (c.before || "\u0641\u0627\u0636\u064A") + " \u2192 " + (c.after || "\u0641\u0627\u0636\u064A")).run();
+      await logEdit(env, { who, what: "\u062A\u0639\u062F\u064A\u0644 \u0641\u0631\u062F", target: String(id), field: c.field, before: c.before, after: c.after });
+    }
+  }
+  return out;
+}, "applyMemberEdit");
+var gateOf = /* @__PURE__ */ __name((sess, p, method) => {
+  const g = actFor(p, method, sess);
+  if (g.act && !canSee(sess, g.act)) return 403;
+  if (g.writeNeedsEdit && !canWrite(sess, g.act)) return 403;
+  return 200;
+}, "gateOf");
+var stripRow = /* @__PURE__ */ __name((sess, r) => {
+  const o = Object.assign({}, r);
+  if (!canSee(sess, "nid")) {
+    o.ph = "";
+    o.p1 = "";
+    o.p2 = "";
+    o.p3 = "";
+  }
+  if (!canSee(sess, "health")) {
+    delete o.h;
+  }
+  if (!canSee(sess, "paid")) {
+    delete o.pd;
+    delete o.rq;
+    delete o.lf;
+  }
+  return o;
+}, "stripRow");
+var canAccounts = /* @__PURE__ */ __name((sess) => !!sess && (sess.kind === "master" || (sess.perms || {}).accounts === "edit"), "canAccounts");
+var xmlUnesc = /* @__PURE__ */ __name((v) => String(v == null ? "" : v).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (m, d) => String.fromCharCode(Number(d))).replace(/&amp;/g, "&"), "xmlUnesc");
+var xlsxSheets = /* @__PURE__ */ __name((u82) => {
+  const files = unzipSync(u82);
+  const dec = /* @__PURE__ */ __name((p) => files[p] ? strFromU8(files[p]) : "", "dec");
+  const shared = [];
+  const ss = dec("xl/sharedStrings.xml");
+  String(ss).replace(/<si>([\s\S]*?)<\/si>/g, (m, inner) => {
+    const parts = inner.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || [];
+    shared.push(xmlUnesc(parts.map((x2) => x2.replace(/<[^>]+>/g, "")).join("")));
+    return m;
+  });
+  const rels = dec("xl/_rels/workbook.xml.rels");
+  const relMap = {};
+  String(rels).replace(/<Relationship[^>]*>/g, (tag) => {
+    const id = (tag.match(/Id="([^"]+)"/) || [])[1];
+    const tgt = (tag.match(/Target="([^"]+)"/) || [])[1];
+    if (id && tgt) relMap[id] = tgt.replace(/^\.\//, "").replace(/^\/?xl\//, "");
+    return tag;
+  });
+  const sheets = [];
+  String(dec("xl/workbook.xml")).replace(/<sheet[^>]*>/g, (tag) => {
+    const name = xmlUnesc((tag.match(/name="([^"]*)"/) || [])[1] || "");
+    const rid = (tag.match(/r:id="([^"]+)"/) || [])[1] || "";
+    const target = relMap[rid];
+    if (!target) return tag;
+    const xml = dec("xl/" + target);
+    const rows = [];
+    String(xml).replace(/<row[^>]*>([\s\S]*?)<\/row>/g, (rm, cells) => {
+      const row = [];
+      String(cells).replace(/<c([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g, (cm, attrs, body) => {
+        const ref = (attrs.match(/r="([A-Z]+)\d+"/) || [])[1] || "";
+        const col = ref ? Array.from(ref).reduce((a, ch) => a * 26 + (ch.charCodeAt(0) - 64), 0) - 1 : row.length;
+        const t = (attrs.match(/t="([^"]+)"/) || [])[1] || "";
+        let v = "";
+        const b = body || "";
+        if (t === "s") v = shared[Number((b.match(/<v>([\s\S]*?)<\/v>/) || [])[1])] || "";
+        else if (t === "inlineStr") v = (b.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1] || "";
+        else v = (b.match(/<v>([\s\S]*?)<\/v>/) || [])[1] || "";
+        row[col] = xmlUnesc(v);
+        return cm;
+      });
+      rows.push(row);
+      return rm;
+    });
+    sheets.push({ name, rows });
+    return tag;
+  });
+  return sheets;
+}, "xlsxSheets");
+var readCookie = /* @__PURE__ */ __name((req, name) => {
+  const c = req.headers.get("cookie") || "";
+  const hit = c.split(";").map((x2) => x2.trim()).find((x2) => x2.indexOf(name + "=") === 0);
+  return hit ? hit.slice(name.length + 1) : "";
+}, "readCookie");
+var SIGNUP_HTML = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>\u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F \u2014 \u0628\u0631\u0646\u0627\u0645\u062C \u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0629</title>
+<style>body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#0f1b3d;color:#fff;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+.box{width:100%;max-width:380px;padding:22px;background:#fff;color:#12203f;border-radius:18px;box-sizing:border-box}
+h1{font-size:18px;margin:0 0 6px}p{font-size:13px;color:#5a6480;margin:0 0 14px}
+label{display:block;font-size:12.5px;color:#5a6480;margin:10px 0 4px}
+input,select,textarea{width:100%;padding:12px;border:1px solid #d5dae6;border-radius:12px;font-size:15px;box-sizing:border-box;font-family:inherit}
+button{width:100%;margin-top:14px;padding:13px;border:0;border-radius:12px;background:#1c2f6b;color:#fff;font-size:15px;font-weight:600}
+.err{color:#b42318;font-size:12.5px;margin-top:10px;min-height:16px}
+.ok{background:#0E7A57;border-radius:12px;padding:14px;margin-top:12px;color:#fff;font-size:14px}
+code{display:block;background:#f3f5fa;color:#12203f;border-radius:10px;padding:10px;margin:6px 0;font-size:18px;letter-spacing:1px;text-align:center;font-weight:700}
+a{color:#1c2f6b;font-size:13px}</style></head>
+<body><div class="box" id="box">
+<h1>\u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F</h1><p>\u0627\u0643\u062A\u0628 \u0628\u064A\u0627\u0646\u0627\u062A\u0643\u060C \u0648\u0647\u0646\u0637\u0644\u0639\u0644\u0643 \u0627\u0633\u0645 \u0645\u0633\u062A\u062E\u062F\u0645 \u0648\u0643\u0644\u0645\u0629 \u0633\u0631. \u0627\u0644\u062D\u0633\u0627\u0628 \u0628\u064A\u0634\u062A\u063A\u0644 \u0628\u0639\u062F \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646.</p>
+<label>\u0627\u0644\u0627\u0633\u0645 \u0628\u0627\u0644\u0643\u0627\u0645\u0644</label><input id="name" autocomplete="name" placeholder="\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0631\u0628\u0627\u0639\u064A">
+<label>\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A</label><input id="nid" inputmode="numeric" maxlength="14" placeholder="\u0661\u0664 \u0631\u0642\u0645">
+<label>\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">
+<label>\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0645\u064A\u0644\u0627\u062F</label><input id="birth" placeholder="\u0645\u062B\u0627\u0644: 2010-05-12">
+<label>\u0627\u0644\u0642\u0637\u0627\u0639</label><select id="sector"><option value="">\u0627\u062E\u062A\u0627\u0631 \u0627\u0644\u0642\u0637\u0627\u0639</option></select>
+<label>\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u062F\u0631\u0627\u0633\u064A\u0629</label><input id="stage" placeholder="\u0645\u062B\u0627\u0644: \u0623\u0648\u0644\u0649 \u0625\u0639\u062F\u0627\u062F\u064A">
+<label>\u0645\u0644\u0627\u062D\u0638\u0627\u062A (\u0627\u062E\u062A\u064A\u0627\u0631\u064A)</label><textarea id="note" rows="2" placeholder="\u0623\u064A \u062D\u0627\u062C\u0629 \u062A\u062D\u0628 \u062A\u0642\u0648\u0644\u0647\u0627"></textarea>
+<button id="go">\u0633\u062C\u0651\u0644</button><div class="err" id="e"></div>
+<div style="margin-top:12px;text-align:center"><a href="/login">\u0639\u0646\u062F\u0643 \u062D\u0633\u0627\u0628\u061F \u0627\u062F\u062E\u0644</a></div>
+</div>
+<script>
+fetch('/api/sectors-public').then(function(r){return r.json();}).then(function(d){
+  var sel=document.getElementById('sector');
+  (d.sectors||[]).forEach(function(s){var o=document.createElement('option');o.value=s;o.textContent=s;sel.appendChild(o);});
+}).catch(function(){});
+document.getElementById('go').onclick=async function(){
+  var b={name:document.getElementById('name').value,nid:document.getElementById('nid').value,phone:document.getElementById('phone').value,
+         birth:document.getElementById('birth').value,sector:document.getElementById('sector').value,
+         stage:document.getElementById('stage').value,note:document.getElementById('note').value};
+  var e=document.getElementById('e'); e.textContent='';
+  var r=await fetch('/api/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
+  var j={}; try{j=await r.json();}catch(x){}
+  if(!r.ok){e.textContent=j.error||'\u0645\u0634 \u0642\u0627\u062F\u0631 \u0623\u0633\u062C\u0651\u0644';return;}
+  document.getElementById('box').innerHTML='<h1>\u062D\u0633\u0627\u0628\u0643 \u0627\u062A\u0639\u0645\u0644</h1>'+
+    (j.pending?'<p>\u062D\u0633\u0627\u0628\u0643 \u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646. \u0627\u062D\u0641\u0638 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u062F\u064A\u060C \u0648\u0647\u062A\u0633\u062A\u062E\u062F\u0645\u0647\u0627 \u0644\u0644\u062F\u062E\u0648\u0644 \u0628\u0639\u062F \u0645\u0627 \u064A\u062A\u0641\u0639\u0651\u0644.</p>':'<p>\u062D\u0633\u0627\u0628\u0643 \u0634\u063A\u0627\u0644. \u0627\u062D\u0641\u0638 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u062F\u064A \u0644\u0644\u062F\u062E\u0648\u0644.</p>')+
+    '<label>\u0627\u0633\u0645 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645</label><code>'+j.user+'</code><label>\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631</label><code>'+j.pass+'</code>'+
+    '<div class="ok">\u0635\u0648\u0651\u0631 \u0627\u0644\u0634\u0627\u0634\u0629 \u062F\u064A \u0623\u0648 \u0627\u0643\u062A\u0628\u0647\u0645 \u0641\u064A \u0645\u0643\u0627\u0646 \u0622\u0645\u0646 \u2014 \u0645\u0634 \u0647\u062A\u0638\u0647\u0631 \u062A\u0627\u0646\u064A.</div>'+
+    '<div style="margin-top:14px;text-align:center"><a href="/login">\u0631\u0648\u062D \u0644\u0634\u0627\u0634\u0629 \u0627\u0644\u062F\u062E\u0648\u0644</a></div>';
+};
+<\/script></body></html>`;
+var LOGIN_HTML = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>\u062F\u062E\u0648\u0644 \u2014 \u0628\u0631\u0646\u0627\u0645\u062C \u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0629</title>
+<style>body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#0f1b3d;color:#fff;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.box{width:100%;max-width:340px;padding:22px;background:#fff;color:#12203f;border-radius:18px;margin:16px}
+h1{font-size:18px;margin:0 0 6px}p{font-size:13px;color:#5a6480;margin:0 0 14px}
+input{width:100%;padding:13px;border:1px solid #d5dae6;border-radius:12px;font-size:16px;box-sizing:border-box}
+button{width:100%;margin-top:12px;padding:13px;border:0;border-radius:12px;background:#1c2f6b;color:#fff;font-size:15px;font-weight:600}
+.err{color:#b42318;font-size:12.5px;margin-top:10px;min-height:16px}</style></head>
+<body><div class="box"><h1>\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u062C\u0645\u0648\u0639\u0629 \u0623\u06A4\u0627 \u0634\u0646\u0648\u062F\u0629</h1><p>\u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u0642\u0641\u0648\u0644 \u2014 \u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645 \u0648\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631.</p>
+<input id="u" type="text" placeholder="\u0627\u0633\u0645 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645 (\u0633\u064A\u0628\u0647 \u0641\u0627\u0636\u064A \u0644\u0644\u0623\u062F\u0645\u0646)" autocomplete="username" style="margin-bottom:8px">
+<input id="p" type="password" placeholder="\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631" autocomplete="current-password">
+<button id="b">\u062F\u062E\u0648\u0644</button><div class="err" id="e"></div><div style="margin-top:12px;text-align:center"><a href="/signup" style="color:#1c2f6b;font-size:13px">\u0645\u0639\u0646\u062F\u0643\u0634 \u062D\u0633\u0627\u0628\u061F \u0633\u062C\u0651\u0644 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F</a></div></div>
+<script>
+document.getElementById('b').onclick=async function(){
+  var v=document.getElementById('p').value;
+  var us=document.getElementById('u').value.trim();
+  var r=await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({user:us,pass:v})});
+  if(r.ok){location.reload();}else{var j={};try{j=await r.json();}catch(e){}document.getElementById('e').textContent=j.error||'\u0627\u0644\u062F\u062E\u0648\u0644 \u0645\u0634 \u0645\u0638\u0628\u0648\u0637';}
+};
+document.getElementById('p').addEventListener('keydown',function(e){if(e.key==='Enter')document.getElementById('b').click();});
+document.getElementById('u').addEventListener('keydown',function(e){if(e.key==='Enter')document.getElementById('p').focus();});
+<\/script></body></html>`;
+var index_default = {
+  async fetch(req, env) {
+    const u = new URL(req.url);
+    const p = u.pathname;
+    if (p === "/api/login" && req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      const pass = String(b.pass || "");
+      const user = String(b.user || "").trim();
+      if (user) {
+        const accounts = await kvJson(env, "accounts", []);
+        const acc = accounts.find((a) => a.user === user);
+        if (!acc) return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }, 401);
+        if (acc.status === "pending") return json({ error: "\u062D\u0633\u0627\u0628\u0643 \u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646" }, 403);
+        if (acc.active === false) return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u0648\u0642\u0648\u0641" }, 403);
+        const h = await hashPass(pass, acc.salt || "");
+        if (h !== acc.hash) return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);
+        const tok = randHex(24);
+        const sessions = await kvJson(env, "sessions", {});
+        sessions[tok] = { uid: acc.id, ts: (/* @__PURE__ */ new Date()).toISOString() };
+        Object.keys(sessions).forEach((k) => {
+          if (sessions[k] && sessions[k].ts && Date.now() - new Date(sessions[k].ts).getTime() > 30 * 864e5) delete sessions[k];
+        });
+        await env.SCOUT_KV.put("sessions", JSON.stringify(sessions));
+        await logEdit(env, { who: acc.name || acc.user, what: "\u062F\u062E\u0648\u0644 \u062D\u0633\u0627\u0628", target: acc.user, field: "\u062F\u0648\u0631", before: "", after: acc.roleId || "" });
+        return new Response(JSON.stringify({ ok: true, name: acc.name, role: acc.roleId || "" }), { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "set-cookie": "scout_sid=" + tok + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" } });
+      }
+      const good = String(env.SCOUT_PASS || "");
+      if (!good) return json({ error: "\u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u0634 \u0645\u062A\u0638\u0628\u0637 \u2014 \u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u0645\u0634 \u0645\u062A\u0633\u062C\u0644\u0629" }, 503);
+      if (pass !== good) return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);
+      const val = await authCookie(env);
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "set-cookie": "scout_auth=" + val + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" } });
+    }
+    if (p === "/api/logout") {
+      const sid = req.headers.get("x-scout-session") || readCookie(req, "scout_sid");
+      if (sid) {
+        const sessions = await kvJson(env, "sessions", {});
+        if (sessions[sid]) {
+          delete sessions[sid];
+          await env.SCOUT_KV.put("sessions", JSON.stringify(sessions));
+        }
+      }
+      const h = new Headers({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      h.append("set-cookie", "scout_auth=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
+      h.append("set-cookie", "scout_sid=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: h });
+    }
+    if (p === "/signup") {
+      return new Response(SIGNUP_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+    if (p === "/api/sectors-public") {
+      const raw = await env.SCOUT_KV.get("real_data");
+      let secs = [];
+      try {
+        const d = raw ? JSON.parse(raw) : null;
+        const set = {};
+        (d && d.rows || []).forEach((r) => {
+          if (r.s) set[r.s] = 1;
+        });
+        secs = Object.keys(set);
+      } catch (e) {
+      }
+      return json({ sectors: secs });
+    }
+    if (p === "/api/signup" && req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      const name = String(b.name || "").trim().slice(0, 80);
+      const nid = String(b.nid || "").replace(/\D/g, "").slice(0, 20);
+      const phone = String(b.phone || "").replace(/[^\d+]/g, "").slice(0, 20);
+      const birth = String(b.birth || "").trim().slice(0, 20);
+      const sector = String(b.sector || "").trim().slice(0, 40);
+      const stage = String(b.stage || "").trim().slice(0, 40);
+      const note = String(b.note || "").trim().slice(0, 200);
+      if (!name || name.split(/\s+/).length < 2) return bad("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645\u0643 \u0628\u0627\u0644\u0643\u0627\u0645\u0644");
+      if (nid.length !== 14) return bad("\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A \u0644\u0627\u0632\u0645 \u0661\u0664 \u0631\u0642\u0645");
+      if (phone.length < 10) return bad("\u0631\u0642\u0645 \u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0645\u0634 \u0645\u0638\u0628\u0648\u0637");
+      const accounts = await kvJson(env, "accounts", []);
+      if (accounts.some((a) => a.nid && a.nid === nid)) return bad("\u0641\u064A\u0647 \u062D\u0633\u0627\u0628 \u0645\u0642\u062F\u0645 \u0628\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A \u062F\u0647 \u0628\u0627\u0644\u0641\u0639\u0644");
+      const st = await kvJson(env, "settings", {});
+      const autoActive = String(await ruleVal(env, "signup_auto", "0")) === "1" || String(st.signupApproval || "pending") === "auto";
+      let user = "";
+      for (let i2 = 0; i2 < 6; i2++) {
+        const cand = "s" + String(Math.floor(1e5 + Math.random() * 9e5));
+        if (!accounts.some((a) => a.user === cand)) {
+          user = cand;
+          break;
+        }
+      }
+      if (!user) return bad("\u0645\u0634 \u0642\u0627\u062F\u0631 \u0623\u0648\u0644\u0651\u062F \u0627\u0633\u0645 \u0645\u0633\u062A\u062E\u062F\u0645 \u2014 \u062C\u0631\u0628 \u062A\u0627\u0646\u064A", 500);
+      const chars = "abcdefghjkmnpqrstuvwxyz23456789";
+      let pass = "";
+      const rnd = crypto.getRandomValues(new Uint8Array(10));
+      for (let i2 = 0; i2 < 10; i2++) pass += chars[rnd[i2] % chars.length];
+      const salt = randHex(16);
+      const hash = await hashPass(pass, salt);
+      const acc = {
+        id: "u" + Date.now(),
+        user,
+        name,
+        roleId: "",
+        salt,
+        hash,
+        perms: {},
+        active: autoActive,
+        status: autoActive ? "active" : "pending",
+        nid,
+        phone,
+        birth,
+        sector,
+        stage,
+        note,
+        created: (/* @__PURE__ */ new Date()).toISOString(),
+        source: "signup"
+      };
+      accounts.push(acc);
+      await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+      await logEdit(env, { who: name, what: "\u0637\u0644\u0628 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F", target: user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "", after: acc.status });
+      return json({ ok: true, user, pass, status: acc.status, pending: !autoActive });
+    }
+    if (p === "/map" && req.method === "GET") {
+      const skipP = /* @__PURE__ */ new Set(["_cf_KV", "d1_migrations", "sqlite_sequence", "meta", "sync_changes", "sync_runs", "sheet_sources", "sessions"]);
+      const allP = (await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results || [];
+      const tblsP = allP.map((r) => r.name).filter((x2) => !skipP.has(x2) && !/^_cf_/.test(x2));
+      const nodesP = [];
+      const edgesP = [];
+      for (const t of tblsP) {
+        nodesP.push({ id: t });
+        let fksP = [];
+        try {
+          fksP = (await env.DB.prepare("SELECT * FROM pragma_foreign_key_list('" + t + "')").all()).results || [];
+        } catch (e) {
+          fksP = [];
+        }
+        for (const f of fksP) edgesP.push({ from: t, to: f.table, col: f.from, kind: "fk" });
+        let colsP = [];
+        try {
+          colsP = (await env.DB.prepare("SELECT name FROM pragma_table_info('" + t + "')").all()).results || [];
+        } catch (e) {
+          colsP = [];
+        }
+        for (const c of colsP) {
+          const mm = /^(.+?)_id$/.exec(c.name);
+          if (!mm) continue;
+          const base = mm[1];
+          const cand = tblsP.find((x2) => x2 === base || x2 === base + "s" || x2 === base + "es");
+          if (cand && cand !== t && !edgesP.some((e) => e.from === t && e.to === cand && e.col === c.name)) edgesP.push({ from: t, to: cand, col: c.name, kind: "col" });
+        }
+      }
+      const hasP = /* @__PURE__ */ __name((x2) => nodesP.some((n22) => n22.id === x2), "hasP");
+      const chainsP = [
+        { id: "pay", label: "\u0627\u0644\u062F\u0641\u0639\u0629", note: "\u062F\u0641\u0639\u0629 \u0628\u062A\u062A\u0633\u062C\u0644 \u2192 \u0631\u0635\u064A\u062F \u0627\u0644\u0639\u0636\u0648 \u0627\u0644\u0645\u062F\u0641\u0648\u0639 \u2192 \u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u0637\u0627\u0639 \u2192 \u0627\u0644\u062E\u0632\u0646\u0629 \u2192 \u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0623\u0639\u062F\u0627\u062F", steps: ["rel_payment", "members", "sectors", "rel_cash", "cash_book"].filter(hasP) },
+        { id: "fee", label: "\u0641\u0626\u0629 \u0627\u0644\u0633\u0639\u0631", note: "\u0641\u0626\u0629 \u0628\u0633\u0639\u0631 \u0644\u0644\u0633\u0646\u0629 \u2192 \u0633\u0639\u0631 \u0627\u0644\u0639\u0636\u0648 \u2192 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u2192 \u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u0637\u0627\u0639", steps: ["lk_fee_cat", "lk_fee_price", "members", "sectors"].filter(hasP) },
+        { id: "camp", label: "\u0627\u0644\u0645\u0639\u0633\u0643\u0631", note: "\u062A\u0633\u062C\u064A\u0644 \u0641\u064A \u0645\u0639\u0633\u0643\u0631 \u2192 \u0633\u0639\u0631 \u0627\u0644\u0645\u0639\u0633\u0643\u0631 \u2192 \u0627\u0644\u0645\u0637\u0644\u0648\u0628", steps: ["rel_camp", "rel_camp_reg", "members"].filter(hasP) },
+        { id: "att", label: "\u0627\u0644\u062D\u0636\u0648\u0631", note: "\u062D\u0636\u0648\u0631 \u0627\u062C\u062A\u0645\u0627\u0639 \u2192 \u0646\u0633\u0628\u0629 \u0627\u0644\u0639\u0636\u0648 \u2192 \u0627\u0644\u062A\u0642\u0631\u064A\u0631", steps: ["lk_meeting", "rel_attendance", "members"].filter(hasP) },
+        { id: "log", label: "\u0627\u0644\u0633\u062C\u0644", note: "\u0623\u064A \u062A\u0639\u062F\u064A\u0644 \u0628\u064A\u062A\u0643\u062A\u0628 \u0641\u064A audit \u0648 audit_log \u0628\u0627\u0644\u0642\u062F\u064A\u0645 \u0648\u0627\u0644\u062C\u062F\u064A\u062F", steps: ["members", "audit", "audit_log"].filter(hasP) }
+      ].filter((c) => c.steps.length > 1);
+      const wantExport = new URL(req.url).searchParams.get("export") === "1";
+      if (wantExport) {
+        const LBLP = { members: "\u0627\u0644\u0623\u0639\u0636\u0627\u0621", sectors: "\u0627\u0644\u0642\u0637\u0627\u0639\u0627\u062A", teams: "\u0627\u0644\u0641\u0631\u0642", users: "\u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645\u0648\u0646", audit: "\u0627\u0644\u0633\u062C\u0644", audit_log: "\u0633\u062C\u0644 \u0627\u0644\u062A\u0639\u062F\u064A\u0644\u0627\u062A", rel_payment: "\u0627\u0644\u062F\u0641\u0639\u0627\u062A", rel_cash: "\u062D\u0631\u0643\u0629 \u0627\u0644\u062E\u0632\u0646\u0629", cash_book: "\u0627\u0644\u062E\u0632\u0646\u0629", rel_camp: "\u0627\u0644\u0645\u0639\u0633\u0643\u0631\u0627\u062A", rel_camp_reg: "\u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u0645\u0639\u0633\u0643\u0631", rel_attendance: "\u0627\u0644\u062D\u0636\u0648\u0631", rel_custody: "\u0627\u0644\u0639\u064F\u0647\u062F\u0629", rel_position: "\u0627\u0644\u0645\u0646\u0627\u0635\u0628", rel_account: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A", lk_fee_cat: "\u0627\u0644\u0641\u0626\u0627\u062A \u0627\u0644\u0633\u0639\u0631\u064A\u0629", lk_fee_price: "\u0623\u0633\u0639\u0627\u0631 \u0627\u0644\u0641\u0626\u0627\u062A", lk_sector: "\u0642\u0637\u0627\u0639\u0627\u062A (\u0642\u0627\u064A\u0645\u0629)", lk_group: "\u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0627\u062A", lk_dept: "\u0627\u0644\u0625\u062F\u0627\u0631\u0627\u062A", lk_item: "\u0627\u0644\u0645\u062E\u0632\u0646", lk_meeting: "\u0627\u0644\u0627\u062C\u062A\u0645\u0627\u0639\u0627\u062A", lk_role: "\u0627\u0644\u0623\u062F\u0648\u0627\u0631", lk_stage: "\u0627\u0644\u0645\u0631\u0627\u062D\u0644", lk_title: "\u0627\u0644\u0645\u0633\u0645\u064A\u0627\u062A", lk_year: "\u0627\u0644\u0633\u0646\u0648\u0627\u062A", rules: "\u0627\u0644\u0642\u0648\u0627\u0639\u062F", sheet_sources: "\u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0634\u064A\u062A\u0627\u062A", meta: "\u0625\u0639\u062F\u0627\u062F\u0627\u062A", sync_changes: "\u062A\u063A\u064A\u064A\u0631\u0627\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629", sync_runs: "\u062A\u0634\u063A\u064A\u0644\u0627\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629" };
+        const svg = exportMapSvg({ nodes: nodesP, edges: edgesP }, LBLP);
+        return new Response('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;background:#F7F9FD}svg{display:block}</style></head><body>' + svg + "</body></html>", { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      }
+      return new Response(publicMapHtml({ nodes: nodesP, edges: edgesP, chains: chainsP }), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300" } });
+    }
+    const sess = await getSession(req, env);
+    const ok = !!sess;
+    if (p === "/login") {
+      if (ok) return Response.redirect(u.origin + "/", 302);
+      return new Response(LOGIN_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+    if (!ok) {
+      if (p.startsWith("/api/")) return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644" }, 401);
+      return new Response(LOGIN_HTML, { status: 401, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+    if (p === "/data/real.json" || p.startsWith("/data/")) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+    if (p === "/api/me") return json({ user: sess.user, name: sess.name, role: sess.role, kind: sess.kind, perms: sess.perms });
+    if (p === "/api/accounts") {
+      if (!canAccounts(sess)) return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
+      const accounts = await kvJson(env, "accounts", []);
+      if (req.method === "GET") return json({ accounts: accounts.map((a) => ({ id: a.id, user: a.user, name: a.name, roleId: a.roleId, active: a.active !== false, status: a.status || "active", perms: a.perms || {}, created: a.created || "", nid: a.nid || "", phone: a.phone || "", sector: a.sector || "", stage: a.stage || "", note: a.note || "", source: a.source || "" })) });
+      const b = await req.json().catch(() => ({}));
+      const op = String(b.op || "");
+      if (op === "add") {
+        const user = String(b.user || "").trim().slice(0, 40);
+        const name = String(b.name || "").trim().slice(0, 60);
+        const pass = String(b.pass || "");
+        const roleId = String(b.roleId || "").slice(0, 40);
+        if (!user || !name || pass.length < 8) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0633\u0645 \u0648\u0645\u0633\u062A\u062E\u062F\u0645 \u0648\u0643\u0644\u0645\u0629 \u0633\u0631 \u0668 \u062D\u0631\u0648\u0641 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644");
+        if (accounts.some((a) => a.user === user)) return bad("\u0627\u0633\u0645 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645 \u0645\u0633\u062A\u0639\u0645\u0644");
+        const salt = randHex(16);
+        const hash = await hashPass(pass, salt);
+        const acc = { id: "u" + Date.now(), user, name, roleId, salt, hash, perms: b.perms || {}, active: true, created: (/* @__PURE__ */ new Date()).toISOString() };
+        accounts.push(acc);
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await logEdit(env, { who: sess.name, what: "\u0625\u0646\u0634\u0627\u0621 \u062D\u0633\u0627\u0628", target: user, field: "\u0627\u0644\u062F\u0648\u0631", before: "", after: roleId });
+        return json({ ok: true, account: { id: acc.id, user, name, roleId } });
+      }
+      const id = String(b.id || "");
+      const i2 = accounts.findIndex((a) => a.id === id);
+      if (i2 < 0) return bad("\u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+      if (op === "del") {
+        accounts.splice(i2, 1);
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await logEdit(env, { who: sess.name, what: "\u062D\u0630\u0641 \u062D\u0633\u0627\u0628", target: accounts[i2] ? accounts[i2].user : id, field: "", before: id, after: "" });
+        return json({ ok: true });
+      }
+      if (op === "pass") {
+        const pass = String(b.pass || "");
+        if (pass.length < 8) return bad("\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u0642\u0635\u064A\u0631\u0629");
+        accounts[i2].salt = randHex(16);
+        accounts[i2].hash = await hashPass(pass, accounts[i2].salt);
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await logEdit(env, { who: sess.name, what: "\u062A\u063A\u064A\u064A\u0631 \u0643\u0644\u0645\u0629 \u0633\u0631", target: accounts[i2].user, field: "", before: "", after: "" });
+        return json({ ok: true });
+      }
+      if (op === "role") {
+        accounts[i2].roleId = String(b.roleId || "").slice(0, 40);
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await logEdit(env, { who: sess.name, what: "\u062A\u063A\u064A\u064A\u0631 \u062F\u0648\u0631 \u062D\u0633\u0627\u0628", target: accounts[i2].user, field: "\u0627\u0644\u062F\u0648\u0631", before: "", after: accounts[i2].roleId });
+        return json({ ok: true });
+      }
+      if (op === "approve") {
+        accounts[i2].active = true;
+        accounts[i2].status = "active";
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await logEdit(env, { who: sess.name, what: "\u062A\u0641\u0639\u064A\u0644 \u062D\u0633\u0627\u0628", target: accounts[i2].user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "pending", after: "active" });
+        return json({ ok: true });
+      }
+      if (op === "reject") {
+        const u2 = accounts[i2].user;
+        accounts.splice(i2, 1);
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await logEdit(env, { who: sess.name, what: "\u0631\u0641\u0636 \u062D\u0633\u0627\u0628", target: u2, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "pending", after: "\u0645\u062D\u0630\u0648\u0641" });
+        return json({ ok: true });
+      }
+      if (op === "active") {
+        accounts[i2].active = b.active !== false;
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await logEdit(env, { who: sess.name, what: b.active !== false ? "\u062A\u0641\u0639\u064A\u0644 \u062D\u0633\u0627\u0628" : "\u0625\u064A\u0642\u0627\u0641 \u062D\u0633\u0627\u0628", target: accounts[i2].user, field: "", before: "", after: "" });
+        return json({ ok: true });
+      }
+      return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+    }
+    {
+      const isW = req.method !== "GET";
+      const g0 = actFor(p, req.method, sess);
+      let act = g0.act, writeNeedsEdit = g0.writeNeedsEdit;
+      if (act && !canSee(sess, act)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \xAB" + act + "\xBB", need: act, code: 403 }, 403);
+      if (writeNeedsEdit && !canWrite(sess, act)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u062A\u0639\u062F\u064A\u0644 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0639\u062F\u064A\u0644 \u0639\u0644\u0649 \xAB" + act + "\xBB", need: act, code: 403 }, 403);
+    }
+    if (!p.startsWith("/api/")) return env.ASSETS.fetch(req);
+    try {
+      if (p === "/api/data") {
+        const raw = await env.SCOUT_KV.get("real_data");
+        if (!raw) return bad("\u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+        if (sess.kind === "master") return new Response(raw, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store, private" } });
+        const d = JSON.parse(raw);
+        const ph = canSee(sess, "nid");
+        const hl = canSee(sess, "health");
+        const pd = canSee(sess, "paid");
+        d.rows = (d.rows || []).map((r) => stripRow(sess, r));
+        d.filtered = { phones: !ph, health: !hl, paid: !pd };
+        return json(d);
+      }
+      if (p === "/api/health") {
+        const c = await env.DB.prepare("SELECT COUNT(*) AS n FROM members").first();
+        return json({ ok: true, members: c ? c.n : 0, ts: (/* @__PURE__ */ new Date()).toISOString() });
+      }
+      if (p === "/api/summary") {
+        const rows = await env.DB.prepare(
+          `SELECT m.sector, COUNT(*) AS n, SUM(${MONEY_EXPR("m")}) AS paid, SUM(${MONEY_LEFT("m")}) AS left_amt, SUM(${CAMP_REQ("m")}) AS req, SUM(m.req) AS req_sheet, SUM(CASE WHEN ${MONEY_EXPR("m")} > 0 THEN 1 ELSE 0 END) AS paid_n FROM members m GROUP BY m.sector ORDER BY n DESC`
+        ).all();
+        const t = await env.DB.prepare(`SELECT COUNT(*) AS n, SUM(${MONEY_EXPR("m")}) AS paid, SUM(${MONEY_LEFT("m")}) AS left_amt, SUM(${CAMP_REQ("m")}) AS req, SUM(m.req) AS req_sheet, SUM(CASE WHEN ${MONEY_EXPR("m")} > 0 THEN 1 ELSE 0 END) AS paid_n, SUM(CASE WHEN m.health <> "" THEN 1 ELSE 0 END) AS health_n, SUM(CASE WHEN m.has_sib LIKE "Y%" THEN 1 ELSE 0 END) AS sib_n FROM members m`).first();
+        const a = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit").first();
+        const secs = rows.results || [];
+        const tot = t || {};
+        if (!canSee(sess, "paid")) {
+          const strip = /* @__PURE__ */ __name((o) => {
+            const c = Object.assign({}, o);
+            ["paid", "left_amt", "req", "paid_n"].forEach((k) => {
+              delete c[k];
+            });
+            return c;
+          }, "strip");
+          return json({ sectors: secs.map(strip), totals: strip(tot), edits: a ? a.n : 0, moneyHidden: true });
+        }
+        return json({ sectors: secs, totals: tot, edits: a ? a.n : 0 });
+      }
+      if (p === "/api/graph") {
+        const skip = /* @__PURE__ */ new Set(["_cf_KV", "d1_migrations", "sqlite_sequence", "meta", "sync_changes", "sync_runs", "sheet_sources", "sessions"]);
+        const all = (await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results || [];
+        const tbls = all.map((r) => r.name).filter((x2) => !skip.has(x2) && !/^_cf_/.test(x2));
+        const nodes = [];
+        const edges = [];
+        for (const t of tbls) {
+          let cnt = null;
+          try {
+            const c = await env.DB.prepare('SELECT COUNT(*) AS n FROM "' + t + '"').first();
+            cnt = c ? c.n : null;
+          } catch (e) {
+            cnt = null;
+          }
+          nodes.push({ id: t, n: cnt });
+          let fks = [];
+          try {
+            fks = (await env.DB.prepare("SELECT * FROM pragma_foreign_key_list('" + t + "')").all()).results || [];
+          } catch (e) {
+            fks = [];
+          }
+          for (const f of fks) edges.push({ from: t, to: f.table, col: f.from, kind: "fk" });
+          let cols = [];
+          try {
+            cols = (await env.DB.prepare("SELECT name FROM pragma_table_info('" + t + "')").all()).results || [];
+          } catch (e) {
+            cols = [];
+          }
+          for (const c of cols) {
+            const mm = /^(.+?)_id$/.exec(c.name);
+            if (!mm) continue;
+            const base = mm[1];
+            const cand = tbls.find((x2) => x2 === base || x2 === base + "s" || x2 === base + "es");
+            if (cand && cand !== t && !edges.some((e) => e.from === t && e.to === cand && e.col === c.name)) edges.push({ from: t, to: cand, col: c.name, kind: "col" });
+          }
+        }
+        const has = /* @__PURE__ */ __name((x2) => nodes.some((n22) => n22.id === x2), "has");
+        const chains = [
+          { id: "pay", label: "\u0627\u0644\u062F\u0641\u0639\u0629", note: "\u062F\u0641\u0639\u0629 \u0628\u062A\u062A\u0633\u062C\u0644 \u2192 \u0631\u0635\u064A\u062F \u0627\u0644\u0639\u0636\u0648 \u0627\u0644\u0645\u062F\u0641\u0648\u0639 \u2192 \u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u0637\u0627\u0639 \u2192 \u0627\u0644\u062E\u0632\u0646\u0629 \u2192 \u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0623\u0639\u062F\u0627\u062F", steps: ["rel_payment", "members", "sectors", "rel_cash", "cash_book"].filter(has) },
+          { id: "fee", label: "\u0641\u0626\u0629 \u0627\u0644\u0633\u0639\u0631", note: "\u0641\u0626\u0629 \u0628\u0633\u0639\u0631 \u0644\u0644\u0633\u0646\u0629 \u2192 \u0633\u0639\u0631 \u0627\u0644\u0639\u0636\u0648 \u2192 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u2192 \u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u0637\u0627\u0639", steps: ["lk_fee_cat", "lk_fee_price", "members", "sectors"].filter(has) },
+          { id: "camp", label: "\u0627\u0644\u0645\u0639\u0633\u0643\u0631", note: "\u062A\u0633\u062C\u064A\u0644 \u0641\u064A \u0645\u0639\u0633\u0643\u0631 \u2192 \u0633\u0639\u0631 \u0627\u0644\u0645\u0639\u0633\u0643\u0631 \u2192 \u0627\u0644\u0645\u0637\u0644\u0648\u0628", steps: ["rel_camp", "rel_camp_reg", "members"].filter(has) },
+          { id: "att", label: "\u0627\u0644\u062D\u0636\u0648\u0631", note: "\u062D\u0636\u0648\u0631 \u0627\u062C\u062A\u0645\u0627\u0639 \u2192 \u0646\u0633\u0628\u0629 \u0627\u0644\u0639\u0636\u0648 \u2192 \u0627\u0644\u062A\u0642\u0631\u064A\u0631", steps: ["lk_meeting", "rel_attendance", "members"].filter(has) },
+          { id: "log", label: "\u0627\u0644\u0633\u062C\u0644", note: "\u0623\u064A \u062A\u0639\u062F\u064A\u0644 \u0628\u064A\u062A\u0643\u062A\u0628 \u0641\u064A audit \u0648 audit_log \u0628\u0627\u0644\u0642\u062F\u064A\u0645 \u0648\u0627\u0644\u062C\u062F\u064A\u062F", steps: ["members", "audit", "audit_log"].filter(has) }
+        ].filter((c) => c.steps.length > 1);
+        return json({ nodes, edges, chains, tables: tbls.length, at: (/* @__PURE__ */ new Date()).toISOString(), src: "d1" });
+      }
+      if (p === "/api/fees") {
+        if (req.method === "GET") {
+          const u2 = new URL(req.url);
+          const mId = Number(u2.searchParams.get("member") || 0);
+          const cats = (await env.DB.prepare("SELECT id, name, active, sort FROM lk_fee_cat ORDER BY sort, id").all()).results || [];
+          const prices = (await env.DB.prepare("SELECT cat_id, year_label, price FROM lk_fee_price").all()).results || [];
+          const years = [...new Set(prices.map((x2) => x2.year_label))].sort();
+          const year = String(u2.searchParams.get("year") || (years.length ? years[years.length - 1] : ""));
+          const cnt = (await env.DB.prepare("SELECT fee_cat_id AS c, COUNT(*) AS n FROM members GROUP BY fee_cat_id").all()).results || [];
+          const byCat = {};
+          let noCat = 0;
+          cnt.forEach((r) => {
+            if (r.c == null) noCat = r.n;
+            else byCat[r.c] = r.n;
+          });
+          const tot = await env.DB.prepare("SELECT COUNT(*) AS n FROM members").first();
+          const out = { year, years, cats: cats.map((c) => {
+            const pr = prices.find((x2) => x2.cat_id === c.id && x2.year_label === year);
+            return { id: c.id, name: c.name, active: !!c.active, price: pr ? pr.price : null, members: byCat[c.id] || 0 };
+          }), no_cat: noCat, members: tot ? tot.n : 0, src: "d1" };
+          if (u2.searchParams.get("summary") === "1") {
+            const latest = years.length ? years[years.length - 1] : "";
+            const ft = latest ? await env.DB.prepare("SELECT COUNT(*) AS n, SUM(p.price) AS total FROM members m JOIN lk_fee_price p ON p.cat_id = m.fee_cat_id AND p.year_label = ?").bind(latest).first() : null;
+            const camp = await env.DB.prepare("SELECT SUM(" + CAMP_REQ("m") + ") AS total, SUM(CASE WHEN " + CAMP_REQ("m") + " > 0 THEN 1 ELSE 0 END) AS n, COUNT(*) AS all_n FROM members m").first();
+            out.summary = {
+              fee_year: latest,
+              fee_members: ft ? ft.n || 0 : 0,
+              fee_total: ft && ft.n ? ft.total || 0 : null,
+              fee_missing: (tot ? tot.n : 0) - (ft ? ft.n || 0 : 0),
+              camp_total: camp ? camp.total || 0 : 0,
+              camp_members: camp ? camp.n || 0 : 0,
+              members_all: camp ? camp.all_n || 0 : 0,
+              active: ft && ft.n ? "fee" : "camp"
+            };
+          }
+          if (mId) {
+            const m = await env.DB.prepare("SELECT id, name, fee_cat_id FROM members WHERE id = ?").bind(mId).first();
+            if (m) {
+              const cat2 = cats.find((c) => c.id === m.fee_cat_id) || null;
+              const pr = prices.find((x2) => x2.cat_id === m.fee_cat_id && x2.year_label === year) || null;
+              out.member = { id: m.id, cat: cat2 ? cat2.name : null, cat_active: cat2 ? !!cat2.active : false, price: pr ? pr.price : null, has_fee: !!(cat2 && pr), year };
+            }
+          }
+          return json(out);
+        }
+        const b = await req.json().catch(() => ({}));
+        const who = String(b.actor || sess.name || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        const nowTs = /* @__PURE__ */ __name(() => (/* @__PURE__ */ new Date()).toISOString(), "nowTs");
+        if (b.op === "add") {
+          const name = String(b.name || "").trim().slice(0, 40);
+          if (!name) return bad("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0641\u0626\u0629");
+          const dup = await env.DB.prepare("SELECT id FROM lk_fee_cat WHERE name = ?").bind(name).first();
+          if (dup) return bad("\u0641\u064A\u0647 \u0641\u0626\u0629 \u0628\u0646\u0641\u0633 \u0627\u0644\u0627\u0633\u0645");
+          const r = await env.DB.prepare("INSERT INTO lk_fee_cat(name, active, sort, created_at) VALUES(?,1,?,?)").bind(name, Date.now() % 1e5, nowTs()).run();
+          await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(nowTs(), who, "\u0625\u0636\u0627\u0641\u0629 \u0641\u0626\u0629 \u0633\u0639\u0631", null, name).run();
+          await logEdit(env, { who, what: "\u0625\u0636\u0627\u0641\u0629 \u0641\u0626\u0629 \u0633\u0639\u0631", target: name, field: "\u0627\u0644\u0641\u0626\u0629", before: "", after: name });
+          return json({ ok: true, id: r.meta ? r.meta.last_row_id : null });
+        }
+        const id = Number(b.id || 0);
+        const cat = id ? await env.DB.prepare("SELECT * FROM lk_fee_cat WHERE id = ?").bind(id).first() : null;
+        if (!cat) return bad("\u0627\u0644\u0641\u0626\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+        if (b.op === "rename") {
+          const name = String(b.name || "").trim().slice(0, 40);
+          if (!name) return bad("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0641\u0626\u0629");
+          await env.DB.prepare("UPDATE lk_fee_cat SET name = ? WHERE id = ?").bind(name, id).run();
+          await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(nowTs(), who, "\u062A\u0639\u062F\u064A\u0644 \u0627\u0633\u0645 \u0641\u0626\u0629", null, cat.name + " \u2192 " + name).run();
+          await logEdit(env, { who, what: "\u062A\u0639\u062F\u064A\u0644 \u0627\u0633\u0645 \u0641\u0626\u0629", target: String(id), field: "\u0627\u0644\u0627\u0633\u0645", before: cat.name, after: name });
+          return json({ ok: true });
+        }
+        if (b.op === "price") {
+          const year = String(b.year || "").trim().slice(0, 20);
+          const price = Number(b.price);
+          if (!year) return bad("\u0627\u0643\u062A\u0628 \u0627\u0644\u0633\u0646\u0629");
+          if (!(price >= 0)) return bad("\u0633\u0639\u0631 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
+          const before = await env.DB.prepare("SELECT price FROM lk_fee_price WHERE cat_id = ? AND year_label = ?").bind(id, year).first();
+          await env.DB.prepare("INSERT INTO lk_fee_price(cat_id, year_label, price, updated_at) VALUES(?,?,?,?) ON CONFLICT(cat_id, year_label) DO UPDATE SET price = excluded.price, updated_at = excluded.updated_at").bind(id, year, price, nowTs()).run();
+          await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(nowTs(), who, "\u0633\u0639\u0631 \u0641\u0626\u0629", null, cat.name + " \xB7 " + year + ": " + (before ? before.price : "\u0645\u0641\u064A\u0634") + " \u2192 " + price).run();
+          await logEdit(env, { who, what: "\u0633\u0639\u0631 \u0641\u0626\u0629", target: cat.name + " \xB7 " + year, field: "\u0627\u0644\u0633\u0639\u0631", before: before ? String(before.price) : "", after: String(price) });
+          return json({ ok: true, year, price });
+        }
+        if (b.op === "toggle") {
+          const nv = cat.active ? 0 : 1;
+          await env.DB.prepare("UPDATE lk_fee_cat SET active = ? WHERE id = ?").bind(nv, id).run();
+          await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(nowTs(), who, nv ? "\u062A\u0641\u0639\u064A\u0644 \u0641\u0626\u0629" : "\u0625\u064A\u0642\u0627\u0641 \u0641\u0626\u0629", null, cat.name).run();
+          await logEdit(env, { who, what: nv ? "\u062A\u0641\u0639\u064A\u0644 \u0641\u0626\u0629" : "\u0625\u064A\u0642\u0627\u0641 \u0641\u0626\u0629", target: cat.name, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: cat.active ? "\u0634\u063A\u0627\u0644\u0629" : "\u0645\u0648\u0642\u0648\u0641\u0629", after: nv ? "\u0634\u063A\u0627\u0644\u0629" : "\u0645\u0648\u0642\u0648\u0641\u0629" });
+          return json({ ok: true, active: !!nv });
+        }
+        return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+      }
+      if (p === "/api/counts") {
+        const t = await env.DB.prepare(`SELECT COUNT(*) AS n, SUM(CASE WHEN (${MONEY_EXPR("m")}) > 0 THEN 1 ELSE 0 END) AS paid_n, SUM(${CAMP_REQ("m")}) AS req, SUM(CASE WHEN ${CAMP_REG("m")} = 0 THEN 1 ELSE 0 END) AS no_reg FROM members m`).first();
+        return json({ members: t ? t.n : 0, paid_n: t ? t.paid_n || 0 : 0, req: t ? t.req || 0 : 0, no_reg: t ? t.no_reg || 0 : 0, src: "d1", at: (/* @__PURE__ */ new Date()).toISOString() });
+      }
+      if (p === "/api/selftest") {
+        const t0 = Date.now();
+        const r = await runTests(env, { gateOf, stripRow, ruleVal, recordPayment, purgeVoid, isAdminMoney, applyMemberEdit, write: sess.kind === "master" && new URL(req.url).searchParams.get("write") === "1" });
+        return json(Object.assign({ ok: r.counts.fail === 0 && r.counts.error === 0, ms: Date.now() - t0, src: "d1" }, r));
+      }
+      if (p === "/api/report") {
+        const uu = new URL(req.url);
+        const F = {
+          sector: (uu.searchParams.get("sector") || "").trim(),
+          group: (uu.searchParams.get("group") || "").trim(),
+          stage: (uu.searchParams.get("stage") || "").trim(),
+          pay: (uu.searchParams.get("pay") || "").trim(),
+          att: (uu.searchParams.get("att") || "").trim()
+        };
+        const mk = /* @__PURE__ */ __name((before) => {
+          const W = [];
+          const B = [];
+          if (F.sector && before > 1) {
+            W.push("m.sector = ?");
+            B.push(F.sector);
+          }
+          if (F.group && before > 2) {
+            W.push("m.group_id = ?");
+            B.push(Number(F.group) || 0);
+          }
+          if (F.stage && before > 3) {
+            W.push("m.stage = ?");
+            B.push(F.stage);
+          }
+          if (before > 4) {
+            if (F.pay === "paid") W.push(`(${MONEY_EXPR("m")}) > 0`);
+            if (F.pay === "unpaid") W.push(`(${MONEY_EXPR("m")}) = 0`);
+          }
+          if (before > 5) {
+            if (F.att === "has") W.push("EXISTS (SELECT 1 FROM rel_attendance a WHERE a.member_id = m.id)");
+            if (F.att === "none") W.push("NOT EXISTS (SELECT 1 FROM rel_attendance a WHERE a.member_id = m.id)");
+          }
+          return { sql: W.length ? "WHERE " + W.join(" AND ") : "", b: B };
+        }, "mk");
+        const run = /* @__PURE__ */ __name(async (before, col) => {
+          const q = mk(before);
+          const r = await env.DB.prepare(`SELECT ${col} AS k, COUNT(*) AS n FROM members m ${q.sql} GROUP BY ${col} ORDER BY n DESC`).bind(...q.b).all();
+          return (r.results || []).map((x2) => ({ k: x2.k, n: x2.n }));
+        }, "run");
+        const q0 = mk(6);
+        const tot = await env.DB.prepare(`SELECT COUNT(*) AS n, SUM(CASE WHEN (${MONEY_EXPR("m")}) > 0 THEN 1 ELSE 0 END) AS paid_n FROM members m ${q0.sql}`).bind(...q0.b).first();
+        const base = await env.DB.prepare("SELECT COUNT(*) AS n FROM members").first();
+        const sectors = (await run(1, "m.sector")).map((x2) => ({ sector: x2.k, n: x2.n }));
+        const stages = (await run(3, "m.stage")).map((x2) => ({ stage: x2.k, n: x2.n }));
+        const gq = mk(2);
+        const gW = (gq.sql ? gq.sql + " AND " : "WHERE ") + "m.group_id IS NOT NULL";
+        const groups = await env.DB.prepare(`SELECT m.group_id AS gid, COUNT(*) AS n FROM members m ${gW} GROUP BY m.group_id ORDER BY n DESC`).bind(...gq.b).all().then((r) => (r.results || []).map((x2) => ({ gid: x2.gid, n: x2.n })));
+        const shown = { sector: !!F.sector, group: !!F.group, stage: !!F.stage, pay: !!F.pay && F.pay !== "all", att: !!F.att && F.att !== "all" };
+        const out = {
+          n: tot ? tot.n : 0,
+          base: base ? base.n : 0,
+          filters: { sector: F.sector, group: F.group, stage: F.stage, pay: F.pay || "all", att: F.att || "all" },
+          applied: Object.keys(shown).filter((k) => shown[k]),
+          sectors,
+          stages,
+          groups,
+          rule: "\u0627\u0644\u062A\u0642\u0631\u064A\u0631 \u0623\u0639\u062F\u0627\u062F \u0628\u0633 \u2014 \u0645\u0641\u064A\u0634 \u0623\u0633\u0645\u0627\u0621 \u0648\u0644\u0627 \u0623\u0631\u0642\u0627\u0645 \u062A\u0644\u064A\u0641\u0648\u0646\u0627\u062A \u0641\u064A \u0627\u0644\u0631\u062F",
+          src: "d1"
+        };
+        if (canSee(sess, "paid")) out.paid_n = tot ? tot.paid_n || 0 : 0;
+        else out.moneyHidden = true;
+        return json(out);
+      }
+      if (p === "/api/money") {
+        if (!canSee(sess, "money") && !canSee(sess, "paid")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \u0627\u0644\u0641\u0644\u0648\u0633", need: "money", code: 403 }, 403);
+        const u2 = new URL(req.url);
+        const one = Number(u2.searchParams.get("member") || 0);
+        const byKey = (u2.searchParams.get("key") || "").trim();
+        const rule = "paid = members.paid (\u0646\u0633\u062E\u0629 \u0627\u0644\u0634\u064A\u062A) + \u0627\u0644\u062F\u0641\u0639\u0627\u062A \u0627\u0644\u0645\u0633\u062C\u0644\u0629 \u0627\u0644\u0644\u064A \u0644\u0633\u0647 \u0645\u0634 \u0645\u0646\u0639\u0643\u0633\u0629 \u0641\u064A\u0647";
+        if (u2.searchParams.get("all")) {
+          const rows = await env.DB.prepare(`SELECT m.id, m.sector, m.sheet_row, m.roster_no, m.name, ${CAMP_REQ("m")} AS req, m.req AS req_sheet, ${CAMP_REG("m")} AS reg, ${MONEY_EXPR("m")} AS paid, ${MONEY_LEFT("m")} AS left_amt, (SELECT COUNT(*) FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0) AS pays_n FROM members m`).all();
+          return json({ rows: (rows.results || []).map((r) => ({ id: r.id, key: r.sector + "|" + (r.roster_no == null ? r.sheet_row : r.roster_no), nk: r.sector + "|" + r.name, name: r.name, sector: r.sector, paid: r.paid, left: r.left_amt, req: r.req, pays: r.pays_n, reg: r.reg, req: r.req, req_sheet: r.req_sheet })), rule, src: "d1" });
+        }
+        const MEMQ = `SELECT m.id, m.sector, m.name, ${CAMP_REQ("m")} AS req, m.req AS req_sheet, ${CAMP_REG("m")} AS reg, m.paid AS sheet_paid, ${MONEY_EXPR("m")} AS paid, ${MONEY_LEFT("m")} AS left_amt, (SELECT COUNT(*) FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0) AS pays_n FROM members m`;
+        if (one) {
+          const r = await env.DB.prepare(MEMQ + " WHERE m.id = ?").bind(one).first();
+          if (!r) return bad("\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          return json({ member: r, rule, src: "d1" });
+        }
+        if (byKey) {
+          const parts = byKey.split("|");
+          const sec = parts[0] || "";
+          const rn = Number(parts[1] || 0);
+          const r = rn ? await env.DB.prepare(MEMQ + " WHERE m.sector = ? AND m.roster_no = ?").bind(sec, rn).first() : await env.DB.prepare(MEMQ + " WHERE m.sector = ? AND m.name = ?").bind(sec, parts[1] || "").first();
+          if (!r) return bad("\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          return json({ member: r, rule, src: "d1" });
+        }
+        const secs = await env.DB.prepare(`SELECT m.sector, COUNT(*) AS n, SUM(${MONEY_EXPR("m")}) AS paid, SUM(${MONEY_LEFT("m")}) AS left_amt, SUM(${CAMP_REQ("m")}) AS req, SUM(m.req) AS req_sheet, SUM(CASE WHEN ${MONEY_EXPR("m")} > 0 THEN 1 ELSE 0 END) AS paid_n FROM members m GROUP BY m.sector ORDER BY n DESC`).all();
+        const tot = await env.DB.prepare(`SELECT COUNT(*) AS n, SUM(${MONEY_EXPR("m")}) AS paid, SUM(${MONEY_LEFT("m")}) AS left_amt, SUM(${CAMP_REQ("m")}) AS req, SUM(m.req) AS req_sheet, SUM(CASE WHEN ${CAMP_REG("m")} = 0 THEN 1 ELSE 0 END) AS no_reg, SUM(CASE WHEN ${MONEY_EXPR("m")} > 0 THEN 1 ELSE 0 END) AS paid_n FROM members m`).first();
+        let recon = null;
+        if (u2.searchParams.get("recon")) {
+          const both = await env.DB.prepare(`SELECT COUNT(*) AS n FROM members m WHERE m.paid > 0 AND EXISTS (SELECT 1 FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0)`).first();
+          const orphanPay = await env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM rel_payment WHERE voided = 0 AND member_id IS NULL`).first();
+          const sheetOnly = await env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(m.paid),0) AS total FROM members m WHERE m.paid > 0 AND NOT EXISTS (SELECT 1 FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0)`).first();
+          recon = { both_sources: both ? both.n : 0, orphan_payments: orphanPay ? orphanPay.n : 0, orphan_total: orphanPay ? orphanPay.total : 0, sheet_only_people: sheetOnly ? sheetOnly.n : 0, sheet_only_total: sheetOnly ? sheetOnly.total : 0 };
+        }
+        return json({ sectors: secs.results || [], totals: tot || {}, recon, rule, src: "d1" });
+      }
+      if (p === "/api/alarms") {
+        if (!canSee(sess, "money") && !canSee(sess, "paid")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \u0627\u0644\u0641\u0644\u0648\u0633", need: "money", code: 403 }, 403);
+        const days = Number(await ruleVal(env, "custody_days", 14)) || 14;
+        const alarms = [];
+        const a1 = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(r.amount),0) AS total FROM rel_payment r WHERE r.voided = 0 AND NOT EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)").first();
+        alarms.push({ code: "pay_no_cash", title: "\u062F\u0641\u0639\u0629 \u0645\u0633\u062C\u0644\u0629 \u0645\u0646 \u063A\u064A\u0631 \u0642\u064A\u062F \u0641\u064A \u0627\u0644\u062E\u0632\u0646\u0629", count: a1 ? a1.n : 0, total: a1 ? a1.total : 0, hint: "\u0643\u0644 \u062F\u0641\u0639\u0629 \u0633\u0627\u0631\u064A\u0629 \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0645\u0639\u0627\u0647\u0627 \u062D\u0631\u0643\u0629 \u062E\u0632\u0646\u0629 \u0645\u0631\u0628\u0648\u0637\u0629 \u0628\u064A\u0647\u0627" });
+        const a2 = await env.DB.prepare(`SELECT COUNT(*) AS n FROM members m WHERE ${CAMP_REQ("m")} > 0 AND ${MONEY_EXPR("m")} > ${CAMP_REQ("m")}`).first();
+        const a2l = await env.DB.prepare(`SELECT m.id, m.sector, m.roster_no, ${CAMP_REQ("m")} AS req, ${MONEY_EXPR("m")} AS paid FROM members m WHERE ${CAMP_REQ("m")} > 0 AND ${MONEY_EXPR("m")} > ${CAMP_REQ("m")} LIMIT 10`).all();
+        alarms.push({ code: "overpaid", title: "\u0641\u0631\u062F \u062F\u0641\u0639 \u0623\u0643\u062A\u0631 \u0645\u0646 \u0627\u0644\u0645\u0637\u0644\u0648\u0628", count: a2 ? a2.n : 0, sample: a2l.results || [], hint: "\u0627\u0644\u0645\u062F\u0641\u0648\u0639 \u0623\u0643\u0628\u0631 \u0645\u0646 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u2014 \u064A\u0627 \u0625\u0645\u0627 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0646\u0627\u0642\u0635 \u064A\u0627 \u0625\u0645\u0627 \u0627\u0644\u062F\u0641\u0639\u0629 \u063A\u0644\u0637" });
+        const linked = await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN c.direction = 'in' THEN c.amount ELSE -c.amount END),0) AS net FROM rel_cash c JOIN rel_payment r ON r.id = c.payment_id WHERE r.voided = 0").first();
+        const pays = await env.DB.prepare("SELECT COALESCE(SUM(r.amount),0) AS total FROM rel_payment r WHERE r.voided = 0 AND EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)").first();
+        const diff = Number(linked && linked.net || 0) - Number(pays && pays.total || 0);
+        alarms.push({ code: "cash_mismatch", title: "\u062D\u0631\u0643\u0627\u062A \u0627\u0644\u062E\u0632\u0646\u0629 \u0627\u0644\u0645\u0631\u0628\u0648\u0637\u0629 \u0645\u0634 \u0645\u0633\u0627\u0648\u064A\u0629 \u0644\u0644\u062F\u0641\u0639\u0627\u062A", count: diff === 0 ? 0 : 1, diff, hint: "\u0641\u0631\u0642 \u0628\u064A\u0646 \u062D\u0631\u0643\u0627\u062A \u0627\u0644\u062E\u0632\u0646\u0629 \u0627\u0644\u0645\u0631\u0628\u0648\u0637\u0629 \u0628\u0627\u0644\u062F\u0641\u0639\u0627\u062A \u0627\u0644\u0633\u0627\u0631\u064A\u0629 \u0648\u0645\u062C\u0645\u0648\u0639\u0647\u0627" });
+        const vc = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_payment r WHERE r.voided = 1 AND EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id) AND COALESCE((SELECT SUM(CASE WHEN c.direction = 'in' THEN c.amount ELSE -c.amount END) FROM rel_cash c WHERE c.payment_id = r.id),0) <> 0").first();
+        alarms.push({ code: "voided_with_cash", title: "\u062F\u0641\u0639\u0629 \u0645\u0644\u063A\u064A\u0629 \u0648\u0644\u0633\u0647 \u0644\u064A\u0647\u0627 \u0642\u064A\u062F \u062E\u0632\u0646\u0629", count: vc ? vc.n : 0, hint: "\u0627\u0644\u0625\u0644\u063A\u0627\u0621 \u0644\u0627\u0632\u0645 \u064A\u0639\u0645\u0644 \u0642\u064A\u062F \u0639\u0643\u0633 \u2014 \u0627\u0644\u0642\u064A\u062F \u0627\u0644\u0642\u062F\u064A\u0645 \u0644\u0633\u0647 \u0645\u0648\u062C\u0648\u062F" });
+        const a4 = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_custody WHERE state IN ('\u0639\u0647\u062F\u0629','\u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629') AND ts IS NOT NULL AND datetime(ts) < datetime('now', ?)").bind("-" + days + " days").first();
+        alarms.push({ code: "custody_old", title: "\u0639\u0647\u062F\u0629 \u0642\u062F\u064A\u0645\u0629 \u0644\u0633\u0647 \u0645\u0627 \u0631\u062C\u0639\u062A\u0634", count: a4 ? a4.n : 0, days, hint: "\u0639\u0647\u062F \u0645\u0641\u062A\u0648\u062D\u0629 \u0623\u0642\u062F\u0645 \u0645\u0646 " + days + " \u064A\u0648\u0645 \u2014 \u0627\u0644\u0642\u0627\u0639\u062F\u0629 \xABcustody_days\xBB" });
+        const a5 = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_payment WHERE voided = 0 AND member_id IS NULL").first();
+        alarms.push({ code: "pay_no_member", title: "\u062F\u0641\u0639\u0629 \u0645\u0646 \u063A\u064A\u0631 \u0641\u0631\u062F \u0645\u0631\u0628\u0648\u0637", count: a5 ? a5.n : 0, hint: "\u062F\u0641\u0639\u0629 \u0633\u0627\u0631\u064A\u0629 \u0645\u0634 \u0645\u0631\u0628\u0648\u0637\u0629 \u0628\u0639\u0636\u0648 \u2014 \u0627\u0644\u0627\u0633\u0645 \u0645\u0634 \u0645\u0637\u0627\u0628\u0642 \u0644\u0623\u064A \u0641\u0631\u062F" });
+        const bad2 = alarms.filter((x2) => x2.count > 0).length;
+        return json({ ok: bad2 === 0, count: bad2, alarms, rules: { custody_days: days }, checked_at: (/* @__PURE__ */ new Date()).toISOString(), src: "d1" });
+      }
+      if (p === "/api/members") {
+        const q = (u.searchParams.get("q") || "").trim();
+        const sec = (u.searchParams.get("sector") || "").trim();
+        const lim = Math.min(parseInt(u.searchParams.get("limit") || "60", 10) || 60, 300);
+        const off = Math.max(parseInt(u.searchParams.get("offset") || "0", 10) || 0, 0);
+        let w = [], b = [];
+        if (q) {
+          w.push("(name LIKE ? OR phone1 LIKE ? OR phone2 LIKE ?)");
+          b.push("%" + q + "%", "%" + q + "%", "%" + q + "%");
+        }
+        if (sec) {
+          w.push("sector = ?");
+          b.push(sec);
+        }
+        const where = w.length ? " WHERE " + w.join(" AND ") : "";
+        const cnt = await env.DB.prepare("SELECT COUNT(*) AS n FROM members" + where).bind(...b).first();
+        const rows = await env.DB.prepare("SELECT * FROM members" + where + " ORDER BY sector, num LIMIT ? OFFSET ?").bind(...b, lim, off).all();
+        return json({ total: cnt ? cnt.n : 0, rows: rows.results || [] });
+      }
+      if (p === "/api/member" && req.method === "GET") {
+        const kk = String(u.searchParams.get("key") || "");
+        let id = parseInt(u.searchParams.get("id") || "0", 10);
+        if (!id && kk) {
+          const sec = kk.split("|")[0];
+          const rest = Number(kk.split("|")[1] || 0);
+          const mm = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND (roster_no = ? OR sheet_row = ?) LIMIT 1").bind(sec, rest, rest).first();
+          id = mm ? mm.id : 0;
+        }
+        const m = await env.DB.prepare("SELECT * FROM members WHERE id = ?").bind(id).first();
+        if (!m) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+        const log = await env.DB.prepare("SELECT * FROM audit WHERE member_id = ? ORDER BY id DESC LIMIT 20").bind(id).all();
+        return json({ member: m, audit: log.results || [] });
+      }
+      if (p === "/api/pay" && req.method === "POST") {
+        const body = await req.json().catch(() => ({}));
+        const id = parseInt(body.id || 0, 10);
+        const amount = Number(body.amount || 0);
+        const way = String(body.way || "Cash").slice(0, 20);
+        const actor = String(body.actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        if (!id || !(amount > 0)) return bad("\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
+        const m = await env.DB.prepare("SELECT * FROM members WHERE id = ?").bind(id).first();
+        if (!m) return bad("\u0627\u0644\u0639\u0636\u0648 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+        const slot = !(m.p1 > 0) ? 1 : !(m.p2 > 0) ? 2 : !(m.p3 > 0) ? 3 : 0;
+        if (!slot) return bad("\u0627\u0644\u062A\u0644\u0627\u062A\u0629 \u0623\u0642\u0633\u0627\u0637 \u0645\u0644\u064A\u0627\u0646\u064A\u0646 \u2014 \u0645\u062D\u062A\u0627\u062C \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646");
+        const now = /* @__PURE__ */ new Date();
+        const dateStr = String(now.getDate()).padStart(2, "0") + "/" + String(now.getMonth() + 1).padStart(2, "0") + "/" + now.getFullYear();
+        const slotStmt = env.DB.prepare(`UPDATE members SET p${slot} = ?, p${slot}w = ?, p${slot}d = ? WHERE id = ?`).bind(amount, way, dateStr, id);
+        const res = await recordPayment(env, { memberId: id, key: (m.sector || "") + "|" + (m.sheet_row || ""), amount, way, actor, note: "\u0642\u0633\u0637 " + slot + " \xB7 " + amount + " \u062C.\u0645 \xB7 " + way, extra: [slotStmt] });
+        if (res.error) return bad(res.error, res.code || 400);
+        await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(now.toISOString(), actor, "\u062F\u0641\u0639\u0629", id, `\u0642\u0633\u0637 ${slot} \xB7 ${amount} \u062C.\u0645 \xB7 ${way} \xB7 ${res.receipt}`).run();
+        const fresh = await env.DB.prepare("SELECT * FROM members WHERE id = ?").bind(id).first();
+        return json({ ok: true, member: fresh, receipt: res.receipt, slot, memberId: id });
+      }
+      if (p === "/api/migrate21" && req.method === "POST") {
+        if (!(sess.kind === "master" || String(sess.role || "") === "\u0623\u062F\u0645\u0646")) return json({ error: "\u0623\u062F\u0645\u0646 \u0628\u0633", code: 403 }, 403);
+        const rep = { pays: { inserted: [], existed: [], fixed: [], noFk: [] }, cash: { books: [], entries: 0, existed: 0, unresolved: [] }, camp: null, years: { inserted: [], existed: [] } };
+        const books = await kvJson(env, "cash", []);
+        for (let i2 = 0; i2 < books.length; i2++) {
+          const b = books[i2];
+          const id = String(b.id || "").slice(0, 40);
+          if (!id) continue;
+          const ex = await env.DB.prepare("SELECT id FROM cash_book WHERE id = ?").bind(id).first();
+          if (ex) rep.cash.existed++;
+          else {
+            await env.DB.prepare("INSERT INTO cash_book(id,name,kind,sort) VALUES(?,?,?,?)").bind(id, String(b.name || id).slice(0, 60), String(b.kind || "\u0639\u0627\u0645").slice(0, 20), i2 + 1).run();
+            rep.cash.books.push(id);
+          }
+        }
+        const ledger = await kvJson(env, "ledger", []);
+        for (const x2 of ledger) {
+          const receipt = String(x2.receipt || "").slice(0, 40);
+          if (!receipt) {
+            rep.pays.noFk.push({ receipt: null, why: "\u0628\u062F\u0648\u0646 \u0625\u064A\u0635\u0627\u0644" });
+            continue;
+          }
+          const key = String(x2.key || "").slice(0, 120);
+          const sec = key.split("|")[0];
+          const rowNo = Number(key.split("|")[1] || 0);
+          const nm = String(x2.name || "").trim();
+          let mem = null;
+          let how = "no-key";
+          if (nm) {
+            mem = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND name = ? LIMIT 1").bind(sec, nm).first();
+            how = mem ? "name" : "name-not-member";
+          } else if (rowNo) {
+            mem = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND sheet_row = ? LIMIT 1").bind(sec, rowNo).first();
+            how = mem ? "row" : "no-row";
+          }
+          const mid = mem ? mem.id : null;
+          const ex = await env.DB.prepare("SELECT id, member_id FROM rel_payment WHERE receipt = ?").bind(receipt).first();
+          if (ex) {
+            rep.pays.existed.push(receipt);
+            if (mid == null && ex.member_id != null) {
+              await env.DB.prepare("UPDATE rel_payment SET member_id = NULL WHERE id = ?").bind(ex.id).run();
+              rep.pays.fixed.push(receipt);
+            }
+            continue;
+          }
+          await env.DB.prepare("INSERT INTO rel_payment(member_id, amount, kind, receipt, ts, voided, raw_key, actor, voided_by, voided_ts) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(mid, Number(x2.amount || 0), String(x2.way || "Cash").slice(0, 20), receipt, x2.ts || null, x2.voided ? 1 : 0, key, String(x2.actor || "\u0623\u062F\u0645\u0646").slice(0, 40), String(x2.voidWho || "") || null, String(x2.voidTs || "") || null).run();
+          rep.pays.inserted.push({ receipt, memberId: mid, by: how, amount: x2.amount, voided: !!x2.voided });
+          if (mid == null) rep.pays.noFk.push({ receipt, key, why: how });
+        }
+        for (const b of books) {
+          for (const e of b.entries || []) {
+            const rawId = String(e.id == null ? "" : e.id);
+            if (!rawId) continue;
+            const ex = await env.DB.prepare("SELECT id, payment_id FROM rel_cash WHERE raw_id = ?").bind(rawId).first();
+            let pid = null;
+            if (e.receipt) {
+              const pr = await env.DB.prepare("SELECT id FROM rel_payment WHERE receipt = ?").bind(String(e.receipt)).first();
+              pid = pr ? pr.id : null;
+            }
+            if (ex) {
+              rep.cash.existed++;
+              if (pid != null && ex.payment_id == null) {
+                await env.DB.prepare("UPDATE rel_cash SET payment_id = ? WHERE id = ?").bind(pid, ex.id).run();
+                rep.cash.relinked = (rep.cash.relinked || 0) + 1;
+              }
+              continue;
+            }
+            await env.DB.prepare("INSERT INTO rel_cash(book, entry_date, direction, amount, note, payment_id, raw_id, who) VALUES(?,?,?,?,?,?,?,?)").bind(String(b.id), e.ts || null, e.dir === "out" ? "out" : "in", Number(e.amount || 0), String(e.note || "").slice(0, 120), pid, rawId, String(e.who || "").slice(0, 40)).run();
+            rep.cash.entries++;
+            if (e.receipt && !pid) rep.cash.unresolved.push({ entry: rawId, receipt: e.receipt });
+          }
+        }
+        const camp = await kvJson(env, "camp", null);
+        if (camp) {
+          let row = await env.DB.prepare("SELECT * FROM rel_camp WHERE name = '\u0645\u0639\u0633\u0643\u0631 \u0662\u0660\u0662\u0667' LIMIT 1").first();
+          if (!row) {
+            const cfg = Object.assign({}, camp);
+            delete cfg.price;
+            delete cfg.days;
+            await env.DB.prepare("INSERT INTO rel_camp(name, price, days, config) VALUES('\u0645\u0639\u0633\u0643\u0631 \u0662\u0660\u0662\u0667', ?, ?, ?)").bind(Number(camp.price || 0), Number(camp.days || 5), JSON.stringify(cfg)).run();
+            row = await env.DB.prepare("SELECT * FROM rel_camp WHERE name = '\u0645\u0639\u0633\u0643\u0631 \u0662\u0660\u0662\u0667' LIMIT 1").first();
+          }
+          rep.camp = { id: row.id, price: row.price, days: row.days };
+        }
+        const yrs = await kvJson(env, "years", { years: [] });
+        for (const y of yrs.years || []) {
+          const label = String(y.label || "").slice(0, 20);
+          if (!label) continue;
+          const ex = await env.DB.prepare("SELECT id FROM lk_year WHERE label = ?").bind(label).first();
+          if (ex) {
+            rep.years.existed.push(label);
+            continue;
+          }
+          await env.DB.prepare("INSERT INTO lk_year(label, price, closed_at, closed_by, people) VALUES(?,?,?,?,?)").bind(label, 0, y.closedAt || null, String(y.who || "").slice(0, 40), Number(y.people || 0)).run();
+          rep.years.inserted.push(label);
+        }
+        await logEdit(env, { who: sess.name, what: "\u062A\u0631\u062D\u064A\u0644 \u062E\u0637\u0648\u0629 \u0662\u0661", target: "D1", field: "\u0627\u0644\u062F\u0641\u0639\u0627\u062A \u0648\u0627\u0644\u062E\u0632\u0646\u0629 \u0648\u0627\u0644\u0645\u0639\u0633\u0643\u0631 \u0648\u0627\u0644\u0633\u0646\u0648\u0627\u062A", before: "KV", after: rep.pays.inserted.length + " \u062F\u0641\u0639\u0629 \xB7 " + rep.cash.entries + " \u062D\u0631\u0643\u0629" });
+        return json({ ok: true, rep });
+      }
+      if (p === "/api/pays" && req.method === "GET") {
+        let all = [];
+        let src = "d1";
+        try {
+          const rows = await env.DB.prepare("SELECT r.id, r.member_id, r.amount, r.kind, r.receipt, r.ts, r.voided, r.raw_key, r.actor, r.voided_by, r.voided_ts, m.name, m.sector, m.sheet_row FROM rel_payment r LEFT JOIN members m ON m.id = r.member_id ORDER BY r.id").all();
+          all = (rows.results || []).map((x2) => ({
+            id: x2.id,
+            key: x2.raw_key || (x2.sector ? x2.sector + "|" + (x2.sheet_row == null ? "" : x2.sheet_row) : ""),
+            memberId: x2.member_id,
+            name: x2.name || "\u2014",
+            sector: x2.sector || "",
+            amount: x2.amount,
+            way: x2.kind || "Cash",
+            actor: x2.actor || "\u0623\u062F\u0645\u0646",
+            ts: x2.ts,
+            receipt: x2.receipt,
+            voided: !!x2.voided,
+            voidWho: x2.voided_by || "",
+            voidTs: x2.voided_ts || ""
+          }));
+        } catch (e) {
+          src = "kv";
+          const raw = await env.SCOUT_KV.get("ledger");
+          all = raw ? JSON.parse(raw) : [];
+        }
+        const out = all.filter((x2) => !x2.voided);
+        const voids = all.filter((x2) => x2.voided);
+        return json({ count: out.length, pays: out, voids, src });
+      }
+      if (p === "/api/member/edit" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        let ids = Array.isArray(b.ids) ? b.ids.slice(0, 200) : b.id ? [b.id] : [];
+        const keysIn = Array.isArray(b.keys) ? b.keys.slice(0, 200) : b.key ? [b.key] : [];
+        for (const k of keysIn) {
+          const sec = String(k).split("|")[0];
+          const rest = String(k).split("|")[1] || "";
+          const m = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND (roster_no = ? OR sheet_row = ?) LIMIT 1").bind(sec, Number(rest) || 0, Number(rest) || 0).first();
+          if (m) ids.push(m.id);
+        }
+        ids = ids.map(Number).filter(Boolean);
+        if (!ids.length) return bad("\u0645\u062D\u062A\u0627\u062C \u062A\u062D\u062F\u062F \u0641\u0631\u062F \u0648\u0627\u062D\u062F \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644");
+        if (ids.length > 200) return bad("\u0627\u0644\u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u062C\u0645\u0627\u0639\u064A \u0623\u0642\u0635\u0649 \u0662\u0660\u0660 \u0641\u0631\u062F \u0641\u064A \u0627\u0644\u0645\u0631\u0629");
+        const res = await applyMemberEdit(env, sess, ids, b.patch || {}, String(b.actor || sess.name || "\u0623\u062F\u0645\u0646"), !!b.dry);
+        if (res.error) return bad(res.error, res.code || 400);
+        return json(res);
+      }
+      if (p === "/api/export/members") {
+        const r = await env.DB.prepare("SELECT id, sector, sheet_row, roster_no, name, stage, phone1, phone2, phone3, req, paid, left_amt, notes FROM members ORDER BY sector, roster_no").all();
+        const rowsM = r.results || [];
+        const ph = canSee(sess, "nid");
+        const pd = canSee(sess, "paid");
+        const head = ["id", "sector", "sheet_row", "roster_no", "name", "stage"].concat(ph ? ["phone1", "phone2", "phone3"] : []).concat(pd ? ["req", "paid", "left_amt"] : []).concat(["notes"]);
+        const esc0 = /* @__PURE__ */ __name((v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"', "esc0");
+        const body = rowsM.map((m) => head.map((h) => esc0(m[h])).join(",")).join("\n");
+        return new Response("\uFEFF" + head.join(",") + "\n" + body, { status: 200, headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="members.csv"', "cache-control": "no-store" } });
+      }
+      if (p === "/api/member" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const actor = String(b.actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        const admin = sess.kind === "master" || (sess.perms || {}).accounts === "edit" && (sess.perms || {}).edit === "edit";
+        if (!admin) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0639\u0645\u0644\u064A\u0629 \u062F\u064A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", code: 403 }, 403);
+        if (b.op === "reset_sheet_paid") {
+          const id = parseInt(b.id || 0, 10);
+          const m = await env.DB.prepare("SELECT id, name, paid, left_amt, req FROM members WHERE id = ?").bind(id).first();
+          if (!m) return bad("\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          const pn = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_payment WHERE member_id = ? AND voided = 0").bind(id).first();
+          if (b.only_if_no_payment !== false && pn && pn.n > 0) return bad("\u0639\u0644\u064A\u0647 \u062F\u0641\u0639\u0629 \u0645\u0633\u062C\u0644\u0629 \u2014 \u0645\u0634 \u0647\u0635\u0641\u0651\u0631 \u0646\u0633\u062E\u0629 \u0627\u0644\u0634\u064A\u062A \u0645\u0646 \u063A\u064A\u0631 \u0645\u0631\u0627\u062C\u0639\u0629", 400);
+          const ts = (/* @__PURE__ */ new Date()).toISOString();
+          await env.DB.prepare("UPDATE members SET paid = 0, left_amt = 0, updated_at = ? WHERE id = ?").bind(ts, id).run();
+          await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(ts, actor, "\u062A\u0635\u0641\u064A\u0631 \u0646\u0633\u062E\u0629 \u0627\u0644\u0634\u064A\u062A", id, `\u0627\u0644\u0645\u062F\u0641\u0648\u0639 ${m.paid} \u2192 0 \xB7 \u0627\u0644\u0628\u0627\u0642\u064A ${m.left_amt} \u2192 0 \xB7 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0641\u064A \u0627\u0644\u0634\u064A\u062A ${m.req}`).run();
+          await logEdit(env, { who: actor, what: "\u062A\u0635\u0641\u064A\u0631 \u0646\u0633\u062E\u0629 \u0627\u0644\u0634\u064A\u062A", target: String(id), field: "\u0627\u0644\u0645\u062F\u0641\u0648\u0639", before: String(m.paid), after: "0" });
+          return json({ ok: true, id, before: { paid: m.paid, left_amt: m.left_amt }, after: { paid: 0, left_amt: 0 } });
+        }
+        return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+      }
+      if (p === "/api/pay2" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const actor = String(b.actor || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        if (b.purge) {
+          if (!isAdminMoney(sess)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0633\u062D \u062D\u0631\u0643\u0629 \u0645\u0644\u063A\u064A\u0629 \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", code: 403 }, 403);
+          const res2 = await purgeVoid(env, String(b.purge), actor);
+          if (res2.error) return bad(res2.error, res2.code || 400);
+          return json(res2);
+        }
+        if (b.void) {
+          const res2 = await voidPayment(env, String(b.void), actor);
+          if (res2.error) return bad(res2.error, res2.code || 400);
+          await logEdit(env, { who: actor, what: "\u0625\u0644\u063A\u0627\u0621 \u062F\u0641\u0639\u0629", target: String(b.void), field: "\u0627\u0644\u0625\u064A\u0635\u0627\u0644", before: String(b.void), after: res2.already ? "\u0645\u0644\u063A\u064A\u0629 \u0623\u0635\u0644\u0627\u064B" : "\u0645\u0644\u063A\u064A\u0629 + \u0639\u0643\u0633 \u0641\u064A \u0627\u0644\u062E\u0632\u0646\u0629" });
+          return json(res2);
+        }
+        const key = String(b.key || "").slice(0, 120);
+        const amount = Number(b.amount || 0);
+        const way = String(b.way || "Cash").slice(0, 20);
+        const name = String(b.name || "").slice(0, 80);
+        if (!key || !(amount > 0)) return bad("\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
+        try {
+          const fz = await kvJson(env, "freezes", []);
+          const sec0 = key.split("|")[0];
+          const hit = fz.find((f) => f.kind === "person" && f.target === key || (f.kind === "sector" || f.kind === "sheet") && f.target === sec0 || f.kind === "global");
+          if (hit) return bad("\u0627\u0644\u0633\u062C\u0644 \u0645\u062A\u062C\u0645\u0651\u062F (" + String(hit.label || "") + ") \u2014 \u0644\u0627\u0632\u0645 \u062D\u062F \u0628\u0635\u0644\u0627\u062D\u064A\u0629 \u064A\u0641\u0643 \u0627\u0644\u062A\u062C\u0645\u064A\u062F \u0627\u0644\u0623\u0648\u0644", 403);
+        } catch (e) {
+        }
+        try {
+          const rd = await env.SCOUT_KV.get("real_data");
+          if (rd) {
+            const rows = JSON.parse(rd).rows || [];
+            if (!rows.some((r) => r.k === key)) return bad("\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F \u0641\u064A \u0642\u0627\u064A\u0645\u0629 \u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0629", 404);
+          }
+        } catch (e) {
+        }
+        const res = await recordPayment(env, { key, name, amount, way, actor });
+        if (res.error) return bad(res.error, res.code || 400);
+        await logEdit(env, { who: actor, what: "\u062F\u0641\u0639\u0629", target: res.name || name, field: "\u0627\u0644\u0645\u0628\u0644\u063A", before: "", after: amount + " \u062C.\u0645 \xB7 " + way + " \xB7 " + res.receipt });
+        return json({ ok: true, receipt: res.receipt, pay: res.pay, memberId: res.memberId, src: "d1" });
+      }
+      if (p === "/api/visit" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        try {
+          const rawB = await env.SCOUT_KV.get("backups");
+          const bks = rawB ? JSON.parse(rawB) : [];
+          const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+          const lastDay = bks.length ? String(bks[bks.length - 1].ts || "").slice(0, 10) : "";
+          if (lastDay !== today) {
+            const snap = {};
+            for (const k of ["ledger", "subs", "logins", "freezes", "acts", "camp", "seq", "store", "events", "cash"]) snap[k] = await env.SCOUT_KV.get(k);
+            const rec = { id: Date.now(), ts: (/* @__PURE__ */ new Date()).toISOString(), bytes: JSON.stringify(snap).length, auto: true };
+            bks.push(rec);
+            while (bks.length > 14) bks.shift();
+            await env.SCOUT_KV.put("backups", JSON.stringify(bks));
+            await env.SCOUT_KV.put("backup:" + rec.id, JSON.stringify(snap));
+          }
+        } catch (e) {
+        }
+        const who = String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        const dev = String(b.device || "").slice(0, 60);
+        const raw = await env.SCOUT_KV.get("logins");
+        const arr = raw ? JSON.parse(raw) : [];
+        arr.push({ who, dev, ts: (/* @__PURE__ */ new Date()).toISOString() });
+        while (arr.length > 60) arr.shift();
+        await env.SCOUT_KV.put("logins", JSON.stringify(arr));
+        return json({ ok: true, count: arr.length });
+      }
+      if (p === "/api/logins") {
+        const raw = await env.SCOUT_KV.get("logins");
+        return json({ rows: raw ? JSON.parse(raw) : [] });
+      }
+      if (p === "/api/subs") {
+        const raw = await env.SCOUT_KV.get("subs");
+        return json({ subs: raw ? JSON.parse(raw) : {} });
+      }
+      if (p === "/api/sub" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const key = String(b.key || "").slice(0, 120);
+        const on = !!b.on;
+        const name = String(b.name || "").slice(0, 80);
+        if (!key) return bad("\u0645\u0641\u062A\u0627\u062D \u0646\u0627\u0642\u0635");
+        try {
+          const fzRaw0 = await env.SCOUT_KV.get("freezes");
+          const fz0 = fzRaw0 ? JSON.parse(fzRaw0) : [];
+          const sec0 = key.split("|")[0];
+          const hit0 = fz0.find((f) => f.kind === "person" && f.target === key || (f.kind === "sector" || f.kind === "sheet") && f.target === sec0 || f.kind === "global");
+          if (hit0) return bad("\u0627\u0644\u0633\u062C\u0644 \u0645\u062A\u062C\u0645\u0651\u062F (" + String(hit0.label || "") + ") \u2014 \u0644\u0627\u0632\u0645 \u062D\u062F \u0628\u0635\u0644\u0627\u062D\u064A\u0629 \u064A\u0641\u0643 \u0627\u0644\u062A\u062C\u0645\u064A\u062F \u0627\u0644\u0623\u0648\u0644", 403);
+        } catch (e) {
+        }
+        const raw = await env.SCOUT_KV.get("subs");
+        const subs = raw ? JSON.parse(raw) : {};
+        if (on) subs[key] = { on: true, ts: (/* @__PURE__ */ new Date()).toISOString(), name };
+        else delete subs[key];
+        await env.SCOUT_KV.put("subs", JSON.stringify(subs));
+        const rawL = await env.SCOUT_KV.get("ledger");
+        const ledger = rawL ? JSON.parse(rawL) : [];
+        ledger.push({ key, amount: 0, way: on ? "\u0627\u0634\u062A\u0631\u0627\u0643 \u0633\u0646\u0648\u064A: \u0627\u062A\u0633\u062F\u062F" : "\u0627\u0634\u062A\u0631\u0627\u0643 \u0633\u0646\u0648\u064A: \u0627\u062A\u0644\u063A\u0649", actor: "\u0623\u062F\u0645\u0646", name, ts: (/* @__PURE__ */ new Date()).toISOString(), receipt: "\u0627\u0634\u062A\u0631\u0627\u0643" });
+        await env.SCOUT_KV.put("ledger", JSON.stringify(ledger));
+        await logEdit(env, { who: b.who || b.actor || "\u0623\u062F\u0645\u0646", what: on ? "\u062A\u0633\u062F\u064A\u062F \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A" : "\u0625\u0644\u063A\u0627\u0621 \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A", target: name || key, field: "\u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A", before: on ? "\u0644\u0633\u0647" : "\u0645\u0633\u062F\u062F", after: on ? "\u0645\u0633\u062F\u062F" : "\u0644\u0633\u0647" });
+        return json({ ok: true, count: Object.keys(subs).length });
+      }
+      if (p === "/api/store") {
+        const readStore = /* @__PURE__ */ __name(async () => {
+          const its = await env.DB.prepare("SELECT id, name, qty, type FROM lk_item ORDER BY id").all();
+          const mvs = await env.DB.prepare("SELECT c.id, c.item_id, c.qty, c.state, c.note, c.activity, c.ts, c.return_ts, c.return_note, c.recorded_by, i.name AS item_name, i.type AS item_type, m.name AS member_name, m.sector FROM rel_custody c LEFT JOIN lk_item i ON i.id = c.item_id LEFT JOIN members m ON m.id = c.member_id ORDER BY c.id").all();
+          const items = (its.results || []).map((x2) => ({ id: x2.id, name: x2.name, qty: x2.qty, type: x2.type }));
+          const moves = (mvs.results || []).map((x2) => ({ id: x2.id, itemId: x2.item_id, name: x2.item_name || "", qty: x2.qty, who: x2.member_name || x2.recorded_by || "", member: x2.member_name || "", sector: x2.sector || "", activity: x2.activity || "", note: x2.note || "", ts: x2.ts, state: x2.state, type: x2.item_type, returnTs: x2.return_ts, returnNote: x2.return_note }));
+          return { items, moves };
+        }, "readStore");
+        if (req.method === "GET") {
+          const d0 = await readStore();
+          return json({ items: d0.items, moves: d0.moves, src: "d1" });
+        }
+        const b = await req.json().catch(() => ({}));
+        const op = String(b.op || "");
+        const ts = (/* @__PURE__ */ new Date()).toISOString();
+        const who = String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        if (op === "item.add") {
+          if (!b.name) return bad("\u0627\u0633\u0645 \u0627\u0644\u0635\u0646\u0641 \u0646\u0627\u0642\u0635");
+          await env.DB.prepare("INSERT INTO lk_item(name, qty, type) VALUES(?,?,?)").bind(String(b.name).slice(0, 60), Number(b.qty || 0), b.type === "\u0645\u0633\u062A\u0647\u0644\u0643" ? "\u0645\u0633\u062A\u0647\u0644\u0643" : "\u0628\u064A\u0631\u062C\u0639").run();
+        } else if (op === "item.edit") {
+          const it = await env.DB.prepare("SELECT * FROM lk_item WHERE id = ?").bind(Number(b.id)).first();
+          if (!it) return bad("\u0627\u0644\u0635\u0646\u0641 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          await env.DB.prepare("UPDATE lk_item SET name = ?, qty = ?, type = ? WHERE id = ?").bind(b.name ? String(b.name).slice(0, 60) : it.name, b.qty !== void 0 ? Number(b.qty) : it.qty, b.type ? b.type === "\u0645\u0633\u062A\u0647\u0644\u0643" ? "\u0645\u0633\u062A\u0647\u0644\u0643" : "\u0628\u064A\u0631\u062C\u0639" : it.type, it.id).run();
+        } else if (op === "item.del") {
+          const it = await env.DB.prepare("SELECT * FROM lk_item WHERE id = ?").bind(Number(b.id)).first();
+          if (!it) return bad("\u0627\u0644\u0635\u0646\u0641 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_custody WHERE item_id = ? AND state <> '\u0631\u062C\u0639 \u0633\u0644\u064A\u0645'").bind(it.id).first();
+          if (open && open.n) return bad("\u0627\u0644\u0635\u0646\u0641 \u0639\u0644\u064A\u0647 \u0639\u0647\u062F\u0629 \u0645\u0641\u062A\u0648\u062D\u0629 \u2014 \u0627\u0633\u062A\u0644\u0645\u0647\u0627 \u0627\u0644\u0623\u0648\u0644");
+          await env.DB.batch([
+            env.DB.prepare("UPDATE rel_custody SET item_id = NULL WHERE item_id = ?").bind(it.id),
+            env.DB.prepare("DELETE FROM lk_item WHERE id = ?").bind(it.id)
+          ]);
+        } else if (op === "out") {
+          const it = await env.DB.prepare("SELECT * FROM lk_item WHERE id = ?").bind(Number(b.id)).first();
+          if (!it) return bad("\u0627\u0644\u0635\u0646\u0641 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          const q = Number(b.qty || 0);
+          if (!(q > 0) || q > it.qty) return bad("\u0643\u0645\u064A\u0629 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D\u0629");
+          let mid = null;
+          if (b.key) {
+            const sec = String(b.key).split("|")[0];
+            const no = Number(String(b.key).split("|")[1] || 0);
+            const mm = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND roster_no = ?").bind(sec, no).first();
+            mid = mm ? mm.id : null;
+          } else if (b.who) {
+            const mm = await env.DB.prepare("SELECT id FROM members WHERE name = ? LIMIT 1").bind(String(b.who)).first();
+            mid = mm ? mm.id : null;
+          }
+          await env.DB.batch([
+            env.DB.prepare("UPDATE lk_item SET qty = qty - ? WHERE id = ? AND qty >= ?").bind(q, it.id, q),
+            env.DB.prepare("INSERT INTO rel_custody(item, item_id, member_id, direction, qty, ts, state, note, activity, recorded_by) VALUES(?,?,?,'out',?,?,?,?,?,?)").bind(it.name, it.id, mid, q, ts, "\u0639\u0647\u062F\u0629", String(b.note || "").slice(0, 120), String(b.activity || "").slice(0, 60), who)
+          ]);
+        } else if (op === "return") {
+          const mv = await env.DB.prepare("SELECT * FROM rel_custody WHERE id = ?").bind(Number(b.moveId)).first();
+          if (!mv) return bad("\u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+          await env.DB.prepare("UPDATE rel_custody SET state = '\u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629', return_ts = ?, return_note = ? WHERE id = ?").bind(ts, String(b.note || "").slice(0, 120), mv.id).run();
+        } else if (op === "approve") {
+          const mv = await env.DB.prepare("SELECT c.*, i.type AS item_type FROM rel_custody c LEFT JOIN lk_item i ON i.id = c.item_id WHERE c.id = ?").bind(Number(b.moveId)).first();
+          if (!mv) return bad("\u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+          const stmts = [env.DB.prepare("UPDATE rel_custody SET state = '\u0631\u062C\u0639 \u0633\u0644\u064A\u0645' WHERE id = ?").bind(mv.id)];
+          if (mv.item_id && mv.item_type !== "\u0645\u0633\u062A\u0647\u0644\u0643") stmts.push(env.DB.prepare("UPDATE lk_item SET qty = qty + ? WHERE id = ?").bind(Number(mv.qty || 0), mv.item_id));
+          await env.DB.batch(stmts);
+        } else if (op === "reject") {
+          const mv = await env.DB.prepare("SELECT * FROM rel_custody WHERE id = ?").bind(Number(b.moveId)).first();
+          if (!mv) return bad("\u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+          await env.DB.prepare("UPDATE rel_custody SET state = '\u0639\u0647\u062F\u0629' WHERE id = ?").bind(mv.id).run();
+        } else if (op === "move.del") {
+          const mv = await env.DB.prepare("SELECT * FROM rel_custody WHERE id = ?").bind(Number(b.moveId)).first();
+          if (!mv) return bad("\u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+          await env.DB.prepare("DELETE FROM rel_custody WHERE id = ?").bind(mv.id).run();
+        } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        const d = await readStore();
+        await logEdit(env, { who, what: "\u062D\u0631\u0643\u0629 \u0645\u062E\u0632\u0646: " + op, target: b.name || String(b.id || ""), field: "\u0627\u0644\u0643\u0645\u064A\u0629", before: "", after: String(b.qty == null ? "" : b.qty) });
+        return json({ ok: true, items: d.items, moves: d.moves, src: "d1" });
+      }
+      if (p === "/api/year") {
+        if (req.method === "GET") {
+          const raw2 = await env.SCOUT_KV.get("year_moves");
+          return json({ moves: raw2 ? JSON.parse(raw2) : [] });
+        }
+        const b = await req.json().catch(() => ({}));
+        const op = String(b.op || "");
+        const keys = Array.isArray(b.keys) ? b.keys.slice(0, 3e3).map(String) : [];
+        const to = String(b.to || "").slice(0, 60);
+        if (!op || !keys.length) return bad("\u0645\u0641\u064A\u0634 \u0646\u0627\u0633 \u0645\u062E\u062A\u0627\u0631\u0629");
+        const raw = await env.SCOUT_KV.get("year_moves");
+        const moves = raw ? JSON.parse(raw) : [];
+        moves.push({ id: Date.now(), op, keys, to, ts: (/* @__PURE__ */ new Date()).toISOString(), by: String(b.by || "\u0623\u062F\u0645\u0646").slice(0, 40) });
+        await env.SCOUT_KV.put("year_moves", JSON.stringify(moves));
+        await logEdit(env, { who: b.by, what: "\u062D\u0631\u0643\u0629 \u0646\u0647\u0627\u064A\u0629 \u0633\u0646\u0629: " + op, target: n2(keys.length) + " \u0641\u0631\u062F", field: "\u0627\u0644\u0645\u0631\u062D\u0644\u0629/\u0627\u0644\u0642\u0637\u0627\u0639", before: "", after: to });
+        return json({ ok: true, count: keys.length, moves });
+      }
+      if (p === "/api/freeze") {
+        const raw = await env.SCOUT_KV.get("freezes");
+        const list = raw ? JSON.parse(raw) : [];
+        if (req.method === "GET") return json({ freezes: list });
+        const b = await req.json().catch(() => ({}));
+        if (b.op === "add") {
+          if (!b.target) return bad("\u0627\u062E\u062A\u0627\u0631 \u0627\u0644\u062D\u0627\u062C\u0629 \u0627\u0644\u0644\u064A \u062A\u062A\u062C\u0645\u062F");
+          if (list.some((f) => f.kind === b.kind && f.target === b.target)) return bad("\u0645\u062A\u062C\u0645\u062F\u0629 \u0623\u0635\u0644\u0627\u064B");
+          list.push({ id: Date.now(), kind: String(b.kind || "").slice(0, 30), target: String(b.target).slice(0, 80), label: String(b.label || b.target).slice(0, 100), note: String(b.note || "").slice(0, 160), who: String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
+        } else if (b.op === "remove") {
+          const i2 = list.findIndex((f) => f.id === Number(b.id));
+          if (i2 < 0) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          list.splice(i2, 1);
+        } else if (b.op === "bulk") {
+          const tg = Array.isArray(b.targets) ? b.targets.slice(0, 4e3) : [];
+          if (!tg.length) return bad("\u0645\u0641\u064A\u0634 \u0646\u0627\u0633 \u0645\u062E\u062A\u0627\u0631\u0629");
+          if (list.length + tg.length > 8e3) return bad("\u0627\u0644\u062A\u062C\u0645\u064A\u062F \u0643\u0628\u0631 \u0623\u0648\u064A \u2014 \u0641\u0643 \u062F\u0641\u0639\u0629 \u0642\u062F\u064A\u0645\u0629 \u0627\u0644\u0623\u0648\u0644");
+          const kind = String(b.kind || "person").slice(0, 30);
+          const batch = "bz" + Date.now();
+          const ts = (/* @__PURE__ */ new Date()).toISOString();
+          const who = String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40);
+          const filter = String(b.filter || "").slice(0, 200);
+          const note = String(b.note || "").slice(0, 160);
+          let added = 0;
+          tg.forEach((t) => {
+            const target = String(t && t.target || t || "").slice(0, 80);
+            if (!target) return;
+            if (list.some((f) => f.kind === kind && f.target === target)) return;
+            list.push({ id: Date.now() + added, kind, target, label: String(t && t.label || target).slice(0, 100), note, who, ts, batch, filter });
+            added++;
+          });
+          await env.SCOUT_KV.put("freezes", JSON.stringify(list));
+          await logEdit(env, { who, what: "\u062A\u062B\u0628\u064A\u062A \u0634\u0631\u064A\u062D\u0629", target: filter || "\u0643\u0644 \u0627\u0644\u0623\u0639\u0636\u0627\u0621", field: "\u0639\u062F\u062F \u0627\u0644\u0623\u0641\u0631\u0627\u062F", before: "", after: added + " \u0641\u0631\u062F" });
+          return json({ ok: true, added, batch, freezes: list });
+        } else if (b.op === "unbatch") {
+          const batch = String(b.batch || "");
+          if (!batch) return bad("\u062F\u0641\u0639\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+          const kept = list.filter((f) => f.batch !== batch);
+          const removed = list.length - kept.length;
+          list.length = 0;
+          kept.forEach((f) => list.push(f));
+          await env.SCOUT_KV.put("freezes", JSON.stringify(list));
+          await logEdit(env, { who: b.who, what: "\u0641\u0643 \u062F\u0641\u0639\u0629 \u062A\u062C\u0645\u064A\u062F", target: batch, field: "\u0639\u062F\u062F \u0627\u0644\u0623\u0641\u0631\u0627\u062F", before: removed + " \u0645\u062A\u062C\u0645\u0651\u062F", after: "\u0645\u0641\u062A\u0648\u062D" });
+          return json({ ok: true, removed, freezes: list });
+        } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        await env.SCOUT_KV.put("freezes", JSON.stringify(list));
+        await logEdit(env, { who: b.who, what: b.op === "remove" ? "\u0641\u0643 \u062A\u062C\u0645\u064A\u062F" : "\u062A\u062C\u0645\u064A\u062F", target: b.label || b.target || "", field: b.kind || "", before: b.op === "remove" ? "\u0645\u062A\u062C\u0645\u0651\u062F" : "\u0645\u0641\u062A\u0648\u062D", after: b.op === "remove" ? "\u0645\u0641\u062A\u0648\u062D" : "\u0645\u062A\u062C\u0645\u0651\u062F" });
+        return json({ ok: true, freezes: list });
+      }
+      if (p === "/api/act") {
+        const raw = await env.SCOUT_KV.get("acts");
+        let list = raw ? JSON.parse(raw) : null;
+        if (!list) list = [{ id: "camp2027", name: "\u0645\u0639\u0633\u0643\u0631 \u0662\u0660\u0662\u0667", kind: "\u0645\u0639\u0633\u0643\u0631", closed: false, regs: [] }];
+        if (req.method === "GET") return json({ acts: list });
+        const b = await req.json().catch(() => ({}));
+        const a = list.find((x2) => x2.id === b.id);
+        if (b.op === "add") {
+          list.push({ id: "a" + Date.now(), name: String(b.name || "\u0646\u0634\u0627\u0637").slice(0, 60), kind: String(b.kind || "\u0646\u0634\u0627\u0637").slice(0, 20), closed: false, regs: [] });
+        } else if (!a) return bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+        else if (b.op === "register") {
+          if (!a.regs.includes(String(b.key))) a.regs.push(String(b.key));
+        } else if (b.op === "unregister") {
+          a.regs = a.regs.filter((k) => k !== String(b.key));
+        } else if (b.op === "close") a.closed = true;
+        else if (b.op === "open") a.closed = false;
+        else if (b.op === "remove") list = list.filter((x2) => x2.id !== b.id);
+        else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        await env.SCOUT_KV.put("acts", JSON.stringify(list));
+        return json({ ok: true, acts: list });
+      }
+      if (p === "/api/camp") {
+        const DEF = { price: 1800, days: 5, buses: [{ name: "\u0623\u062A\u0648\u0628\u064A\u0633 \u0661", cap: 52 }, { name: "\u0623\u062A\u0648\u0628\u064A\u0633 \u0662", cap: 52 }], sched: [], duty: [], teams: [], occ: [], expenses: [] };
+        const ensureCamp = /* @__PURE__ */ __name(async () => {
+          let r = await env.DB.prepare("SELECT * FROM rel_camp ORDER BY id LIMIT 1").first();
+          if (!r) {
+            await env.DB.prepare("INSERT INTO rel_camp(name, price, days, config) VALUES('\u0645\u0639\u0633\u0643\u0631 \u0662\u0660\u0662\u0667', 1800, 5, '{}')").run();
+            r = await env.DB.prepare("SELECT * FROM rel_camp ORDER BY id LIMIT 1").first();
+          }
+          return r;
+        }, "ensureCamp");
+        const readCamp = /* @__PURE__ */ __name((r) => {
+          let cfg2 = {};
+          try {
+            cfg2 = r.config ? JSON.parse(r.config) : {};
+          } catch (e) {
+          }
+          const c2 = Object.assign({}, DEF, cfg2, { price: Number(r.price || 0), days: Number(r.days || 5) });
+          ["buses", "sched", "duty", "teams", "occ", "expenses"].forEach((k) => {
+            if (!Array.isArray(c2[k])) c2[k] = DEF[k];
+          });
+          return c2;
+        }, "readCamp");
+        const row = await ensureCamp();
+        const c0 = readCamp(row);
+        if (req.method === "GET") return json({ camp: c0, campId: row.id, src: "d1" });
+        const b = await req.json().catch(() => ({}));
+        const c = Object.assign({}, c0);
+        if (b.op === "set") {
+          Object.assign(c, b.patch || {});
+        } else if (b.op === "push") {
+          const k = b.list;
+          if (!Array.isArray(c[k])) return bad("\u0642\u0627\u064A\u0645\u0629 \u063A\u0644\u0637");
+          c[k].push(b.item);
+        } else if (b.op === "remove") {
+          const k = b.list;
+          if (!Array.isArray(c[k])) return bad("\u0642\u0627\u064A\u0645\u0629 \u063A\u0644\u0637");
+          c[k].splice(Number(b.index), 1);
+        } else if (b.op === "score") {
+          const t = (c.teams || []).find((x2) => x2.name === b.name);
+          if (!t) return bad("\u0627\u0644\u0641\u0631\u064A\u0642 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          t.points = Number(t.points || 0) + Number(b.delta || 0);
+        } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        const cfg = Object.assign({}, c);
+        delete cfg.price;
+        delete cfg.days;
+        await env.DB.prepare("UPDATE rel_camp SET price = ?, days = ?, config = ? WHERE id = ?").bind(Number(c.price || 0), Number(c.days || 5), JSON.stringify(cfg), row.id).run();
+        await env.SCOUT_KV.put("camp", JSON.stringify(c));
+        return json({ ok: true, camp: c, campId: row.id, src: "d1" });
+      }
+      if (p === "/api/backup" && req.method === "POST") {
+        const raw = await env.SCOUT_KV.get("backups");
+        const list = raw ? JSON.parse(raw) : [];
+        const snap = {};
+        for (const k of ["ledger", "subs", "logins", "freezes", "acts", "camp", "seq", "store"]) {
+          snap[k] = await env.SCOUT_KV.get(k);
+        }
+        list.push({ id: Date.now(), ts: (/* @__PURE__ */ new Date()).toISOString(), bytes: JSON.stringify(snap).length });
+        while (list.length > 14) list.shift();
+        await env.SCOUT_KV.put("backups", JSON.stringify(list));
+        await env.SCOUT_KV.put("backup:" + list[list.length - 1].id, JSON.stringify(snap));
+        return json({ ok: true, backups: list });
+      }
+      if (p === "/api/backup" && req.method === "GET") {
+        const raw = await env.SCOUT_KV.get("backups");
+        return json({ backups: raw ? JSON.parse(raw) : [] });
+      }
+      if (p === "/api/tpl") {
+        const gt = /* @__PURE__ */ __name(async (k) => {
+          const v = await env.SCOUT_KV.get(k);
+          try {
+            return v ? JSON.parse(v) : null;
+          } catch (e) {
+            return null;
+          }
+        }, "gt");
+        const b64ToU8 = /* @__PURE__ */ __name((b64) => {
+          const bin = atob(b64);
+          const u2 = new Uint8Array(bin.length);
+          for (let i2 = 0; i2 < bin.length; i2++) u2[i2] = bin.charCodeAt(i2);
+          return u2;
+        }, "b64ToU8");
+        const u8ToB64 = /* @__PURE__ */ __name((u2) => {
+          let out = "";
+          const CH = 32768;
+          for (let i2 = 0; i2 < u2.length; i2 += CH) out += String.fromCharCode.apply(null, u2.subarray(i2, i2 + CH));
+          return btoa(out);
+        }, "u8ToB64");
+        const FIELDS = /* @__PURE__ */ __name((txt) => {
+          const set = {};
+          String(txt).replace(/\{\{\s*([^{}]{1,40}?)\s*\}\}/g, (m, k) => {
+            set[k] = 1;
+            return m;
+          });
+          return Object.keys(set);
+        }, "FIELDS");
+        const meta = await gt("tpl_meta") || [];
+        if (req.method === "GET") return json({ templates: meta });
+        const body = await req.json().catch(() => ({}));
+        if (body.op === "add") {
+          const name = String(body.name || "").slice(0, 80);
+          const fname = String(body.filename || "").slice(0, 120);
+          const b64 = String(body.dataB64 || "");
+          if (!name || !b64) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0633\u0645 \u0648\u0645\u0644\u0641");
+          if (b64.length > 6 * 1024 * 1024) return bad("\u0627\u0644\u0645\u0644\u0641 \u0643\u0628\u064A\u0631 \u2014 \u0623\u0642\u0635\u0649 4 \u0645\u064A\u062C\u0627");
+          const ext = (fname.split(".").pop() || "").toLowerCase();
+          if (["docx", "xlsx", "csv", "txt", "html"].indexOf(ext) < 0) return bad("\u0627\u0644\u0646\u0648\u0639 \u062F\u0647 \u0645\u0634 \u0645\u062F\u0639\u0648\u0645 \u2014 Word (docx) \u0623\u0648 Excel (xlsx) \u0623\u0648 CSV");
+          const id = "tp" + Date.now();
+          let fields = [];
+          try {
+            const u82 = b64ToU8(b64);
+            if (ext === "docx" || ext === "xlsx") {
+              const z = unzipSync(u82);
+              let all = "";
+              Object.keys(z).forEach((k) => {
+                if (/\.xml$/.test(k) && /document|header|footer|sharedStrings|worksheets/.test(k)) {
+                  try {
+                    all += strFromU8(z[k]);
+                  } catch (e) {
+                  }
+                }
+              });
+              fields = FIELDS(all);
+            } else fields = FIELDS(strFromU8(u82));
+          } catch (e) {
+            return bad("\u0645\u0634 \u0642\u0627\u062F\u0631 \u0623\u0642\u0631\u0627 \u0627\u0644\u0645\u0644\u0641 \u2014 \u0627\u062A\u0623\u0643\u062F \u0625\u0646\u0647 Word/Excel \u0633\u0644\u064A\u0645");
+          }
+          if (!fields.length) return bad("\u0645\u0641\u064A\u0634 \u062D\u0642\u0648\u0644 {{...}} \u0641\u064A \u0627\u0644\u0642\u0627\u0644\u0628 \u2014 \u062D\u0637 \u062D\u0642\u0648\u0644 \u0632\u064A {{\u0627\u0644\u0627\u0633\u0645}} \u062C\u0648\u0647 \u0627\u0644\u0645\u0644\u0641");
+          await env.SCOUT_KV.put("tpl:" + id, b64);
+          meta.push({ id, name, kind: ext, size: Math.round(b64.length * 0.75), fields, who: String(body.who || "\u0623\u062F\u0645\u0646").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
+          await env.SCOUT_KV.put("tpl_meta", JSON.stringify(meta));
+          await logEdit(env, { who: body.who, what: "\u0631\u0641\u0639 \u0642\u0627\u0644\u0628", target: name, field: "\u062D\u0642\u0648\u0644", before: "", after: fields.length + " \u062D\u0642\u0644" });
+          return json({ ok: true, template: meta[meta.length - 1] });
+        }
+        if (body.op === "del") {
+          const id = String(body.id || "");
+          const i2 = meta.findIndex((t) => t.id === id);
+          if (i2 < 0) return bad("\u0627\u0644\u0642\u0627\u0644\u0628 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          meta.splice(i2, 1);
+          await env.SCOUT_KV.put("tpl_meta", JSON.stringify(meta));
+          await logEdit(env, { who: body.who, what: "\u062D\u0630\u0641 \u0642\u0627\u0644\u0628", target: id, field: "", before: "\u0645\u0648\u062C\u0648\u062F", after: "\u0645\u062D\u0630\u0648\u0641" });
+          return json({ ok: true, templates: meta });
+        }
+        if (body.op === "fill") {
+          const t = meta.find((x2) => x2.id === String(body.id || ""));
+          if (!t) return bad("\u0627\u0644\u0642\u0627\u0644\u0628 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          const raw = await env.SCOUT_KV.get("tpl:" + t.id);
+          if (!raw) return bad("\u0627\u0644\u0642\u0627\u0644\u0628 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          const vals = body.values && typeof body.values === "object" ? body.values : {};
+          const rep = /* @__PURE__ */ __name((str) => String(str).replace(/\{\{\s*([^{}]{1,40}?)\s*\}\}/g, (m, k) => vals[k] == null ? "" : String(vals[k])), "rep");
+          try {
+            const u82 = b64ToU8(raw);
+            let out, mime;
+            if (t.kind === "docx" || t.kind === "xlsx") {
+              const z = unzipSync(u82);
+              const z2 = {};
+              Object.keys(z).forEach((k) => {
+                z2[k] = /\.xml$/.test(k) && /document|header|footer|sharedStrings|worksheets/.test(k) ? strToU8(rep(strFromU8(z[k]))) : z[k];
+              });
+              out = zipSync(z2);
+              mime = t.kind === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            } else {
+              out = strToU8(rep(strFromU8(u82)));
+              mime = t.kind === "html" ? "text/html; charset=utf-8" : "text/csv; charset=utf-8";
+            }
+            const outName = String(body.filename || t.name + " \u2014 \u0645\u062A\u0645\u0644\u064A." + t.kind).slice(0, 120);
+            return json({ ok: true, filename: outName, mime, dataB64: u8ToB64(out), bytes: out.length });
+          } catch (e) {
+            return bad("\u0645\u0634 \u0642\u0627\u062F\u0631 \u0623\u0645\u0644\u0623 \u0627\u0644\u0642\u0627\u0644\u0628: " + String(e && e.message || e).slice(0, 80));
+          }
+        }
+        return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+      }
+      if (p === "/api/import") {
+        const gi = /* @__PURE__ */ __name(async (k) => {
+          const v = await env.SCOUT_KV.get(k);
+          try {
+            return v ? JSON.parse(v) : null;
+          } catch (e) {
+            return null;
+          }
+        }, "gi");
+        const FIELDS = ["name", "ph", "st", "s", "pd", "rq", "ps", "h", "nt", "sib", "sibn", "p1", "p2", "p3"];
+        const log = await gi("imports") || [];
+        if (req.method === "GET") {
+          const patches = {};
+          log.forEach((e) => (e.items || []).forEach((it) => {
+            patches[it.key] = patches[it.key] || {};
+            patches[it.key][it.field] = it.value;
+          }));
+          return json({ patches, log: log.slice(-40), fields: FIELDS });
+        }
+        const b = await req.json().catch(() => ({}));
+        if (b.op === "apply") {
+          const items = (Array.isArray(b.items) ? b.items : []).slice(0, 5e3).map((it) => ({ key: String(it.key || "").slice(0, 120), field: String(it.field || ""), value: it.value })).filter((it) => it.key && FIELDS.indexOf(it.field) >= 0);
+          if (!items.length) return bad("\u0645\u0641\u064A\u0634 \u062A\u063A\u064A\u064A\u0631\u0627\u062A");
+          const people = new Set(items.map((i2) => i2.key)).size;
+          const rec = { id: Date.now(), ts: (/* @__PURE__ */ new Date()).toISOString(), who: String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), note: String(b.note || "").slice(0, 160), count: items.length, people, items };
+          log.push(rec);
+          while (log.length > 60) log.shift();
+          await env.SCOUT_KV.put("imports", JSON.stringify(log));
+          await logEdit(env, { who: rec.who, what: "\u0627\u0633\u062A\u064A\u0631\u0627\u062F \u0645\u0644\u0641", target: rec.people + " \u0641\u0631\u062F", field: rec.note, before: "", after: rec.count + " \u062A\u063A\u064A\u064A\u0631" });
+          return json({ ok: true, rec: { id: rec.id, ts: rec.ts, count: rec.count, people: rec.people } });
+        }
+        if (b.op === "revert") {
+          const id = Number(b.id);
+          const i2 = log.findIndex((e) => e.id === id);
+          if (i2 < 0) return bad("\u0627\u0644\u0627\u0633\u062A\u064A\u0631\u0627\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          const removed = log[i2].count;
+          log.splice(i2, 1);
+          await env.SCOUT_KV.put("imports", JSON.stringify(log));
+          await logEdit(env, { who: b.who, what: "\u0631\u062C\u0648\u0639 \u0627\u0633\u062A\u064A\u0631\u0627\u062F", target: "\u0627\u0633\u062A\u064A\u0631\u0627\u062F " + id, field: "\u0639\u062F\u062F \u0627\u0644\u062A\u063A\u064A\u064A\u0631\u0627\u062A", before: removed + " \u062A\u063A\u064A\u064A\u0631", after: "0" });
+          return json({ ok: true, removed });
+        }
+        return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+      }
+      if (p === "/api/export") {
+        const what = new URL(req.url).searchParams.get("what") || "all";
+        const out = { exported_at: (/* @__PURE__ */ new Date()).toISOString(), what };
+        const g = /* @__PURE__ */ __name(async (k) => {
+          const v = await env.SCOUT_KV.get(k);
+          try {
+            return v ? JSON.parse(v) : null;
+          } catch (e) {
+            return v;
+          }
+        }, "g");
+        if (what === "pays" || what === "all") out.pays = await g("ledger");
+        if (what === "store" || what === "all") out.store = await g("store");
+        if (what === "camp" || what === "all") out.camp = await g("camp");
+        if (what === "acts" || what === "all") out.acts = await g("acts");
+        if (what === "subs" || what === "all") out.subs = await g("subs");
+        if (what === "logins" || what === "all") out.logins = await g("logins");
+        return json(out);
+      }
+      if (p === "/api/rules") {
+        if (req.method === "GET") {
+          const rows = await env.DB.prepare("SELECT key, value, kind, label, note, enabled, updated_at, updated_by FROM rules ORDER BY id").all();
+          return json({ rules: rows.results || [] });
+        }
+        if (!canWrite(sess, "view")) return json({ error: "\u0627\u0644\u062A\u0639\u062F\u064A\u0644 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0639\u062F\u064A\u0644" }, 403);
+        const b = await req.json().catch(() => ({}));
+        const key = String(b.key || "").slice(0, 40);
+        if (!key) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0633\u0645 \u0627\u0644\u0642\u0627\u0639\u062F\u0629");
+        const cur = await env.DB.prepare("SELECT * FROM rules WHERE key = ?").bind(key).first();
+        if (!cur) return bad("\u0627\u0644\u0642\u0627\u0639\u062F\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+        if (b.op === "toggle") {
+          const en = cur.enabled ? 0 : 1;
+          await env.DB.prepare("UPDATE rules SET enabled = ?, updated_at = ?, updated_by = ? WHERE key = ?").bind(en, (/* @__PURE__ */ new Date()).toISOString(), sess.name, key).run();
+          await logEdit(env, { who: sess.name, what: en ? "\u062A\u0641\u0639\u064A\u0644 \u0642\u0627\u0639\u062F\u0629" : "\u0625\u064A\u0642\u0627\u0641 \u0642\u0627\u0639\u062F\u0629", target: key, field: "\u0645\u0641\u0639\u0651\u0644\u0629", before: String(cur.enabled), after: String(en) });
+          return json({ ok: true, key, enabled: en });
+        }
+        const val = String(b.value == null ? "" : b.value).trim().slice(0, 60);
+        if (cur.kind === "num") {
+          if (!/^-?\d+(\.\d+)?$/.test(val)) return bad("\u0627\u0644\u0642\u064A\u0645\u0629 \u0644\u0627\u0632\u0645 \u0631\u0642\u0645");
+          if (Number(val) < 0) return bad("\u0627\u0644\u0642\u064A\u0645\u0629 \u0645\u0627\u064A\u0646\u0641\u0639\u0634 \u062A\u0643\u0648\u0646 \u0633\u0627\u0644\u0628\u0629");
+        }
+        if (cur.kind === "bool" && val !== "0" && val !== "1") return bad("\u0627\u0644\u0642\u064A\u0645\u0629 0 \u0623\u0648 1");
+        if (key === "family_split" && ["none", "equal"].indexOf(val) < 0) return bad("\u0627\u0644\u0642\u064A\u0645\u0629 \u0644\u0627\u0632\u0645 none \u0623\u0648 equal");
+        if (key === "late_days" && Number(val) < 1) return bad("\u0627\u0644\u062D\u062F \u0644\u0627\u0632\u0645 \u064A\u0648\u0645 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644");
+        if (key === "stage_age_gap" && Number(val) > 6) return bad("\u0627\u0644\u0641\u0631\u0642 \u0643\u0628\u064A\u0631 \u0623\u0648\u064A");
+        await env.DB.prepare("UPDATE rules SET value = ?, updated_at = ?, updated_by = ? WHERE key = ?").bind(val, (/* @__PURE__ */ new Date()).toISOString(), sess.name, key).run();
+        await logEdit(env, { who: sess.name, what: "\u062A\u0639\u062F\u064A\u0644 \u0642\u0627\u0639\u062F\u0629", target: key, field: cur.label, before: cur.value, after: val });
+        return json({ ok: true, key, value: val });
+      }
+      if (p === "/api/structure") {
+        if (req.method === "GET") {
+          const raw = await env.SCOUT_KV.get("structure");
+          const pos = await env.DB.prepare("SELECT p.id, p.label, p.title_id, p.dept_id, p.member_id, m.name AS member_name, m.sector, t.name AS title_name, d.name AS dept_name FROM rel_position p LEFT JOIN members m ON m.id = p.member_id LEFT JOIN lk_title t ON t.id = p.title_id LEFT JOIN lk_dept d ON d.id = p.dept_id ORDER BY p.id").all();
+          return json({ structure: raw ? JSON.parse(raw) : null, positions: pos.results || [], src: "d1" });
+        }
+        const b = await req.json().catch(() => ({}));
+        if (b.op === "apply") {
+          const positions = Array.isArray(b.positions) ? b.positions.slice(0, 400) : [];
+          const titles = Array.isArray(b.titles) ? b.titles.slice(0, 200) : [];
+          const st = { positions, titles, source: String(b.source || "").slice(0, 80), updated: (/* @__PURE__ */ new Date()).toISOString(), by: sess.name };
+          await env.SCOUT_KV.put("structure", JSON.stringify(st));
+          let rolesN = 0;
+          let rolesNew = 0;
+          if (Array.isArray(b.roleAssignments) && b.roleAssignments.length) {
+            const rawS = await env.SCOUT_KV.get("settings");
+            const settings = rawS ? JSON.parse(rawS) : {};
+            const ex = Array.isArray(settings.exceptions) ? settings.exceptions : [];
+            const rl = Array.isArray(settings.roles) ? settings.roles : [];
+            b.roleAssignments.slice(0, 400).forEach((x2) => {
+              if (!x2 || !x2.key || !x2.role) return;
+              const rname = String(x2.role).trim();
+              let role = rl.find((r) => r.id === rname || r.name === rname);
+              if (!role) {
+                role = { id: "r" + Date.now() + Math.floor(Math.random() * 100), name: rname, perms: {} };
+                rl.push(role);
+                rolesNew++;
+              }
+              const found = ex.find((e) => e.key === x2.key);
+              if (found) {
+                found.role = role.id;
+                found.name = x2.name || found.name;
+              } else ex.push({ key: x2.key, name: x2.name || "", role: role.id, perms: {} });
+              rolesN++;
+            });
+            settings.exceptions = ex;
+            settings.roles = rl;
+            await env.SCOUT_KV.put("settings", JSON.stringify(settings));
+          }
+          let posRows = 0;
+          let linked = 0;
+          const unresolved = [];
+          const titleId = {};
+          for (const t of titles) {
+            const nm = String(t && (t.name || t.title) || "").trim().slice(0, 80);
+            if (!nm) continue;
+            let row = await env.DB.prepare("SELECT id FROM lk_title WHERE name = ?").bind(nm).first();
+            if (!row) {
+              const ins = await env.DB.prepare("INSERT INTO lk_title(name, rank) VALUES(?,?)").bind(nm, Number(t && t.rank || 0)).run();
+              row = { id: ins.meta && ins.meta.last_row_id || 0 };
+            }
+            titleId[nm] = row.id;
+          }
+          const deptId = {};
+          if (b.replace !== false) await env.DB.prepare("DELETE FROM rel_position").run();
+          for (const pos of positions) {
+            if (!pos) continue;
+            const label = String(pos.label || pos.name || pos.title || "").trim().slice(0, 80);
+            const tname = String(pos.title || "").trim().slice(0, 80);
+            const dname = String(pos.dept || pos.unit || "").trim().slice(0, 80);
+            let did = null;
+            if (dname) {
+              if (!deptId[dname]) {
+                let d0 = await env.DB.prepare("SELECT id FROM lk_dept WHERE name = ?").bind(dname).first();
+                if (!d0) {
+                  const i2 = await env.DB.prepare("INSERT INTO lk_dept(name) VALUES(?)").bind(dname).run();
+                  d0 = { id: i2.meta && i2.meta.last_row_id || 0 };
+                }
+                deptId[dname] = d0.id;
+              }
+              did = deptId[dname];
+            }
+            const tid = tname ? titleId[tname] || null : null;
+            let mid = null;
+            const mname = String(pos.member || pos.person || "").trim();
+            const msec = String(pos.sector || "").trim();
+            if (mname) {
+              const mem = msec ? await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND name = ? LIMIT 1").bind(msec, mname).first() : await env.DB.prepare("SELECT id FROM members WHERE name = ? LIMIT 1").bind(mname).first();
+              mid = mem ? mem.id : null;
+              if (!mem) unresolved.push({ label, member: mname, sector: msec });
+            }
+            if (mid) linked++;
+            await env.DB.prepare("INSERT INTO rel_position(title_id, dept_id, parent_id, member_id, label) VALUES(?,?,?,?,?)").bind(tid, did, null, mid, label).run();
+            posRows++;
+          }
+          await logEdit(env, { who: sess.name, what: "\u0627\u0633\u062A\u064A\u0631\u0627\u062F \u0627\u0644\u0647\u064A\u0643\u0644", target: st.source || "\u0645\u0644\u0641", field: "\u0645\u0646\u0627\u0635\u0628", before: "", after: String(positions.length) + " \xB7 \u0645\u0631\u0628\u0648\u0637\u064A\u0646 " + linked });
+          return json({ ok: true, positions: positions.length, titles: titles.length, roles: rolesN, rolesNew, d1: { positions: posRows, linked, unresolved } });
+        }
+        return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+      }
+      if (p === "/api/struct/parse" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const b64 = String(b.dataB64 || "");
+        if (!b64) return bad("\u0645\u062D\u062A\u0627\u062C \u0645\u0644\u0641");
+        if (b64.length > 7 * 1024 * 1024) return bad("\u0627\u0644\u0645\u0644\u0641 \u0643\u0628\u064A\u0631 \u2014 \u0623\u0642\u0635\u0649 5 \u0645\u064A\u062C\u0627");
+        const bin = atob(b64);
+        const u82 = new Uint8Array(bin.length);
+        for (let i2 = 0; i2 < bin.length; i2++) u82[i2] = bin.charCodeAt(i2);
+        let sheets = [];
+        try {
+          sheets = xlsxSheets(u82);
+        } catch (e) {
+          return bad("\u0645\u0634 \u0642\u0627\u062F\u0631 \u0623\u0642\u0631\u0627 \u0627\u0644\u0645\u0644\u0641 \u2014 \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 Excel (xlsx)", 400);
+        }
+        const out = sheets.map((sh) => ({ name: sh.name, rows: sh.rows.filter((r) => r && r.some((c) => String(c || "").trim())).slice(0, 800) }));
+        return json({ sheets: out, filename: String(b.name || "").slice(0, 120) });
+      }
+      if (p === "/api/cash") {
+        const ensureBooks = /* @__PURE__ */ __name(async () => {
+          const cnt = await env.DB.prepare("SELECT COUNT(*) AS n FROM cash_book").first();
+          if (!cnt || !cnt.n) {
+            await env.DB.batch([
+              env.DB.prepare("INSERT OR IGNORE INTO cash_book(id,name,kind,sort) VALUES('camp2027','\u062E\u0632\u0646\u0629 \u0645\u0639\u0633\u0643\u0631 \u0662\u0660\u0662\u0667','\u0645\u0639\u0633\u0643\u0631',1)"),
+              env.DB.prepare("INSERT OR IGNORE INTO cash_book(id,name,kind,sort) VALUES('sub','\u062E\u0632\u0646\u0629 \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A','\u0633\u0646\u0648\u064A',2)"),
+              env.DB.prepare("INSERT OR IGNORE INTO cash_book(id,name,kind,sort) VALUES('general','\u062E\u0632\u0646\u0629 \u0639\u0627\u0645\u0629','\u0639\u0627\u0645',3)")
+            ]);
+          }
+        }, "ensureBooks");
+        const readBooks = /* @__PURE__ */ __name(async () => {
+          const bs = await env.DB.prepare("SELECT id, name, kind FROM cash_book ORDER BY sort, id").all();
+          const es = await env.DB.prepare("SELECT id, book, entry_date, direction, amount, note, who, payment_id, raw_id FROM rel_cash ORDER BY id").all();
+          const books2 = (bs.results || []).map((b3) => ({ id: b3.id, name: b3.name, kind: b3.kind, entries: [] }));
+          (es.results || []).forEach((e) => {
+            const bk = books2.find((x2) => x2.id === e.book);
+            if (!bk) return;
+            bk.entries.push({ id: e.raw_id ? Number(e.raw_id) : e.id, rowId: e.id, dir: e.direction, amount: e.amount, note: e.note || "", who: e.who || "", ts: e.entry_date, paymentId: e.payment_id });
+          });
+          return books2;
+        }, "readBooks");
+        await ensureBooks();
+        if (req.method === "GET") return json({ books: await readBooks(), src: "d1" });
+        const b = await req.json().catch(() => ({}));
+        const who = String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        if (b.op === "addbook") {
+          const id = "b" + Date.now();
+          await env.DB.prepare("INSERT INTO cash_book(id,name,kind,sort) VALUES(?,?,?,?)").bind(id, String(b.name || "\u062E\u0632\u0646\u0629").slice(0, 60), String(b.kind || "\u0639\u0627\u0645").slice(0, 20), 99).run();
+        } else {
+          const bk = await env.DB.prepare("SELECT id FROM cash_book WHERE id = ?").bind(String(b.id || "")).first();
+          if (!bk) return bad("\u0627\u0644\u062E\u0632\u0646\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+          if (b.op === "entry") {
+            const amt = Number(b.amount || 0);
+            if (!(amt > 0)) return bad("\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
+            const rid = String(Date.now());
+            await env.DB.prepare("INSERT INTO rel_cash(book, entry_date, direction, amount, note, raw_id, who) VALUES(?,?,?,?,?,?,?)").bind(bk.id, (/* @__PURE__ */ new Date()).toISOString(), b.dir === "out" ? "out" : "in", amt, String(b.note || "").slice(0, 120), rid, who).run();
+          } else if (b.op === "del") {
+            const ex = await env.DB.prepare("SELECT id FROM rel_cash WHERE book = ? AND (raw_id = ? OR id = ?)").bind(bk.id, String(b.entry), Number(b.entry) || -1).first();
+            if (!ex) return bad("\u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+            await env.DB.prepare("DELETE FROM rel_cash WHERE id = ?").bind(ex.id).run();
+          } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        }
+        const books = await readBooks();
+        await env.SCOUT_KV.put("cash", JSON.stringify(books.map((x2) => ({ id: x2.id, name: x2.name, kind: x2.kind, entries: x2.entries.map((e) => ({ id: e.id, dir: e.dir, amount: e.amount, note: e.note, who: e.who, ts: e.ts })) }))));
+        await logEdit(env, { who, what: b.op === "del" ? "\u062D\u0630\u0641 \u062D\u0631\u0643\u0629 \u062E\u0632\u0646\u0629" : "\u062D\u0631\u0643\u0629 \u062E\u0632\u0646\u0629", target: b.id || "", field: "\u0627\u0644\u0645\u0628\u0644\u063A", before: "", after: String(b.amount == null ? "" : b.amount) });
+        return json({ ok: true, books, src: "d1" });
+      }
+      if (p === "/api/events") {
+        const raw = await env.SCOUT_KV.get("events");
+        let list = raw ? JSON.parse(raw) : null;
+        if (!list) {
+          const rawA = await env.SCOUT_KV.get("acts");
+          const acts = rawA ? JSON.parse(rawA) : [];
+          const camp = acts.find((a) => a.id === "camp2027") || { regs: [], closed: false };
+          const rawC = await env.SCOUT_KV.get("camp");
+          const c = rawC ? JSON.parse(rawC) : {};
+          list = [{
+            id: "camp2027",
+            name: "\u0645\u0639\u0633\u0643\u0631 \u0662\u0660\u0662\u0667",
+            kind: "\u0645\u0639\u0633\u0643\u0631",
+            dates: "",
+            closed: !!camp.closed,
+            regs: camp.regs || [],
+            days: c.days || 5,
+            price: c.price || 1800,
+            buses: c.buses || [{ name: "\u0623\u062A\u0648\u0628\u064A\u0633 \u0661", cap: 52 }, { name: "\u0623\u062A\u0648\u0628\u064A\u0633 \u0662", cap: 52 }],
+            sched: c.sched || [],
+            duty: c.duty || [],
+            teams: c.teams || [],
+            occ: c.occ || [],
+            expenses: c.expenses || []
+          }];
+          await env.SCOUT_KV.put("events", JSON.stringify(list));
+        }
+        if (req.method === "GET") return json({ events: list });
+        const b = await req.json().catch(() => ({}));
+        if (b.op === "add") {
+          list.push({ id: "e" + Date.now(), name: String(b.name || "\u0641\u0639\u0627\u0644\u064A\u0629").slice(0, 60), kind: String(b.kind || "\u0646\u0634\u0627\u0637").slice(0, 20), dates: String(b.dates || "").slice(0, 40), closed: false, regs: [], days: 1, price: 0, buses: [], sched: [], duty: [], teams: [], occ: [], expenses: [] });
+        } else {
+          const ev = list.find((x2) => x2.id === b.id);
+          if (!ev) return bad("\u0627\u0644\u0641\u0639\u0627\u0644\u064A\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+          if (b.op === "set") Object.assign(ev, b.patch || {});
+          else if (b.op === "register") {
+            if (ev.regs.indexOf(String(b.key)) < 0) ev.regs.push(String(b.key));
+          } else if (b.op === "unregister") ev.regs = ev.regs.filter((k) => k !== String(b.key));
+          else if (b.op === "push") {
+            if (!Array.isArray(ev[b.list])) ev[b.list] = [];
+            ev[b.list].push(b.item);
+          } else if (b.op === "remove") {
+            if (!Array.isArray(ev[b.list])) return bad("\u0642\u0627\u064A\u0645\u0629 \u063A\u0644\u0637");
+            ev[b.list].splice(Number(b.index), 1);
+          } else if (b.op === "score") {
+            const t = (ev.teams || []).find((x2) => x2.name === b.name);
+            if (!t) return bad("\u0627\u0644\u0641\u0631\u064A\u0642 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+            t.points = Number(t.points || 0) + Number(b.delta || 0);
+          } else if (b.op === "close") ev.closed = true;
+          else if (b.op === "open") ev.closed = false;
+          else if (b.op === "del") list = list.filter((x2) => x2.id !== b.id);
+          else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        }
+        await env.SCOUT_KV.put("events", JSON.stringify(list));
+        await logEdit(env, { who: b.who, what: "\u062A\u0639\u062F\u064A\u0644 \u0641\u0639\u0627\u0644\u064A\u0629: " + (b.op || ""), target: b.name || b.id || "", field: b.list || "", before: "", after: "" });
+        return json({ ok: true, events: list });
+      }
+      if (p === "/api/settings") {
+        const raw = await env.SCOUT_KV.get("settings");
+        let st = raw ? JSON.parse(raw) : { subPrice: 0, subLog: [] };
+        if (req.method === "GET") return json({ settings: st });
+        const b = await req.json().catch(() => ({}));
+        const _oldSt = JSON.parse(JSON.stringify(st));
+        if (b.op === "subPrice") {
+          const v = Number(b.value || 0);
+          if (!(v >= 0)) return bad("\u0633\u0639\u0631 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
+          st.subLog = st.subLog || [];
+          st.subLog.push({ from: st.subPrice, to: v, who: String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
+          st.subPrice = v;
+        } else if (b.op === "set") {
+          const patch = b.patch || {};
+          if ((patch.perms || patch.roles) && !canAccounts(sess)) return json({ error: "\u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u0635\u0644\u0627\u062D\u064A\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
+          Object.assign(st, patch);
+          if (patch.perms) {
+            st.roles = (st.roles || []).map((r) => Object.assign({}, r, { perms: Object.assign({}, r.perms || {}, patch.perms[r.name] || {}) }));
+          }
+        } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        try {
+          const _p = b.patch || {};
+          for (const _k of Object.keys(_p)) await logEdit(env, { who: b.who, what: b.op === "subPrice" ? "\u062A\u063A\u064A\u064A\u0631 \u0633\u0639\u0631 \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643" : "\u062A\u063A\u064A\u064A\u0631 \u0625\u0639\u062F\u0627\u062F", target: _k, field: _k, before: _oldSt[_k] == null ? "" : JSON.stringify(_oldSt[_k]), after: JSON.stringify(_p[_k]) });
+        } catch (e) {
+        }
+        await env.SCOUT_KV.put("settings", JSON.stringify(st));
+        return json({ ok: true, settings: st });
+      }
+      if (p === "/api/att") {
+        const readAtt = /* @__PURE__ */ __name(async () => {
+          const rows = await env.DB.prepare("SELECT a.id, a.meeting_date, a.status, a.recorded_by, m.sector, m.roster_no, m.name AS member_name, k.name AS meeting_name FROM rel_attendance a JOIN members m ON m.id = a.member_id LEFT JOIN lk_meeting k ON k.id = a.meeting_id ORDER BY a.meeting_date DESC, a.id DESC").all();
+          return (rows.results || []).map((r) => ({ id: r.id, key: r.sector + "|" + (r.roster_no == null ? "" : r.roster_no), event: r.meeting_name || "\u0627\u062C\u062A\u0645\u0627\u0639", ts: r.meeting_date, who: r.recorded_by || "", status: r.status, member: r.member_name }));
+        }, "readAtt");
+        if (req.method === "GET") return json({ att: await readAtt(), src: "d1" });
+        const b = await req.json().catch(() => ({}));
+        const who = String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40);
+        if (b.op === "mark") {
+          const keys = Array.isArray(b.keys) ? b.keys.slice(0, 3e3) : [];
+          const ev = String(b.event || "\u0627\u062C\u062A\u0645\u0627\u0639").slice(0, 60);
+          const date = String(b.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)).slice(0, 20);
+          let mk = await env.DB.prepare("SELECT id FROM lk_meeting WHERE name = ? AND meeting_date = ?").bind(ev, date).first();
+          if (!mk) {
+            const ins = await env.DB.prepare("INSERT INTO lk_meeting(name, meeting_date, created_at, created_by) VALUES(?,?,?,?)").bind(ev, date, (/* @__PURE__ */ new Date()).toISOString(), who).run();
+            mk = { id: ins.meta && ins.meta.last_row_id || 0 };
+          }
+          const stmts = [];
+          const unresolved = [];
+          for (const k of keys) {
+            const sec = String(k).split("|")[0];
+            const no = Number(String(k).split("|")[1] || 0);
+            const mem = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND roster_no = ?").bind(sec, no).first();
+            if (!mem) {
+              unresolved.push(String(k));
+              continue;
+            }
+            stmts.push(env.DB.prepare("INSERT INTO rel_attendance(member_id, meeting_date, status, meeting_id, recorded_by) VALUES(?,?,?,?,?) ON CONFLICT(member_id, meeting_date) DO UPDATE SET status = excluded.status, meeting_id = excluded.meeting_id, recorded_by = excluded.recorded_by").bind(mem.id, date, "present", mk.id, who));
+          }
+          if (stmts.length) await env.DB.batch(stmts);
+          await logEdit(env, { who, what: "\u062A\u0633\u062C\u064A\u0644 \u062D\u0636\u0648\u0631", target: ev + " \xB7 " + date, field: "\u0639\u062F\u062F", before: "", after: String(stmts.length) });
+          return json({ ok: true, marked: stmts.length, unresolved, meetingId: mk.id, att: (await readAtt()).slice(0, 20), src: "d1" });
+        }
+        if (b.op === "del") {
+          const sec = String(b.key || "").split("|")[0];
+          const no = Number(String(b.key || "").split("|")[1] || 0);
+          const mem = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND roster_no = ?").bind(sec, no).first();
+          if (!mem) return bad("\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          const date = String(b.date || "").slice(0, 20);
+          if (date) await env.DB.prepare("DELETE FROM rel_attendance WHERE member_id = ? AND meeting_date = ?").bind(mem.id, date).run();
+          else await env.DB.prepare("DELETE FROM rel_attendance WHERE member_id = ?").bind(mem.id).run();
+          await logEdit(env, { who, what: "\u062D\u0630\u0641 \u062D\u0636\u0648\u0631", target: String(b.key || ""), field: b.event || "", before: "", after: "\u0645\u062D\u0630\u0648\u0641" });
+          return json({ ok: true, att: (await readAtt()).slice(0, 20), src: "d1" });
+        }
+        if (b.op === "meeting.add") {
+          const ev = String(b.event || b.name || "\u0627\u062C\u062A\u0645\u0627\u0639").slice(0, 60);
+          const date = String(b.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)).slice(0, 20);
+          const ins = await env.DB.prepare("INSERT INTO lk_meeting(name, meeting_date, created_at, created_by) VALUES(?,?,?,?)").bind(ev, date, (/* @__PURE__ */ new Date()).toISOString(), who).run();
+          return json({ ok: true, meetingId: ins.meta && ins.meta.last_row_id || 0, src: "d1" });
+        }
+        if (b.op === "meetings") {
+          const ms = await env.DB.prepare("SELECT k.id, k.name, k.meeting_date, (SELECT COUNT(*) FROM rel_attendance a WHERE a.meeting_id = k.id) AS n FROM lk_meeting k ORDER BY k.meeting_date DESC, k.id DESC").all();
+          return json({ meetings: ms.results || [], src: "d1" });
+        }
+        return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+      }
+      if (p === "/api/badges") {
+        const raw = await env.SCOUT_KV.get("badges");
+        let list = raw ? JSON.parse(raw) : [];
+        if (req.method === "GET") return json({ badges: list });
+        const b = await req.json().catch(() => ({}));
+        if (b.op === "add") {
+          if (!b.key || !b.name) return bad("\u0646\u0627\u0642\u0635 \u0628\u064A\u0627\u0646\u0627\u062A");
+          list.push({ id: Date.now(), key: String(b.key).slice(0, 120), name: String(b.name).slice(0, 80), year: Number(b.year || (/* @__PURE__ */ new Date()).getFullYear()), who: String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
+        } else if (b.op === "del") list = list.filter((x2) => x2.id !== Number(b.id));
+        else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        await env.SCOUT_KV.put("badges", JSON.stringify(list));
+        await logEdit(env, { who: b.who, what: b.op === "del" ? "\u062D\u0630\u0641 \u0634\u0627\u0631\u0629" : "\u0645\u0646\u062D \u0634\u0627\u0631\u0629", target: b.name || b.key || "", field: "\u0634\u0627\u0631\u0629", before: "", after: b.op === "del" ? "\u0645\u062D\u0630\u0648\u0641\u0629" : b.name || "" });
+        return json({ ok: true, badges: list });
+      }
+      if (p === "/api/years") {
+        const kv = await kvJson(env, "years", { years: [], history: {} });
+        if (req.method === "GET") {
+          let years = [];
+          let src = "d1";
+          try {
+            const r = await env.DB.prepare("SELECT id, label, price, starts, ends, closed_at, closed_by, people FROM lk_year ORDER BY id").all();
+            years = (r.results || []).map((y) => ({ id: y.id, label: y.label, price: Number(y.price || 0), starts: y.starts || "", ends: y.ends || "", closedAt: y.closed_at || "", who: y.closed_by || "", people: y.people || 0 }));
+          } catch (e) {
+            src = "kv";
+            years = kv.years || [];
+          }
+          return json({ years, history: kv.history || {}, src });
+        }
+        const b = await req.json().catch(() => ({}));
+        const data = { years: kv.years || [], history: kv.history || {} };
+        if (b.op === "price" || b.op === "add") {
+          const label = String(b.label || "").trim().slice(0, 20);
+          const price = Number(b.price);
+          if (!label) return bad("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0633\u0646\u0629");
+          if (!(price >= 0)) return bad("\u0633\u0639\u0631 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
+          const before = await env.DB.prepare("SELECT price FROM lk_year WHERE label = ?").bind(label).first();
+          await env.DB.prepare("INSERT INTO lk_year(label, price, starts, ends) VALUES(?,?,?,?) ON CONFLICT(label) DO UPDATE SET price = excluded.price").bind(label, price, String(b.starts || "").slice(0, 20), String(b.ends || "").slice(0, 20)).run();
+          await logEdit(env, { who: b.who, what: "\u0633\u0639\u0631 \u0627\u0634\u062A\u0631\u0627\u0643 \u0633\u0646\u0629", target: label, field: "\u0627\u0644\u0633\u0639\u0631", before: before ? String(before.price) : "", after: String(price) });
+          const r2 = await env.DB.prepare("SELECT id, label, price, starts, ends, closed_at, closed_by, people FROM lk_year ORDER BY id").all();
+          return json({ ok: true, years: (r2.results || []).map((y) => ({ id: y.id, label: y.label, price: Number(y.price || 0), starts: y.starts || "", ends: y.ends || "", closedAt: y.closed_at || "", who: y.closed_by || "", people: y.people || 0 })), src: "d1" });
+        }
+        if (b.op === "camp_year") {
+          const label = String(b.label || "").trim().slice(0, 20);
+          const y = await env.DB.prepare("SELECT id FROM lk_year WHERE label = ?").bind(label).first();
+          if (!y) return bad("\u0627\u0644\u0633\u0646\u0629 \u062F\u064A \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629 \u2014 \u0633\u062C\u0651\u0644 \u0633\u0639\u0631 \u0627\u0644\u0633\u0646\u0629 \u0627\u0644\u0623\u0648\u0644");
+          const camp = await env.DB.prepare("SELECT id, year_id FROM rel_camp WHERE id = ?").bind(Number(b.camp_id)).first();
+          if (!camp) return bad("\u0627\u0644\u0645\u0639\u0633\u0643\u0631 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F");
+          await env.DB.prepare("UPDATE rel_camp SET year_id = ? WHERE id = ?").bind(y.id, camp.id).run();
+          await logEdit(env, { who: b.who, what: "\u0631\u0628\u0637 \u0645\u0639\u0633\u0643\u0631 \u0628\u0633\u0646\u0629", target: String(camp.id), field: "\u0627\u0644\u0633\u0646\u0629", before: camp.year_id == null ? "" : String(camp.year_id), after: label });
+          return json({ ok: true, camp_id: camp.id, year_id: y.id });
+        }
+        if (b.op === "close") {
+          const label = String(b.label || "").slice(0, 20);
+          if (!label) return bad("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0633\u0646\u0629");
+          if (data.years.some((y) => y.label === label)) return bad("\u0627\u0644\u0633\u0646\u0629 \u0645\u0642\u0641\u0648\u0644\u0629 \u0623\u0635\u0644\u0627\u064B");
+          const badgesRaw = await env.SCOUT_KV.get("badges");
+          const badges = badgesRaw ? JSON.parse(badgesRaw) : [];
+          const subsRaw = await env.SCOUT_KV.get("subs");
+          const subs = subsRaw ? JSON.parse(subsRaw) : {};
+          const attRaw = await env.SCOUT_KV.get("att");
+          const att = attRaw ? JSON.parse(attRaw) : [];
+          const firstAtt = {};
+          att.forEach((a) => {
+            if (!firstAtt[a.key] || a.ts < firstAtt[a.key]) firstAtt[a.key] = a.ts;
+          });
+          const keys = new Set([].concat(Object.keys(subs), badges.map((x2) => x2.key), Object.keys(firstAtt)));
+          data.history = data.history || {};
+          keys.forEach((k) => {
+            data.history[k] = data.history[k] || [];
+            data.history[k].push({
+              year: label,
+              badges: badges.filter((x2) => x2.key === k).map((x2) => ({ name: x2.name, year: x2.year })),
+              sub: !!subs[k],
+              startDate: firstAtt[k] || null,
+              passPct: b.passPct && b.passPct[k] != null ? b.passPct[k] : null
+            });
+          });
+          data.years.push({ label, closedAt: (/* @__PURE__ */ new Date()).toISOString(), who: String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), people: keys.size });
+          await env.DB.prepare("INSERT INTO lk_year(label, price, closed_at, closed_by, people) VALUES(?,?,?,?,?) ON CONFLICT(label) DO NOTHING").bind(label, Number(b.price || 0), (/* @__PURE__ */ new Date()).toISOString(), String(b.who || "\u0623\u062F\u0645\u0646").slice(0, 40), keys.size).run();
+        } else if (b.op === "delYear") {
+          const label = String(b.label);
+          data.years = (data.years || []).filter((y) => y.label !== label);
+          Object.keys(data.history || {}).forEach((k) => {
+            data.history[k] = (data.history[k] || []).filter((x2) => x2.year !== label);
+          });
+          await env.DB.prepare("DELETE FROM lk_year WHERE label = ?").bind(label).run();
+        } else if (b.op === "setPct") {
+          const arr = (data.history || {})[String(b.key)] || [];
+          const row = arr.find((x2) => x2.year === String(b.year));
+          if (!row) return bad("\u0627\u0644\u0633\u0646\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+          row.passPct = Number(b.pct || 0);
+        } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        await env.SCOUT_KV.put("years", JSON.stringify(data));
+        return json(Object.assign({ ok: true, src: "d1" }, data));
+      }
+      if (p === "/api/audit" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        if (b.op !== "purge") return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        const who = String(b.who || "");
+        if (!who) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0633\u0645");
+        const raw = await env.SCOUT_KV.get("audit_log");
+        const list = raw ? JSON.parse(raw) : [];
+        const kept = list.filter((r) => r.who !== who);
+        const removed = list.length - kept.length;
+        await env.SCOUT_KV.put("audit_log", JSON.stringify(kept));
+        return json({ ok: true, removed });
+      }
+      if (p === "/api/audit") {
+        const q = new URL(req.url).searchParams;
+        const from = q.get("from") || "";
+        const to = q.get("to") || "";
+        const who = q.get("who") || "";
+        const what = q.get("what") || "";
+        const text = q.get("q") || "";
+        const lim = Math.min(Number(q.get("limit") || 300), 1e3);
+        const raw = await env.SCOUT_KV.get("audit_log");
+        let list = raw ? JSON.parse(raw) : [];
+        const day = /* @__PURE__ */ __name((ts) => String(ts || "").slice(0, 10), "day");
+        if (from) list = list.filter((r) => day(r.ts) >= from);
+        if (to) list = list.filter((r) => day(r.ts) <= to);
+        if (who) list = list.filter((r) => r.who === who);
+        if (what) list = list.filter((r) => r.what === what);
+        if (text) {
+          const t = text.toLowerCase();
+          list = list.filter((r) => (r.target + " " + r.field + " " + r.before + " " + r.after + " " + r.what + " " + r.who).toLowerCase().indexOf(t) >= 0);
+        }
+        const all = raw ? JSON.parse(raw) : [];
+        const whos = Array.from(new Set(all.map((r) => r.who))).filter(Boolean);
+        const whats = Array.from(new Set(all.map((r) => r.what))).filter(Boolean);
+        let d1 = [];
+        try {
+          const rows = await env.DB.prepare("SELECT * FROM audit ORDER BY id DESC LIMIT 100").all();
+          d1 = rows.results || [];
+        } catch (e) {
+        }
+        return json({ rows: list.slice(-lim).reverse(), total: list.length, whos, whats, d1 });
+      }
+      return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+    } catch (e) {
+      return json({ error: String(e && e.message || e) }, 500);
+    }
+  }
+};
+export {
+  index_default as default,
+  gateOf,
+  stripRow
+};
+//# sourceMappingURL=index.js.map
