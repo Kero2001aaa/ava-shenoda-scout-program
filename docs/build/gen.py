@@ -18,6 +18,7 @@ API = json.load(open('/tmp/db/api_extract.json'))
 COUNTS = json.load(open('/tmp/db/counts.json')) if os.path.exists('/tmp/db/counts.json') else []
 RULES = json.load(open('/tmp/db/rules.json'))
 UI = json.load(open('/tmp/db/ui_extract.json'))
+TOC_PAGES = json.load(open('/tmp/db/toc_pages.json')) if os.path.exists('/tmp/db/toc_pages.json') else {}
 
 LIVE = 'https://scout-proto.kerilisashraf.workers.dev'
 DATE = '٦ ديسمبر ٢٠٢٦'
@@ -646,7 +647,8 @@ def build(only=None):
         if only and sid not in only:
             continue
         num = '§S%02d§' % i
-        toc.append('<li><a href="#%s"><span class="pm">%s</span>%s. %s</a></li>' % (sid, '', i, title))
+        _pg = TOC_PAGES.get(sid, '')
+        toc.append('<li><a href="#%s"><span class="pm">%s</span>%s. %s</a></li>' % (sid, _pg, i, title))
         body.append('<section id="%s"><h2>%s<span class="mk">%s</span></h2>%s</section>' % (sid, title, num, content))
     css = open(os.path.join(REPO, 'docs', 'build', 'blueprint.css'), encoding='utf-8').read()
     doc = """<!doctype html>
