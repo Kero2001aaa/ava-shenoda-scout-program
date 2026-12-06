@@ -63,7 +63,7 @@ def ul(items):
 N_TABLES = len(SCHEMA['tables'])
 N_REL = len(SCHEMA['relations'])
 N_EP = len([x for x in API['endpoints'] if x['path'].startswith('/api/')])
-N_SCREENS = len(API['screens'])
+N_SCREENS = len(UI['screens'])
 MEMBERS = next((c['n'] for c in COUNTS if c['t'] == 'members'), None)
 N_RULES = len(RULES)
 
