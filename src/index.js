@@ -1812,6 +1812,163 @@ async function docRoute(p, req, env, sess, u) {
     }
     return bad("عملية غير معروفة", 400);
   }
+  if (p === "/api/store") {
+    const doc = await docLoad(env);
+    const items = await kvJson(env, "store_items", []);
+    const moves = await kvJson(env, "store_moves", []);
+    const outS = () => ({
+      items: items.map((x) => ({ id: x.id, name: x.name, qty: Number(x.qty || 0), type: x.type || "بيرجع" })),
+      moves: moves.map((x) => ({ id: x.id, itemId: x.itemId, name: x.name || "", qty: Number(x.qty || 0), who: x.who || "", member: x.member || "",
+        sector: x.sector || "", activity: x.activity || "", note: x.note || "", ts: x.ts, state: x.state, type: x.type,
+        returnTs: x.returnTs || "", returnNote: x.returnNote || "" })),
+      src: "kv-doc"
+    });
+    if (req.method === "GET") return json(outS());
+    const bS = await req.json().catch(() => ({}));
+    const opS = String(bS.op || "");
+    const tsS = (new Date()).toISOString();
+    const whoS = String(sess.name || "النظام").slice(0, 40);
+    const nextId = () => { let mx = 0; items.forEach((x) => { if (Number(x.id) > mx) mx = Number(x.id); }); moves.forEach((x) => { if (Number(x.id) > mx) mx = Number(x.id); }); return mx + 1; };
+    const saveS = async () => { await env.SCOUT_KV.put("store_items", JSON.stringify(items)); await env.SCOUT_KV.put("store_moves", JSON.stringify(moves)); };
+    if (opS === "item.add") {
+      if (!bS.name) return bad("اسم الصنف ناقص", 400);
+      items.push({ id: nextId(), name: String(bS.name).slice(0, 60), qty: Number(bS.qty || 0), type: bS.type === "مستهلك" ? "مستهلك" : "بيرجع" });
+    } else if (opS === "item.edit") {
+      const it = items.find((x) => Number(x.id) === Number(bS.id));
+      if (!it) return bad("الصنف مش موجود", 404);
+      if (bS.name) it.name = String(bS.name).slice(0, 60);
+      if (bS.qty !== void 0) it.qty = Number(bS.qty);
+      if (bS.type) it.type = bS.type === "مستهلك" ? "مستهلك" : "بيرجع";
+    } else if (opS === "item.del") {
+      const it = items.find((x) => Number(x.id) === Number(bS.id));
+      if (!it) return bad("الصنف مش موجود", 404);
+      const open = moves.filter((x) => Number(x.itemId) === Number(it.id) && x.state !== "رجوع سليم");
+      if (open.length) return bad("الصنف عليه عهدة مفتوحة — استلمها الأول", 400);
+      moves.forEach((x) => { if (Number(x.itemId) === Number(it.id)) x.itemId = null; });
+      items.splice(items.indexOf(it), 1);
+    } else if (opS === "out") {
+      const it = items.find((x) => Number(x.id) === Number(bS.id));
+      if (!it) return bad("الصنف مش موجود", 404);
+      const q = Number(bS.qty || 0);
+      if (!(q > 0) || q > Number(it.qty || 0)) return bad("كمية غير صحيحة", 400);
+      let mm = null;
+      if (bS.key) mm = doc.members.find((x) => x.k === String(bS.key));
+      else if (bS.who) mm = doc.members.find((x) => x.name === String(bS.who));
+      it.qty = Number(it.qty || 0) - q;
+      moves.push({ id: nextId(), itemId: it.id, name: it.name, qty: q, memberId: mm ? mm.id : null, member: mm ? mm.name : String(bS.who || ""),
+        sector: mm ? mm.sector : "", activity: String(bS.activity || "").slice(0, 60), note: String(bS.note || "").slice(0, 120),
+        ts: tsS, state: "عهدة", type: it.type, who: whoS, returnTs: "", returnNote: "" });
+    } else if (opS === "return") {
+      const mv = moves.find((x) => Number(x.id) === Number(bS.moveId));
+      if (!mv) return bad("الحركة مش موجودة", 404);
+      mv.state = "مستني موافقة";
+      mv.returnTs = tsS;
+      mv.returnNote = String(bS.note || "").slice(0, 120);
+    } else if (opS === "approve") {
+      const mv = moves.find((x) => Number(x.id) === Number(bS.moveId));
+      if (!mv) return bad("الحركة مش موجودة", 404);
+      mv.state = "رجوع سليم";
+      const it = items.find((x) => Number(x.id) === Number(mv.itemId));
+      if (it && it.type !== "مستهلك") it.qty = Number(it.qty || 0) + Number(mv.qty || 0);
+    } else if (opS === "reject") {
+      const mv = moves.find((x) => Number(x.id) === Number(bS.moveId));
+      if (!mv) return bad("الحركة مش موجودة", 404);
+      mv.state = "عهدة";
+      mv.returnTs = "";
+      mv.returnNote = "";
+    } else if (opS === "move.del") {
+      const i2 = moves.findIndex((x) => Number(x.id) === Number(bS.moveId));
+      if (i2 < 0) return bad("الحركة مش موجودة", 404);
+      moves.splice(i2, 1);
+    } else return bad("عملية غير معروفة", 400);
+    await saveS();
+    const doc2 = await docLoad(env);
+    docLog(doc2, { at: tsS, actor: whoS, kind: "store", field: "المخزن", before: "", after: opS + (bS.name ? " · " + String(bS.name).slice(0, 40) : ""), note: "حركة مخزن" });
+    await docSave(env, doc2);
+    return json(Object.assign({ ok: true }, outS()));
+  }
+  if (p === "/api/att/chain") {
+    const doc = await docLoad(env);
+    const limit = Number(await ruleVal(env, "absence_limit", 4)) || 4;
+    if (req.method === "POST") {
+      const bC = await req.json().catch(() => ({}));
+      const mid = parseInt(bC.member_id || "0", 10);
+      if (!mid) return bad("محتاج الفرد", 400);
+      const mC = doc.members.find((x) => x.id === mid);
+      if (!mC) return bad("الفرد مش موجود", 404);
+      docLog(doc, { at: (new Date()).toISOString(), actor: String(sess.name || "الادمن").slice(0, 40), kind: "att_contact", memberId: mid,
+        member: mC.name, field: "تواصل", before: "", after: String(bC.note || "تم التواصل").slice(0, 120), note: "تواصل مع فرد غايب" });
+      await docSave(env, doc);
+      return json({ ok: true, member_id: mid, src: "kv-doc" });
+    }
+    const attC = (doc.att || []).slice().sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
+    const datesC = [];
+    attC.forEach((a) => { if (a.ts && datesC.indexOf(a.ts) < 0) datesC.push(a.ts); });
+    const byKey = {};
+    attC.forEach((a) => { (byKey[a.key] = byKey[a.key] || []).push(a); });
+    const contacts = {};
+    (doc.changes || []).forEach((c) => { if (c.kind === "att_contact" && c.memberId) contacts[c.memberId] = c.at; });
+    const streaks = [];
+    Object.keys(byKey).forEach((k) => {
+      const list = byKey[k];
+      let run = 0;
+      for (const a of list) { if (String(a.status) !== "present") run++; else break; }
+      if (run > 0) streaks.push({ key: k, run, last: list[0] ? list[0].ts : "" });
+    });
+    const flagged = streaks.filter((x) => x.run >= limit).slice(0, 40).map((x) => {
+      const mF = doc.members.find((y) => y.k === x.key) || {};
+      return { member_id: mF.id || 0, key: x.key, run: x.run, last: x.last, name: mF.name || "", sector: mF.sector || "",
+        roster_no: mF.roster_no || 0, contacted: contacts[mF.id] || "" };
+    });
+    return json({ limit, meetings: datesC.slice(0, 12), flagged, streaks: streaks.length, attendance_rows: attC.length, src: "kv-doc" });
+  }
+  if (p === "/api/structure") {
+    const doc = await docLoad(env);
+    const stS = doc.kv && doc.kv.structure ? doc.kv.structure : null;
+    if (req.method === "GET") return json({ structure: stS, positions: [], src: "kv-doc",
+      note: stS ? "" : "مفيش هيكل محفوظ لسه — ابنيه من الشاشة وهيتحفظ" });
+    const bSt = await req.json().catch(() => ({}));
+    if (String(bSt.op || "") !== "apply") return bad("عملية غير معروفة", 400);
+    const positions = Array.isArray(bSt.positions) ? bSt.positions.slice(0, 400) : [];
+    const titles = Array.isArray(bSt.titles) ? bSt.titles.slice(0, 200) : [];
+    const payload = { positions, titles, source: String(bSt.source || "").slice(0, 80), updated: (new Date()).toISOString(), by: String(sess.name || "") };
+    await env.SCOUT_KV.put("structure", JSON.stringify(payload));
+    let rolesN = 0, rolesNew = 0;
+    if (Array.isArray(bSt.roleAssignments) && bSt.roleAssignments.length) {
+      const settings = await kvJson(env, "settings", {});
+      const ex = Array.isArray(settings.exceptions) ? settings.exceptions : [];
+      const rl = Array.isArray(settings.roles) ? settings.roles : [];
+      bSt.roleAssignments.slice(0, 400).forEach((x) => {
+        if (!x || !x.key || !x.role) return;
+        const rname = String(x.role).trim();
+        let role = rl.find((r) => r.id === rname || r.name === rname);
+        if (!role) { role = { id: "r" + Date.now() + Math.floor(Math.random() * 100), name: rname, perms: {} }; rl.push(role); rolesNew++; }
+        const found = ex.find((e) => e.key === x.key);
+        if (found) { found.role = role.id; found.name = x.name || found.name; }
+        else ex.push({ key: x.key, name: x.name || "", role: role.id, perms: {} });
+        rolesN++;
+      });
+      settings.exceptions = ex;
+      settings.roles = rl;
+      await env.SCOUT_KV.put("settings", JSON.stringify(settings));
+    }
+    return json({ ok: true, saved: true, positions: positions.length, titles: titles.length, roles: rolesN, roles_new: rolesNew, src: "kv-doc",
+      note: "الهيكل والقايمة اتحفظوا. ربط المناصب بأفراد محتاج جدول المناصب اللي مش موجود في النظام الجديد، فمفيش صفوف مناصب بتتكتب." });
+  }
+  if (p === "/api/export/members") {
+    const doc = await docLoad(env);
+    const rowsX = scoped(doc.members).slice().sort((a, b) => String(a.sector).localeCompare(String(b.sector)) || Number(a.roster_no || 0) - Number(b.roster_no || 0));
+    const phX = canSee(sess, "nid");
+    const pdX = canSee(sess, "paid");
+    const headX = ["id", "sector", "sheet_row", "roster_no", "name", "stage"].concat(phX ? ["phone1"] : []).concat(pdX ? ["req", "paid", "left_amt"] : []).concat(["notes"]);
+    const bodyX = rowsX.map((m) => {
+      const o = { id: m.id, sector: m.sector, sheet_row: m.sheet_row, roster_no: m.roster_no, name: m.name, stage: m.stage,
+        phone1: m.phone1, req: Number(m.req || 0), paid: docPaid(m, doc), left_amt: docLeft(m, doc), notes: m.notes };
+      return headX.map((h) => '"' + String(o[h] == null ? "" : o[h]).replace(/"/g, '""') + '"').join(",");
+    }).join("\n");
+    return new Response("\uFEFF" + headX.join(",") + "\n" + bodyX + "\n", { status: 200, headers: {
+      "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="members.csv"', "cache-control": "no-store" } });
+  }
   if (p === "/api/money") {
     if (!money && !paid) return json({ error: "ممنوع — مالكش صلاحية" }, 403);
     const doc = await docLoad(env);
@@ -2088,8 +2245,8 @@ var index_default = {
       }
       return new Response(publicMapHtml({ nodes: nodesP, edges: edgesP, chains: chainsP }), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     }
-    if (p === "/api/store" || p === "/api/att/chain" || p === "/api/fees" || p === "/api/structure" || p === "/api/audit" || p === "/api/export/members") {
-      return json({ error: "الشاشة دي لسه بتقرا من جداول قاعدة البيانات القديمة اللي مش موجودة في النظام الجديد، فمش بنعرض قايمة فاضية شكلها بيانات حقيقية. بتنقل في الدفعة اللي بعدها.", code: "not_moved_yet" }, 503);
+    if (p === "/api/fees") {
+      return json({ error: "الرسوم مكانها القديم (جداول lk_fee_cat و lk_fee_price) ومكنتش جزء من النسخة اللي اتنقلت، والفرد في النظام الجديد مش مربوط بفئة رسم. مش بنعرض أرقام فاضية شكلها حقيقية. لو عندك فئات الرسوم وأسعارها، تتبني من الأول.", code: "no_fee_data" }, 503);
     }
     if (p === "/api/positions") {
       return json({ error: "المناصب مكانها القديم (جدول rel_position) ومكنتش متحفظة في النسخة اللي اتنقلت، فمفيش ولا منصب في النظام الجديد. مش بنعرض شاشة فاضية عشان متبقاش شكلها بيانات حقيقية — لو عندك قايمة المناصب في شيت أو صورة، تتبني من الأول.", code: "no_position_data" }, 503);

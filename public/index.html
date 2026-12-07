@@ -105,7 +105,7 @@
     <div class="ab-logo" id="abLogo">أڤا</div>
     <div class="ab-txt">
       <div class="ab-title" id="title">مجموعة أڤا شنودة</div>
-      <div class="ab-sub" id="sub">٨ قطاعات · ١٢٤ عضو</div>
+      <div class="ab-sub" id="sub"></div>
     </div>
     <button class="ab-who" id="who" aria-label="بتشوف كـ">أدمن</button>
   </div>
@@ -174,5 +174,21 @@
 <script src="app-live.js?v=14"></script>
 <script src="selftest.js"></script>
 <script src="layers-app.js?v=13"></script>
+<script>
+/* العدد الحقيقي في الهيدر — بيتقرا من السيرفر، مفيش رقم ثابت */
+(function () {
+  function fillSub() {
+    fetch('/api/summary', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      var el = document.getElementById('sub');
+      if (!el || !d || !d.totals) return;
+      var secs = (d.sectors || []).length;
+      var mem = Number(d.totals.n || 0);
+      el.textContent = secs.toLocaleString('ar-EG') + ' قطاعات · ' + mem.toLocaleString('en-US') + ' عضو';
+    }).catch(function () {});
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fillSub);
+  else fillSub();
+})();
+</script>
 </body>
 </html>
