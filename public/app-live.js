@@ -4316,6 +4316,15 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     return out;
   };
 
+  window.openCardId = function (id) {
+    if (!id) return;
+    window.__CARD_ID = String(id);
+    try {
+      if (String(location.hash || '').indexOf('#/card') === 0 && typeof window.go === 'function') window.go('card');
+      else location.hash = '#/card';
+    } catch (e) {}
+  };
+
   window.openCard = function (key) {
     if (!key) return;
     window.__CARD_KEY = String(key);
@@ -4328,8 +4337,9 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   S.card = function (root) {
     const q = qp();
     const key = window.__CARD_KEY || q.key || '';
-    const id = q.id || '';
+    const id = q.id || window.__CARD_ID || '';
     window.__CARD_KEY = '';
+    window.__CARD_ID = '';
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل كارت الفرد…</div></div>';
     const url = key ? '/api/card?key=' + encodeURIComponent(key) : '/api/card?id=' + encodeURIComponent(id);
     fetch(url, { cache: 'no-store' }).then(function (r) {
@@ -4451,5 +4461,102 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     }
     if (al.go && typeof window.go === 'function') { window.go(al.go); return; }
     if (typeof toast === 'function') toast(al.hint || al.title, 'ok');
+  };
+})();
+
+/* ===== خطوة ٣٨: الطبقة ٩ — خط زمني واحد لكل اللي حصل ===== */
+(function () {
+  const S = (window.SCREENS = window.SCREENS || {});
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const n = (v) => Number(v || 0).toLocaleString('en-US');
+  const money = (v) => n(v) + ' ج.م';
+  const TL = { filter: 'all', q: '' };
+
+  const dayOf = (ts) => String(ts || '').slice(0, 10);
+  const dayLabel = (d) => {
+    try {
+      const dt = new Date(d + 'T00:00:00');
+      return dt.toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' });
+    } catch (e) { return d; }
+  };
+  const timeOf = (ts) => {
+    try { return new Date(ts).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; }
+  };
+
+  S.audit = function (root) {
+    root.innerHTML = '<div class="card"><div class="empty">بيحمّل الخط الزمني…</div></div>';
+    Promise.all([
+      fetch('/api/audit?limit=400', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }),
+      fetch('/api/pays', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }),
+      fetch('/api/logins', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }),
+    ]).then(function (res) {
+      const audit = res[0] || {};
+      const pays = (res[1] && res[1].pays) || [];
+      const logins = (res[2] && res[2].rows) || [];
+      const items = [];
+
+      (audit.d1 || []).forEach(function (r) {
+        items.push({ kind: 'edit', ts: r.ts, who: r.actor || '', title: r.action || '', sub: r.detail || '', mid: r.member_id || 0 });
+      });
+      (audit.rows || []).forEach(function (r) {
+        items.push({ kind: 'edit', ts: r.ts, who: r.who || '', title: r.what || '', sub: [r.target, r.field, r.before ? r.before + ' → ' + r.after : ''].filter(Boolean).join(' · ') });
+      });
+      pays.forEach(function (p) {
+        items.push({ kind: 'pay', ts: p.ts, who: p.actor || '', title: (p.voided ? 'دفعة ملغية ' : 'دفعة ') + p.receipt, sub: (p.name || '') + ' · ' + money(p.amount) + ' · ' + (p.way || ''), key: p.key || '', mid: p.memberId || 0, pay: p });
+      });
+      logins.forEach(function (l) {
+        items.push({ kind: 'login', ts: l.ts, who: l.who || '', title: 'دخول البرنامج', sub: l.dev || '' });
+      });
+
+      items.sort(function (a, b) { return String(b.ts || '').localeCompare(String(a.ts || '')); });
+      const q = TL.q.toLowerCase();
+      const shown = items.filter(function (it) {
+        if (TL.filter !== 'all' && it.kind !== TL.filter) return false;
+        if (!q) return true;
+        return ((it.title || '') + ' ' + (it.sub || '') + ' ' + (it.who || '')).toLowerCase().indexOf(q) >= 0;
+      });
+
+      const groups = [];
+      let last = null;
+      shown.forEach(function (it) {
+        const d = dayOf(it.ts);
+        if (d !== last) { groups.push({ day: d, rows: [] }); last = d; }
+        groups[groups.length - 1].rows.push(it);
+      });
+
+      const chip = function (id, label) { return '<button class="chip ' + (TL.filter === id ? 'on' : '') + '" data-tf="' + id + '">' + label + '</button>'; };
+      const rowHtml = function (it, idx) {
+        const badge = it.kind === 'pay' ? '<span class="chip paid">دفعة</span>' : it.kind === 'login' ? '<span class="chip read">دخول</span>' : '<span class="chip due">تعديل</span>';
+        return '<button class="v3" data-tl="' + idx + '" style="width:100%;text-align:start"><div class="mhead"><b>' + esc(it.title) + '</b>' + badge + '</div><div class="mrow-s">' + esc(it.sub) + '</div><div class="mrow-s">' + esc(it.who) + ' · ' + esc(timeOf(it.ts)) + (it.key || it.mid ? ' · اضغط للكارت' : '') + '</div></button>';
+      };
+
+      let flat = [];
+      const body = groups.map(function (g) {
+        return '<div class="card"><div class="cardhead"><b>' + esc(dayLabel(g.day)) + '</b><span class="hint">' + n(g.rows.length) + '</span></div>' +
+          g.rows.map(function (it) { flat.push(it); return rowHtml(it, flat.length - 1); }).join('') + '</div>';
+      }).join('');
+
+      root.innerHTML =
+        '<div class="card tight" style="padding:10px"><input class="in" id="tlq" placeholder="دوّر في السجل: اسم، إيصال، إجراء…" value="' + esc(TL.q) + '">' +
+        '<div class="chips" style="margin-top:8px">' + chip('all', 'الكل ' + n(items.length)) + chip('pay', 'دفعات') + chip('edit', 'تعديلات') + chip('login', 'دخول') + '</div></div>' +
+        (body || '<div class="card"><div class="empty">مفيش حاجة في السجل بالفلاتر دي</div></div>') +
+        '<div class="card"><div class="hint">كل سطر هنا مسجّل من السيرفر وقت ما حصل، ومحدش يقدر يعدّله من الشاشة. اضغط على أي سطر فيه فرد أو دفعة يفتح كارت الفرد.</div></div>';
+
+      document.querySelectorAll('[data-tf]').forEach(function (b) {
+        b.onclick = function () { TL.filter = b.dataset.tf; S.audit(root); };
+      });
+      const qi = document.getElementById('tlq');
+      if (qi) qi.oninput = function () { TL.q = qi.value.trim(); S.audit(root); };
+      document.querySelectorAll('[data-tl]').forEach(function (b) {
+        b.onclick = function () {
+          const it = flat[Number(b.dataset.tl)];
+          if (!it) return;
+          if (it.mid && window.openCardId) { window.openCardId(it.mid); return; }
+          if (it.key && window.openCard) { window.openCard(it.key); return; }
+        };
+      });
+    }).catch(function () {
+      root.innerHTML = '<div class="card"><div class="empty">حصل خطأ في تحميل السجل</div></div>';
+    });
   };
 })();

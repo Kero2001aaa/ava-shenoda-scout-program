@@ -1073,7 +1073,8 @@ var index_default = {
         if (!cid && ckk) {
           const csec = ckk.split("|")[0];
           const crest = Number(ckk.split("|")[1] || 0);
-          const cmm = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND (roster_no = ? OR sheet_row = ?) LIMIT 1").bind(csec, crest, crest).first();
+          let cmm = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND roster_no = ? LIMIT 1").bind(csec, crest).first();
+          if (!cmm) cmm = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND sheet_row = ? LIMIT 1").bind(csec, crest).first();
           cid = cmm ? cmm.id : 0;
         }
         if (!cid) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
