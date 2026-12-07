@@ -448,7 +448,95 @@ document.getElementById('b').onclick=async function(){
 document.getElementById('p').addEventListener('keydown',function(e){if(e.key==='Enter')document.getElementById('b').click();});
 document.getElementById('u').addEventListener('keydown',function(e){if(e.key==='Enter')document.getElementById('p').focus();});
 <\/script></body></html>`;
+// ===== خريطة العلاقات: قراءة واحدة من sqlite_master + كاش في KV =====
+// الجداول والعلاقات بتتقرأ من تعريف الجداول نفسه (DDL) بدل استعلامين لكل جدول،
+// والعدد بيتحسب مرة كل ساعة ويتخزن، ففتح شاشة الخريطة مش بيكلف D1 كل مرة.
+const MAP_SKIP = ["_cf_KV", "d1_migrations", "sqlite_sequence", "meta", "sync_changes", "sync_runs", "sheet_sources", "sessions"];
+const MAP_GRAPH_KEY = "map_snapshot_v2";
+const MAP_COUNTS_KEY = "map_counts_v1";
+
+async function mapGraph(env) {
+  const skip = new Set(MAP_SKIP);
+  let snap = null;
+  try { snap = await kvJson(env, MAP_GRAPH_KEY, null); } catch (e) { snap = null; }
+  if (snap && Array.isArray(snap.nodes) && snap.nodes.length) return { nodes: snap.nodes, edges: snap.edges || [] };
+  const all = (await env.DB.prepare("SELECT name, sql FROM sqlite_master WHERE type='table'").all()).results || [];
+  const tbls = all.map((r) => r.name).filter((x) => !skip.has(x) && !/^_cf_/.test(x));
+  const nodes = [];
+  const edges = [];
+  const seen = new Set();
+  const addEdge = (from, to, col, kind) => {
+    const k = from + "|" + to + "|" + col;
+    if (seen.has(k)) return;
+    seen.add(k);
+    edges.push({ from, to, col, kind });
+  };
+  for (const r of all) {
+    const t = r.name;
+    if (skip.has(t) || /^_cf_/.test(t)) continue;
+    nodes.push({ id: t });
+    const ddl = String(r.sql || "");
+    const openI = ddl.indexOf("(");
+    const closeI = ddl.lastIndexOf(")");
+    const body = openI >= 0 && closeI > openI ? ddl.slice(openI + 1, closeI) : "";
+    const parts = [];
+    let depth = 0, cur = "";
+    for (const ch of body) {
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      if (ch === "," && depth === 0) { parts.push(cur); cur = ""; } else cur += ch;
+    }
+    if (cur.trim()) parts.push(cur);
+    for (const raw of parts) {
+      const def = raw.trim();
+      if (!def) continue;
+      const fk = /FOREIGN\s+KEY\s*\(\s*"?([A-Za-z0-9_]+)"?\s*\)\s*REFERENCES\s+"?([A-Za-z0-9_]+)"?/i.exec(def);
+      if (fk) { addEdge(t, fk[2], fk[1], "fk"); continue; }
+      if (/^(CONSTRAINT|PRIMARY|UNIQUE|CHECK)\b/i.test(def)) continue;
+      const mcol = /^"?([A-Za-z0-9_]+)"?/.exec(def);
+      if (!mcol) continue;
+      const cname = mcol[1];
+      const inl = /REFERENCES\s+"?([A-Za-z0-9_]+)"?/i.exec(def);
+      if (inl) addEdge(t, inl[1], cname, "fk");
+      const mm = /^(.+?)_id$/.exec(cname);
+      if (!mm) continue;
+      const base = mm[1];
+      const cand = tbls.find((x) => x === base || x === base + "s" || x === base + "es");
+      if (cand && cand !== t) addEdge(t, cand, cname, "col");
+    }
+  }
+  try {
+    await env.SCOUT_KV.put(MAP_GRAPH_KEY, JSON.stringify({ nodes, edges, at: (/* @__PURE__ */ new Date()).toISOString() }), { expirationTtl: 600 });
+  } catch (e) {
+  }
+  return { nodes, edges };
+}
+
+async function mapCounts(env, tbls) {
+  let cached = null;
+  try { cached = await kvJson(env, MAP_COUNTS_KEY, null); } catch (e) { cached = null; }
+  if (cached && cached.counts && cached.at) {
+    const age = Date.now() - new Date(cached.at).getTime();
+    if (age >= 0 && age < 3600 * 1000) return cached.counts;
+  }
+  const counts = {};
+  for (const t of tbls) {
+    try {
+      const c = await env.DB.prepare('SELECT COUNT(*) AS n FROM "' + t + '"').first();
+      counts[t] = c ? c.n : null;
+    } catch (e) {
+      counts[t] = null;
+    }
+  }
+  try {
+    await env.SCOUT_KV.put(MAP_COUNTS_KEY, JSON.stringify({ counts, at: (/* #__PURE__ */ new Date()).toISOString() }), { expirationTtl: 3600 });
+  } catch (e) {
+  }
+  return counts;
+}
+
 var index_default = {
+
   async fetch(req, env) {
     const u = new URL(req.url);
     const p = u.pathname;
@@ -567,67 +655,10 @@ var index_default = {
       return json({ ok: true, user, pass, status: acc.status, pending: !autoActive });
     }
     if (p === "/map" && req.method === "GET") {
-      const skipP = /* @__PURE__ */ new Set(["_cf_KV", "d1_migrations", "sqlite_sequence", "meta", "sync_changes", "sync_runs", "sheet_sources", "sessions"]);
-      const MAPCACHE = "map_snapshot_v2";
-      let snapP = null;
-      try { snapP = await kvJson(env, MAPCACHE, null); } catch (e) { snapP = null; }
-      let nodesP, edgesP, tblsP;
-      if (snapP && Array.isArray(snapP.nodes) && snapP.nodes.length) {
-        nodesP = snapP.nodes;
-        edgesP = snapP.edges || [];
-        tblsP = nodesP.map((n) => n.id);
-      } else {
-        // استعلام واحد بدل استعلامين لكل جدول: تعريفات الجداول مرة واحدة، والأعمدة والعلاقات بتتقرأ من الـ DDL
-        const allP = (await env.DB.prepare("SELECT name, sql FROM sqlite_master WHERE type='table'").all()).results || [];
-        tblsP = allP.map((r) => r.name).filter((x2) => !skipP.has(x2) && !/^_cf_/.test(x2));
-        nodesP = [];
-        edgesP = [];
-        const seenE = /* @__PURE__ */ new Set();
-        const addEdge = (from, to, col, kind) => {
-          const k = from + "|" + to + "|" + col;
-          if (seenE.has(k)) return;
-          seenE.add(k);
-          edgesP.push({ from, to, col, kind });
-        };
-        for (const r of allP) {
-          const t = r.name;
-          if (skipP.has(t) || /^_cf_/.test(t)) continue;
-          nodesP.push({ id: t });
-          const ddl = String(r.sql || "");
-          const openI = ddl.indexOf("(");
-          const closeI = ddl.lastIndexOf(")");
-          const body = openI >= 0 && closeI > openI ? ddl.slice(openI + 1, closeI) : "";
-          const parts = [];
-          let depth = 0, cur = "";
-          for (const ch of body) {
-            if (ch === "(") depth++;
-            else if (ch === ")") depth--;
-            if (ch === "," && depth === 0) { parts.push(cur); cur = ""; } else cur += ch;
-          }
-          if (cur.trim()) parts.push(cur);
-          for (const raw of parts) {
-            const def = raw.trim();
-            if (!def) continue;
-            const fk = /FOREIGN\s+KEY\s*\(\s*"?([A-Za-z0-9_]+)"?\s*\)\s*REFERENCES\s+"?([A-Za-z0-9_]+)"?/i.exec(def);
-            if (fk) { addEdge(t, fk[2], fk[1], "fk"); continue; }
-            if (/^(CONSTRAINT|PRIMARY|UNIQUE|CHECK)\b/i.test(def)) continue;
-            const mcol = /^"?([A-Za-z0-9_]+)"?/.exec(def);
-            if (!mcol) continue;
-            const cname = mcol[1];
-            const inl = /REFERENCES\s+"?([A-Za-z0-9_]+)"?/i.exec(def);
-            if (inl) addEdge(t, inl[1], cname, "fk");
-            const mm = /^(.+?)_id$/.exec(cname);
-            if (!mm) continue;
-            const base = mm[1];
-            const cand = tblsP.find((x2) => x2 === base || x2 === base + "s" || x2 === base + "es");
-            if (cand && cand !== t) addEdge(t, cand, cname, "col");
-          }
-        }
-        try {
-          await env.SCOUT_KV.put(MAPCACHE, JSON.stringify({ nodes: nodesP, edges: edgesP, at: (/* @__PURE__ */ new Date()).toISOString() }), { expirationTtl: 600 });
-        } catch (e) {
-        }
-      }
+      const gP = await mapGraph(env);
+      const nodesP = gP.nodes;
+      const edgesP = gP.edges;
+      const tblsP = nodesP.map((n) => n.id);
       const hasP = /* @__PURE__ */ __name((x2) => nodesP.some((n22) => n22.id === x2), "hasP");
       const chainsP = [
         { id: "pay", label: "\u0627\u0644\u062F\u0641\u0639\u0629", note: "\u062F\u0641\u0639\u0629 \u0628\u062A\u062A\u0633\u062C\u0644 \u2192 \u0631\u0635\u064A\u062F \u0627\u0644\u0639\u0636\u0648 \u0627\u0644\u0645\u062F\u0641\u0648\u0639 \u2192 \u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u0637\u0627\u0639 \u2192 \u0627\u0644\u062E\u0632\u0646\u0629 \u2192 \u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0623\u0639\u062F\u0627\u062F", steps: ["rel_payment", "members", "sectors", "rel_cash", "cash_book"].filter(hasP) },
@@ -769,41 +800,11 @@ var index_default = {
         return json({ sectors: secs, totals: tot, edits: a ? a.n : 0 });
       }
       if (p === "/api/graph") {
-        const skip = /* @__PURE__ */ new Set(["_cf_KV", "d1_migrations", "sqlite_sequence", "meta", "sync_changes", "sync_runs", "sheet_sources", "sessions"]);
-        const all = (await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results || [];
-        const tbls = all.map((r) => r.name).filter((x2) => !skip.has(x2) && !/^_cf_/.test(x2));
-        const nodes = [];
-        const edges = [];
-        for (const t of tbls) {
-          let cnt = null;
-          try {
-            const c = await env.DB.prepare('SELECT COUNT(*) AS n FROM "' + t + '"').first();
-            cnt = c ? c.n : null;
-          } catch (e) {
-            cnt = null;
-          }
-          nodes.push({ id: t, n: cnt });
-          let fks = [];
-          try {
-            fks = (await env.DB.prepare("SELECT * FROM pragma_foreign_key_list('" + t + "')").all()).results || [];
-          } catch (e) {
-            fks = [];
-          }
-          for (const f of fks) edges.push({ from: t, to: f.table, col: f.from, kind: "fk" });
-          let cols = [];
-          try {
-            cols = (await env.DB.prepare("SELECT name FROM pragma_table_info('" + t + "')").all()).results || [];
-          } catch (e) {
-            cols = [];
-          }
-          for (const c of cols) {
-            const mm = /^(.+?)_id$/.exec(c.name);
-            if (!mm) continue;
-            const base = mm[1];
-            const cand = tbls.find((x2) => x2 === base || x2 === base + "s" || x2 === base + "es");
-            if (cand && cand !== t && !edges.some((e) => e.from === t && e.to === cand && e.col === c.name)) edges.push({ from: t, to: cand, col: c.name, kind: "col" });
-          }
-        }
+        const gG = await mapGraph(env);
+        const cntG = await mapCounts(env, gG.nodes.map((n) => n.id));
+        const nodes = gG.nodes.map((n) => ({ id: n.id, n: cntG[n.id] == null ? null : cntG[n.id] }));
+        const edges = gG.edges;
+        const tbls = nodes.map((n) => n.id);
         const has = /* @__PURE__ */ __name((x2) => nodes.some((n22) => n22.id === x2), "has");
         const chains = [
           { id: "pay", label: "\u0627\u0644\u062F\u0641\u0639\u0629", note: "\u062F\u0641\u0639\u0629 \u0628\u062A\u062A\u0633\u062C\u0644 \u2192 \u0631\u0635\u064A\u062F \u0627\u0644\u0639\u0636\u0648 \u0627\u0644\u0645\u062F\u0641\u0648\u0639 \u2192 \u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u0637\u0627\u0639 \u2192 \u0627\u0644\u062E\u0632\u0646\u0629 \u2192 \u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0623\u0639\u062F\u0627\u062F", steps: ["rel_payment", "members", "sectors", "rel_cash", "cash_book"].filter(has) },
