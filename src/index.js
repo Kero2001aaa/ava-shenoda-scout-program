@@ -1584,13 +1584,219 @@ async function docRoute(p, req, env, sess, u) {
   }
   if (p === "/api/family") {
     const doc = await docLoad(env);
-    const idF = Number(u.searchParams.get("id") || 0);
+    const idF = Number(u.searchParams.get("member") || u.searchParams.get("id") || 0);
     const keyF = String(u.searchParams.get("key") || "").trim();
     const m = idF ? doc.members.find((x) => x.id === idF) : keyF ? doc.members.find((x) => x.k === keyF) : null;
-    if (!m) return bad("محتاج رقم الفرد");
-    const sibName = String(m.sib_name || m.sibn || "").trim();
-    const sibs = doc.members.filter((x) => x.id !== m.id && ((sibName && x.name === sibName) || (m.sib && x.k === m.sib))).map((x) => ({ id: x.id, name: x.name, sector: x.sector, roster_no: x.roster_no }));
-    return json({ member: { id: m.id, name: m.name, sector: m.sector, roster_no: m.roster_no, sib_name: sibName }, sibs, src: "kv-doc" });
+    if (!m) return bad("محتاج رقم الفرد", 400);
+    if (sc && m.sector !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);
+    const famKey = String(m.sib_name || "").trim();
+    const sibSec = String(m.sib_sector || "").trim();
+    let rows = [m];
+    if (famKey) {
+      const sibs = doc.members.filter((x) => x.id !== m.id && ((x.name || "").indexOf(famKey) === 0 || (m.sib && x.k === m.sib)));
+      const pick = sibSec ? sibs.filter((x) => x.sector === sibSec) : sibs;
+      rows = rows.concat(pick.length ? pick : sibs);
+    }
+    rows = scoped(rows);
+    const out = rows.map((x) => ({ id: x.id, key: x.k, name: x.name, sector: x.sector, stage: x.stage, roster_no: x.roster_no,
+      req: Number(x.req || 0), paid: docPaid(x, doc), left_amt: docLeft(x, doc) }));
+    const tot = out.reduce((a, x) => ({ n: a.n + 1, req: a.req + x.req, paid: a.paid + x.paid, left: a.left + x.left_amt }), { n: 0, req: 0, paid: 0, left: 0 });
+    return json({ family_key: famKey, rows: out, totals: tot, src: "kv-doc",
+      note: famKey ? (out.length > 1 ? "" : "مفيش فرد تاني في الشيت بنفس اسم الأخ (" + famKey + ") — راجع اسم الأخ في بيانات الفرد") : "الفرد ده مش مسجّل عليه أخ في الشيت — سجّل اسم الأخ عشان الأسرة تتجمّع" });
+  }
+  if (p === "/api/report") {
+    const doc = await docLoad(env);
+    const F = {
+      sector: String(u.searchParams.get("sector") || "").trim(),
+      stage: String(u.searchParams.get("stage") || "").trim(),
+      pay: String(u.searchParams.get("pay") || "").trim(),
+      att: String(u.searchParams.get("att") || "").trim()
+    };
+    const attKeys = {};
+    (doc.att || []).forEach((a) => { attKeys[a.key] = 1; });
+    const pick = (skip) => scoped(doc.members).filter((m) => {
+      if (F.sector && skip !== "sector" && m.sector !== F.sector) return false;
+      if (F.stage && skip !== "stage" && m.stage !== F.stage) return false;
+      const pd = docPaid(m, doc);
+      if (F.pay === "paid" && !(pd > 0)) return false;
+      if (F.pay === "unpaid" && pd > 0) return false;
+      if (F.att === "has" && !attKeys[m.k]) return false;
+      if (F.att === "none" && attKeys[m.k]) return false;
+      return true;
+    });
+    const n = pick("").length;
+    const secMap = {}, stMap = {};
+    pick("sector").forEach((m) => { const k = m.sector || ""; secMap[k] = (secMap[k] || 0) + 1; });
+    pick("stage").forEach((m) => { const k = m.stage || ""; stMap[k] = (stMap[k] || 0) + 1; });
+    const sectors = Object.keys(secMap).map((k) => ({ sector: k, n: secMap[k] })).sort((a, b) => b.n - a.n);
+    const stages = Object.keys(stMap).map((k) => ({ stage: k, n: stMap[k] })).sort((a, b) => b.n - a.n);
+    const out = { n, base: doc.members.length, filters: { sector: F.sector, stage: F.stage, pay: F.pay || "all", att: F.att || "all" },
+      applied: ["sector", "stage", "pay", "att"].filter((k) => F[k] && F[k] !== "all"),
+      sectors, stages, groups: [], src: "kv-doc", at: doc.updated_at,
+      rule: "التقرير أعداد بس — مفيش أسماء ولا أرقام تليفونات في الرد" };
+    if (paid) {
+      out.paid_n = pick("").filter((m) => docPaid(m, doc) > 0).length;
+    } else out.moneyHidden = true;
+    return json(out);
+  }
+  if (p === "/api/alarms") {
+    if (!money && !paid) return json({ error: "ممنوع — مالكش صلاحية الفلوس", need: "money", code: 403 }, 403);
+    const doc = await docLoad(env);
+    const days = Number(await ruleVal(env, "custody_days", 14)) || 14;
+    const list = scoped(doc.members);
+    const alarms = [];
+    const over = list.filter((m) => Number(m.req || 0) > 0 && docPaid(m, doc) > Number(m.req || 0));
+    alarms.push({ code: "overpaid", go: "card", title: "فرد دفع أكتر من المطلوب", count: over.length,
+      sample: over.slice(0, 10).map((m) => ({ id: m.id, name: m.name, sector: m.sector, roster_no: m.roster_no, req: Number(m.req || 0), paid: docPaid(m, doc) })),
+      hint: "المدفوع أكبر من المطلوب — يا إما المطلوب ناقص يا إما الدفعة غلط" });
+    const noReq = list.filter((m) => docPaid(m, doc) > 0 && Number(m.req || 0) === 0);
+    alarms.push({ code: "pay_no_req", go: "card", title: "دفعات مسجلة على فرد من غير مطلوب مسجّل", count: noReq.length,
+      sample: noReq.slice(0, 10).map((m) => ({ id: m.id, name: m.name, sector: m.sector, roster_no: m.roster_no, paid: docPaid(m, doc) })),
+      hint: "المدفوع موجود والمطلوب صفر — يا إما المطلوب ناقص يا إما الدفعة مش مربوطة بحق" });
+    const byId = {};
+    doc.members.forEach((m) => { byId[m.id] = 1; });
+    const orphans = (doc.payments || []).filter((x) => !x.voided && !byId[x.memberId]);
+    alarms.push({ code: "pay_no_member", go: "money", title: "دفعة من غير فرد مربوط", count: orphans.length,
+      sample: orphans.slice(0, 10).map((x) => ({ receipt: x.receipt, amount: x.amount })),
+      hint: "دفعة سارية مش مربوطة بعضو — الاسم مش مطابق لأي فرد" });
+    const moves = Array.isArray(doc.kv && doc.kv.store_moves) ? doc.kv.store_moves : [];
+    const cutoff = Date.now() - days * 864e5;
+    const oldCustody = moves.filter((c) => {
+      const st = String(c.state || "");
+      if (st !== "عهدة" && st !== "مستني موافقة") return false;
+      const t = c.ts ? new Date(c.ts).getTime() : 0;
+      return t && t < cutoff;
+    });
+    alarms.push({ code: "custody_old", go: "store", title: "عهدة قديمة لسه ما رجعتش", count: oldCustody.length, days,
+      hint: "عهد مفتوحة أقدم من " + days + " يوم — القاعدة «custody_days»" });
+    const unavailable = [
+      { code: "pay_no_cash", title: "دفعة مسجلة من غير قيد في الخزنة", why: "الربط بين الدفعة وحركة الخزنة (payment_id) مكانه في الجدول القديم، والحركات اللي في النظام الجديد مش مربوطة بدفعة برقم. مش بنطلع صفر عشان ميبقاش طمنة غلط." },
+      { code: "cash_mismatch", title: "حركات الخزنة المربوطة مش مساوية للدفعات", why: "نفس السبب — مفيش رقم دفعة على حركة الخزنة، فالمقارنة مش ممكنة دلوقتي." },
+      { code: "voided_with_cash", title: "دفعة ملغية ولسه ليها قيد خزنة", why: "نفس السبب — الإلغاء والقيد مش مربوطين برقم في النظام الجديد." }
+    ];
+    const badN = alarms.filter((x) => x.count > 0).length;
+    return json({ ok: badN === 0, count: badN, alarms, unavailable, rules: { custody_days: days },
+      checked_at: (new Date()).toISOString(), src: "kv-doc", note: "الأرقام دي محسوبة من المستند الجديد. في " + unavailable.length + " فحوص مش ممكنة دلوقتي ومكتوب سببها في unavailable." });
+  }
+  if (p === "/api/search") {
+    const doc = await docLoad(env);
+    const q = String(u.searchParams.get("q") || "").trim();
+    const out = { q, members: [], pays: [], camps: [], custody: [], total: 0, scope: sc, src: "kv-doc" };
+    if (q.length >= 2) {
+      out.members = scoped(doc.members).filter((m) => (m.name || "").indexOf(q) >= 0 || String(m.roster_no) === q || String(m.phone1 || "").indexOf(q) >= 0)
+        .slice(0, 25).map((m) => Object.assign(docMemberOut(m, doc), { name: m.name, sector: m.sector, stage: m.stage, phone1: m.phone1 }));
+      out.pays = (doc.payments || []).filter((x) => !x.voided && ((x.receipt || "").indexOf(q) >= 0 || (x.name || "").indexOf(q) >= 0))
+        .slice(-15).reverse().filter((x) => !sc || x.sector === sc)
+        .map((x) => ({ id: x.id, receipt: x.receipt, amount: x.amount, ts: x.ts, member_id: x.memberId, name: x.name, sector: x.sector }));
+      const camps = Array.isArray(doc.kv && doc.kv.events) ? doc.kv.events : [];
+      out.camps = camps.filter((c) => (c.name || "").indexOf(q) >= 0).slice(0, 10).map((c) => ({ id: c.id, name: c.name, price: Number(c.price || 0), days: Number(c.days || 0) }));
+      const moves = Array.isArray(doc.kv && doc.kv.store_moves) ? doc.kv.store_moves : [];
+      out.custody = moves.filter((c) => (c.item_name || c.item || "").indexOf(q) >= 0 || (c.member || c.who || "").indexOf(q) >= 0)
+        .slice(-10).reverse().filter((c) => !sc || !c.sector || c.sector === sc)
+        .map((c) => ({ id: c.id, item: c.item_name || c.item || "", qty: c.qty, direction: c.direction || c.state || "", ts: c.ts, name: c.member || c.who || "", sector: c.sector || "" }));
+      out.total = out.members.length + out.pays.length + out.camps.length + out.custody.length;
+    }
+    return json(out);
+  }
+  if (p === "/api/card" && req.method === "GET") {
+    const doc = await docLoad(env);
+    const ckk = String(u.searchParams.get("key") || "");
+    let cid = parseInt(u.searchParams.get("id") || "0", 10);
+    let m = cid ? doc.members.find((x) => x.id === cid) : null;
+    if (!m && ckk) {
+      m = doc.members.find((x) => x.k === ckk);
+      if (!m) {
+        const parts = ckk.split("|");
+        const csec = parts[0] || "";
+        const crest = Number(parts[1] || 0);
+        m = doc.members.find((x) => x.sector === csec && (x.roster_no === crest || x.sheet_row === crest));
+      }
+    }
+    if (!m) return bad("مش موجود", 404);
+    if (sc && m.sector !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);
+    const myPays = (doc.payments || []).filter((x) => x.memberId === m.id && !x.voided);
+    const pays = myPays.slice(-12).reverse().map((x) => ({ id: x.id, receipt: x.receipt, amount: x.amount, ts: x.ts, kind: x.way || "" }));
+    const paySum = myPays.reduce((a, x) => a + Number(x.amount || 0), 0);
+    const myAtt = (doc.att || []).filter((a) => a.key === m.k);
+    const myLog = (doc.changes || []).filter((c) => c.memberId === m.id).slice(-10).reverse()
+      .map((c) => ({ ts: c.at, who: c.actor, what: c.note || c.kind || "", field: c.field || "", before: c.before || "", after: c.after == null ? "" : String(c.after) }));
+    const pd = docPaid(m, doc);
+    const member = Object.assign({}, m, { num: m.roster_no, paid: pd, left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid });
+    const out = {
+      member,
+      money: { paid: pd, req: Number(m.req || 0), left: docLeft(m, doc), sheet_paid: Number(m.sheet_paid || 0), pay_sum: paySum, mode: "kv-doc", diff: pd - Number(m.sheet_paid || 0) },
+      pays, paySum, camp: null,
+      att: myAtt.length ? { total: myAtt.length, present: myAtt.filter((a) => a.status === "present").length } : null,
+      audit: myLog, at: doc.updated_at, cached: false, src: "kv-doc"
+    };
+    if (!paid) delete out.money;
+    return json(out);
+  }
+  if (p === "/api/campfin") {
+    const doc = await docLoad(env);
+    const evs = Array.isArray(doc.kv && doc.kv.events) ? doc.kv.events : [];
+    const kvCamp = doc.kv && doc.kv.camp ? doc.kv.camp : null;
+    const campList = evs.length ? evs : (kvCamp ? [{ id: "camp", name: "المعسكر", price: kvCamp.price, days: kvCamp.days, regs: [] }] : []);
+    const camps = campList.map((c) => {
+      const regs = Array.isArray(c.regs) ? c.regs.length : 0;
+      const price = Number(c.price || 0);
+      const expected = regs * price;
+      const linked = (doc.payments || []).filter((x) => !x.voided && x.campId === c.id);
+      const paid = linked.reduce((a, x) => a + Number(x.amount || 0), 0);
+      return { id: c.id, name: c.name, price, days: Number(c.days || 0), regs, expected, paid, left: Math.max(expected - paid, 0),
+        paid_direct: paid, year_id: null };
+    });
+    const totals = camps.reduce((a, c) => ({ regs: a.regs + c.regs, expected: a.expected + c.expected, paid: a.paid + c.paid, left: a.left + c.left }), { regs: 0, expected: 0, paid: 0, left: 0 });
+    const general = (doc.payments || []).filter((x) => !x.voided && !x.campId);
+    return json({ camps, totals, general_payments: { n: general.length, total: general.reduce((a, x) => a + Number(x.amount || 0), 0) },
+      src: "kv-doc", note: "التسجيلات بتيجي من شاشة المعسكر في النظام الجديد، والدفعات المربوطة بمعسكر ليها campId على الدفعة. اللي مش مربوط بيظهر في «دفعات عامة»." });
+  }
+  if (p === "/api/years/plan") {
+    const doc = await docLoad(env);
+    const grp = {};
+    doc.members.forEach((m) => {
+      const k = (m.sector || "") + "|" + (m.stage || "");
+      grp[k] = grp[k] || { sector: m.sector || "", stage: m.stage || "", n: 0 };
+      grp[k].n++;
+    });
+    const plan = Object.keys(grp).map((k) => {
+      const r = grp[k];
+      const lad = stageLadderFor(r.sector);
+      const i = lad.indexOf(r.stage);
+      const next = i < 0 ? null : i + 1 < lad.length ? lad[i + 1] : "خريج";
+      return { sector: r.sector, stage: r.stage, n: r.n, next: next === r.stage ? null : next };
+    }).sort((a, b) => String(a.sector).localeCompare(String(b.sector)) || String(a.stage).localeCompare(String(b.stage)));
+    if (req.method === "GET") return json({ plan, stages: STAGE_LADDER, applied: false, src: "kv-doc", at: doc.updated_at });
+    const b = await req.json().catch(() => ({}));
+    const op = String(b.op || "");
+    const who = String(sess.name || "الادمن").slice(0, 40);
+    if (op === "apply") {
+      if (String(b.confirm || "") !== "APPLY") return bad("التطبيق محتاج تأكيد صريح: اكتب APPLY", 400);
+      const restore = [];
+      let moved = 0;
+      for (const r of plan) {
+        if (!r.next || r.next === r.stage) continue;
+        for (const m of doc.members) {
+          if ((m.sector || "") === r.sector && (m.stage || "") === r.stage) { restore.push({ id: m.id, stage: m.stage }); m.stage = r.next; moved++; }
+        }
+      }
+      docLog(doc, { at: (new Date()).toISOString(), actor: who, kind: "year", field: "المرحلة", before: "", after: "انتقال سنة: " + moved + " فرد", note: "انتقال سنة", restore });
+      await docSave(env, doc);
+      return json({ ok: true, applied: true, moved, plan, undo: restore.length, src: "kv-doc" });
+    }
+    if (op === "revert") {
+      const ch = doc.changes || [];
+      let ent = null;
+      for (let i = ch.length - 1; i >= 0; i--) { if (ch[i] && ch[i].kind === "year" && Array.isArray(ch[i].restore) && !ch[i].reverted) { ent = ch[i]; break; } }
+      if (!ent) return bad("مفيش انتقال سنة اتعمل عشان يترجع", 404);
+      let back = 0;
+      ent.restore.forEach((r) => { const m = doc.members.find((x) => x.id === r.id); if (m && m.stage !== r.stage) { m.stage = r.stage; back++; } });
+      ent.reverted = true;
+      docLog(doc, { at: (new Date()).toISOString(), actor: who, kind: "year", field: "المرحلة", before: "رجوع انتقال سنة", after: back + " فرد", note: "رجوع انتقال سنة" });
+      await docSave(env, doc);
+      return json({ ok: true, reverted: true, restored: back, src: "kv-doc" });
+    }
+    return bad("عملية غير معروفة", 400);
   }
   if (p === "/api/money") {
     if (!money && !paid) return json({ error: "ممنوع — مالكش صلاحية" }, 403);
@@ -1868,8 +2074,8 @@ var index_default = {
       }
       return new Response(publicMapHtml({ nodes: nodesP, edges: edgesP, chains: chainsP }), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     }
-    if (p === "/api/alarms" || p === "/api/report" || p === "/api/campfin" || p === "/api/positions" || p === "/api/years/plan") {
-      return json({ error: "الشاشة دي لسه بتقرا من قاعدة البيانات القديمة اللي مش موجودة في النظام الجديد. مش بنعرض أرقام فاضية عشان متبقاش أرقام غلط — بتنقل دلوقتي.", code: "not_moved_yet" }, 503);
+    if (p === "/api/positions") {
+      return json({ error: "المناصب مكانها القديم (جدول rel_position) ومكنتش متحفظة في النسخة اللي اتنقلت، فمفيش ولا منصب في النظام الجديد. مش بنعرض شاشة فاضية عشان متبقاش شكلها بيانات حقيقية — لو عندك قايمة المناصب في شيت أو صورة، تتبني من الأول.", code: "no_position_data" }, 503);
     }
     const sess = await getSession(req, env);
     MIR.actor = String(sess && sess.name || "app");
