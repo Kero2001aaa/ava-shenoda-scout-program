@@ -2578,9 +2578,19 @@ var index_default = {
     if (p === "/api/positions") {
       return json({ error: "المناصب مكانها القديم (جدول rel_position) ومكنتش متحفظة في النسخة اللي اتنقلت، فمفيش ولا منصب في النظام الجديد. مش بنعرض شاشة فاضية عشان متبقاش شكلها بيانات حقيقية — لو عندك قايمة المناصب في شيت أو صورة، تتبني من الأول.", code: "no_position_data" }, 503);
     }
-    const sess = await getSession(req, env);
+    let sess = await getSession(req, env);
     MIR.actor = String(sess && sess.name || "app");
-    const ok = !!sess;
+    let ok = !!sess;
+    // ===== البرنامج مفتوح للقراءة للكل: أي GET بيقرا، وأي كتابة لسه محتاجة تسجيل دخول =====
+    const PUB_BLOCK = /^\/api\/(export|accounts|archive|wa\/inbound|setup)/;
+    const isPublicRead = !ok && req.method === "GET" && !PUB_BLOCK.test(p) && p !== "/data/real.json";
+    if (isPublicRead) {
+      sess = {
+        kind: "public", uid: "guest", user: "guest", name: "\u0632\u0627\u0626\u0631", role: "\u0642\u0631\u0627\u0621\u0629 \u0641\u0642\u0637", roleId: "", sector: "",
+        perms: { view: "view", edit: "view", add: "view", del: "view", money: "view", paid: "view", export: "none", nid: "view", health: "view", accounts: "none", struct: "view", settings: "view" }
+      };
+      ok = true;
+    }
     if (p === "/setup" && req.method === "GET") {
       return new Response(setupHtml(), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }

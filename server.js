@@ -254,6 +254,25 @@ async function buildArchive() {
   const docRaw = await kvGet('db_v1');
   let doc = {};
   try { doc = JSON.parse(docRaw || '{}'); } catch {}
+  /* المستند فيه نسخة من كل المفاتيح، فبنشيل منها كلمات السر والجلسات والنسخ الاحتياطية */
+  const scrub = (o) => {
+    if (Array.isArray(o)) return o.map(scrub);
+    if (o && typeof o === 'object') {
+      const out = {};
+      for (const k of Object.keys(o)) {
+        if (k === 'salt' || k === 'hash' || k === 'verify_code' || k === 'sessions') continue;
+        out[k] = scrub(o[k]);
+      }
+      return out;
+    }
+    return o;
+  };
+  doc = scrub(doc);
+  if (doc && doc.kv && typeof doc.kv === 'object') {
+    for (const k of Object.keys(doc.kv)) {
+      if (k.startsWith('backup') || SENSITIVE_KEY.test(k)) delete doc.kv[k];
+    }
+  }
   push('data/document.json', JSON.stringify(doc, null, 1));
   const list = await kvList();
   const kvNames = (list.keys || []).map((k) => k.name);
