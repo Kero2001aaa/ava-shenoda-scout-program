@@ -4292,6 +4292,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const n = (v) => Number(v || 0).toLocaleString('en-US');
   const money = (v) => n(v) + ' ج.م';
+  const LEGACY = window.openMember;
 
   const firstHash = (function () { try { return location.hash || ''; } catch (e) { return ''; } })();
   const qp = function () {
@@ -4309,34 +4310,103 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     return out;
   };
 
+  window.openCard = function (key) {
+    if (!key) return;
+    window.__CARD_KEY = String(key);
+    try {
+      if (String(location.hash || '').indexOf('#/card') === 0 && typeof window.go === 'function') window.go('card');
+      else location.hash = '#/card';
+    } catch (e) {}
+  };
+
   S.card = function (root) {
     const q = qp();
-    const key = q.key || (window.Route && Route.get('key')) || '';
-    const id = q.id || (window.Route && Route.get('id')) || '';
+    const key = window.__CARD_KEY || q.key || '';
+    const id = q.id || '';
+    window.__CARD_KEY = '';
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل كارت الفرد…</div></div>';
     const url = key ? '/api/card?key=' + encodeURIComponent(key) : '/api/card?id=' + encodeURIComponent(id);
-    fetch(url, { cache: 'no-store' }).then((r) => r.json()).then((d) => {
-      if (!d || !d.member) {
-        root.innerHTML = '<div class="card"><div class="empty">الفرد مش موجود</div></div>';
-        return;
-      }
+    fetch(url, { cache: 'no-store' }).then(function (r) {
+      if (r.status === 401) return { __auth: true };
+      if (r.status === 403) return { __denied: true };
+      return r.json();
+    }).then(function (d) {
+      if (d && d.__auth) { root.innerHTML = '<div class="card"><div class="empty">محتاج تسجيل دخول</div><div class="hint">سجّل دخولك تاني وبعدها افتح الكارت.</div></div>'; return; }
+      if (d && d.__denied) { root.innerHTML = '<div class="card"><div class="empty">مش مسموح لك تشوف الكارت ده</div></div>'; return; }
+      if (!d || !d.member) { root.innerHTML = '<div class="card"><div class="empty">الفرد مش موجود</div></div>'; return; }
       const m = d.member;
-      const payRows = (d.pays || []).map((p) => '<div class="kv"><span>' + esc(p.receipt || '') + ' · ' + esc(String(p.ts || '').slice(0, 10)) + '</span><b>' + money(p.amount) + '</b></div>').join('') || '<div class="hint">مفيش دفعات</div>';
-      const auditRows = (d.audit || []).map((a) => '<div class="kv"><span>' + esc(a.what || '') + ' · ' + esc(a.field || '') + '</span><b>' + esc(String(a.after || '').slice(0, 24)) + '</b></div>').join('') || '<div class="hint">مفيش تعديلات</div>';
+      const pays = d.pays || [];
+      const payRows = pays.length
+        ? pays.map(function (p, i) {
+            return '<button class="v3" data-cpay="' + i + '" style="width:100%;text-align:start"><div class="mhead"><b>' + esc(p.receipt || '') + '</b><span class="chip paid">' + money(p.amount) + '</span></div><div class="mrow-s">' + esc(String(p.ts || '').slice(0, 10)) + ' · ' + esc(p.kind || '') + ' · اضغط للإيصال</div></button>';
+          }).join('')
+        : '<div class="hint">مفيش دفعات</div>';
+      const auditRows = (d.audit || []).map(function (a) {
+        return '<div class="kv"><span>' + esc(a.what || '') + ' · ' + esc(a.field || '') + '</span><b>' + esc(String(a.after || '').slice(0, 24)) + '</b></div>';
+      }).join('') || '<div class="hint">مفيش تعديلات</div>';
       root.innerHTML =
         '<div class="card"><div class="cardhead"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
+        (m.num ? '<div class="kv"><span>رقم العضوية</span><b dir="ltr">' + esc(m.num) + '</b></div>' : '') +
         '<div class="kv"><span>المطلوب</span><b>' + (Number(m.req) > 0 ? money(m.req) : 'مش محدد') + '</b></div>' +
         '<div class="kv"><span>المدفوع (المسجّل في الكشف)</span><b>' + money(m.paid) + '</b></div>' +
         '<div class="kv"><span>الباقي</span><b>' + (Number(m.req) > 0 && m.left_amt != null ? money(m.left_amt) : '—') + '</b></div>' +
         (d.paySum != null ? '<div class="kv"><span>إجمالي الدفعات السارية في البرنامج</span><b>' + money(d.paySum) + '</b></div>' : '') +
         (Number(m.req) === 0 && Number(d.paySum) > 0 ? '<div class="hint">فئة الرسم مش محددة للفرد ده، فالمطلوب والمدفوع في الكشف بيطلعوا صفر — الدفعات نفسها مسجّلة تحت.</div>' : '') +
-        '</div>' +
+        '<div class="chips" style="margin-top:10px">' +
+        (m.sector ? '<button class="chip" id="cSec">قطاع ' + esc(m.sector) + ' ←</button>' : '') +
+        '<button class="chip" id="cFull">كل تفاصيل العضو</button>' +
+        '<button class="chip" id="cBack">رجوع</button>' +
+        '</div></div>' +
         '<div class="card"><div class="cardhead"><b>آخر الدفعات</b></div>' + payRows + '</div>' +
         '<div class="card"><div class="cardhead"><b>المعسكر</b></div>' + (d.camp ? '<div class="kv"><span>' + esc(d.camp.camp_name || '') + '</span><b>' + (d.camp.camp_price != null ? money(d.camp.camp_price) : '') + '</b></div>' : '<div class="hint">مش مسجل في معسكر</div>') + '</div>' +
         '<div class="card"><div class="cardhead"><b>الحضور</b></div>' + (d.att ? '<div class="kv"><span>حضر</span><b>' + n(d.att.present) + ' من ' + n(d.att.total) + '</b></div>' : '<div class="hint">مفيش سجل حضور</div>') + '</div>' +
         '<div class="card"><div class="cardhead"><b>آخر التعديلات</b></div>' + auditRows + '</div>';
-    }).catch(() => {
+
+      const bSec = document.getElementById('cSec');
+      if (bSec) bSec.onclick = function () {
+        const sec = String(m.sector || '');
+        if (typeof window.go === 'function') window.go('members');
+        setTimeout(function () {
+          const oldChip = document.querySelector('#rsec [data-s="' + sec.replace(/"/g, '') + '"]');
+          if (oldChip) { oldChip.click(); return; }
+          const f = document.getElementById('mflt');
+          if (!f) return;
+          f.click();
+          setTimeout(function () {
+            const chip = Array.prototype.slice.call(document.querySelectorAll('#mask [data-fs]')).filter(function (x) {
+              return String(x.dataset.fs || '') === sec || String(x.innerText || '').trim() === sec;
+            })[0];
+            if (chip) chip.click();
+          }, 300);
+        }, 200);
+      };
+      const bFull = document.getElementById('cFull');
+      if (bFull) bFull.onclick = function () { if (typeof LEGACY === 'function') LEGACY(key || m.id); };
+      const bBack = document.getElementById('cBack');
+      if (bBack) bBack.onclick = function () { try { history.back(); } catch (e) {} };
+      root.querySelectorAll('[data-cpay]').forEach(function (b) {
+        b.onclick = function () {
+          const p = pays[Number(b.dataset.cpay)];
+          if (!p || typeof window.openReceipt !== 'function') return;
+          window.openReceipt({ receipt: p.receipt, amount: p.amount, way: p.kind || '', ts: p.ts, name: m.name || '' });
+        };
+      });
+    }).catch(function () {
       root.innerHTML = '<div class="card"><div class="empty">حصل خطأ في التحميل</div></div>';
     });
   };
+})();
+
+/* ===== خطوة ٣٦: الطبقة ٣ — أي اسم فرد في أي شاشة يفتح الكارت ===== */
+(function () {
+  document.addEventListener('click', function (e) {
+    const b = e.target && e.target.closest ? e.target.closest('[data-rk],[data-mk],[data-open],[data-cp]') : null;
+    if (!b) return;
+    if (b.closest('#mask')) return;
+    const key = b.dataset.rk || b.dataset.mk || b.dataset.open || b.dataset.cp;
+    if (!key || typeof window.openCard !== 'function') return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.openCard(key);
+  }, true);
 })();
