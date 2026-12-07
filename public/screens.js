@@ -11,31 +11,8 @@ SCREENS.home = function (root) {
     <div class="stat bad"><div class="v">…</div><div class="l">متأخر</div></div>
     <div class="stat"><div class="v">…</div><div class="l">الخزنة</div></div>
   </div>
-  <div id="alarms"></div>
   <div class="card"><div class="empty">بيحمّل البيانات…</div></div>`;
-  renderAlarms();
 };
-
-// الطبقة 7 — الإنذارات: كل سطر نقطة دخول بتوّدي على الشاشة مفلترة. أعداد بس.
-function renderAlarms() {
-  const box = $('#alarms');
-  if (!box || !window.Alarms) return;
-  const items = Alarms.all();
-  box.innerHTML = `
-  <div class="card" style="margin-top:10px">
-    <div class="cardhead"><b>محتاج انتباهك</b><span class="hint">${esc(Ctx.label())}</span></div>
-    ${items.map((a) => `
-      <button class="alarmrow ${a.level}" data-alarm="${a.id}" style="width:100%;text-align:start">
-        <span class="av">${esc(a.icon)}</span>
-        <span class="grow"><b>${esc(a.title)}</b><span class="hint" style="display:block">${esc(a.sub)}</span></span>
-        <span class="chip ${a.level === 'warn' ? 'on' : ''}">${ar(a.count)}</span>
-      </button>`).join('')}
-  </div>`;
-  $$('[data-alarm]', box).forEach((b) => (b.onclick = () => {
-    const a = items.find((x) => x.id === b.dataset.alarm);
-    Alarms.open(a);
-  }));
-}
 
 // ================= ٢. الأعضاء =================
 const MEMF = { sec: 'all', q: '' };
@@ -77,20 +54,13 @@ SCREENS.members = function (root) {
     SCREENS.members(root);
     const el = $('#mq'); el.focus(); el.setSelectionRange(el.value.length, el.value.length);
   };
-  $$('[data-f]', root).forEach((b) => (b.onclick = () => {
-    MEMF.sec = b.dataset.f;
-    MEMF.q = '';
-    Ctx.set(b.dataset.f, { route: false });
-    Router.set({ sector: b.dataset.f === 'all' ? '' : b.dataset.f });
-    SCREENS.members(root);
-  }));
+  $$('[data-f]', root).forEach((b) => (b.onclick = () => { MEMF.sec = b.dataset.f; MEMF.q = ''; SCREENS.members(root); }));
   $$('[data-m]', root).forEach((b) => (b.onclick = () => openMember(b.dataset.m, canSeePrivate)));
 };
 
 function openMember(id, canSeePrivate) {
   const m = DB.members.find((x) => x.id === id);
   if (!m) return;
-  if (window.Router && !routing) Router.set({ id: id });
   const rows = [
     ['القطاع', section(m.section).name],
     ['المرحلة', m.grade],

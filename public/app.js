@@ -13,7 +13,6 @@ const ar = (n) => String(n);
 
 let VIEW = { person: 'p0', admin: 'ad3' }; // الصلاحية اللي بنشوف بيها
 let CUR = 'home';
-let routing = false; // بنطبّق مسار من الـ URL — مفيش داعي نكتبه تاني
 
 function toast(msg, kind = '') {
   const t = $('#toast');
@@ -41,7 +40,7 @@ function modal(title, sub, body, actions) {
   mask.onclick = (e) => { if (e.target === mask) closeModal(); };
   return mask;
 }
-function closeModal() { const m = $('#mask'); if (m) m.remove(); if (window.Router) Router.drop(['id']); }
+function closeModal() { const m = $('#mask'); if (m) m.remove(); }
 
 // ---------- الصلاحيات ----------
 function effective(personId, adminId) {
@@ -112,7 +111,6 @@ function headerFor(id) {
 
 function go(id) {
   CUR = id;
-  if (window.Router && !routing) Router.set({ tab: id, id: '' });
   setActionBar('');
   renderTabs();
   headerFor(id);
@@ -157,32 +155,9 @@ function openWho() {
 }
 
 // ---------- الإقلاع ----------
-// الطبقة 1: المسار هو اللي بيحدد الشاشة والفلتر، والرجوع/التقدّم بيشتغلوا من الـ URL.
-function applyRoute(state) {
-  const st = state || Router.parse();
-  routing = true;
-  try {
-    const tab = st.tab || 'home';
-    if (st.sector) {
-      Ctx.set(st.sector, { route: false });
-      if (window.MEMF) MEMF.sec = st.sector;
-    } else {
-      if (window.MEMF) MEMF.sec = Ctx.get();
-    }
-    go(tab);
-    if (st.id && typeof openMember === 'function') {
-      const m = (DB.members || []).find((x) => x.id === st.id);
-      if (m) openMember(st.id, viewerLevels().people === 'free');
-    }
-  } finally {
-    routing = false;
-  }
-}
-
 window.addEventListener('DOMContentLoaded', () => {
   $('#back').onclick = () => go('more');
   $('#who').onclick = openWho;
   $('#abLogo').onclick = () => go('home');
-  Router.onChange(applyRoute);
-  applyRoute();
+  go('home');
 });
