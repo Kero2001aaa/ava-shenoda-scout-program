@@ -2088,6 +2088,9 @@ var index_default = {
       }
       return new Response(publicMapHtml({ nodes: nodesP, edges: edgesP, chains: chainsP }), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     }
+    if (p === "/api/store" || p === "/api/att/chain" || p === "/api/fees" || p === "/api/structure" || p === "/api/audit" || p === "/api/export/members") {
+      return json({ error: "الشاشة دي لسه بتقرا من جداول قاعدة البيانات القديمة اللي مش موجودة في النظام الجديد، فمش بنعرض قايمة فاضية شكلها بيانات حقيقية. بتنقل في الدفعة اللي بعدها.", code: "not_moved_yet" }, 503);
+    }
     if (p === "/api/positions") {
       return json({ error: "المناصب مكانها القديم (جدول rel_position) ومكنتش متحفظة في النسخة اللي اتنقلت، فمفيش ولا منصب في النظام الجديد. مش بنعرض شاشة فاضية عشان متبقاش شكلها بيانات حقيقية — لو عندك قايمة المناصب في شيت أو صورة، تتبني من الأول.", code: "no_position_data" }, 503);
     }
@@ -2396,8 +2399,9 @@ var index_default = {
         return json(d);
       }
       if (p === "/api/health") {
-        const c = await env.DB.prepare("SELECT COUNT(*) AS n FROM members").first();
-        return json({ ok: true, members: c ? c.n : 0, ts: (/* @__PURE__ */ new Date()).toISOString() });
+        let hDoc = null;
+        try { hDoc = await docLoad(env); } catch (e) { hDoc = null; }
+        return json({ ok: !!hDoc, members: hDoc ? hDoc.members.length : 0, src: "kv-doc", at: hDoc ? hDoc.updated_at : "", ts: (/* @__PURE__ */ new Date()).toISOString() });
       }
       if (p === "/api/summary") {
         const rows = await env.DB.prepare(
