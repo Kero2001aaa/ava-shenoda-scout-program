@@ -3610,7 +3610,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   const INIT = String(location.hash || '');
   let ready = false;
   const parse = function (h) {
-    const x = String(h || '').replace(/^#\/?/, '');
+    const x = String(h || '').replace(/^#\/?/, '').split('?')[0];
     const p = x.split('/');
     return { s: p[0] || '', t: p[1] || '' };
   };
@@ -4201,4 +4201,87 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       { label: 'إلغاء', cls: 'btn ghost' },
     ]);
   };
+})();
+
+/* ===== خطوة ٣٤: الطبقة ١ — بارامترات إضافية في الـ URL (قطاع / فرد / إيصال / تاريخ) =====
+   الراوتر اللي فوق بيعرف الشاشة والتاب الفرعي بس. الطبقة دي بتضيف بارامترات على نفس
+   الـ hash من غير ما تغيّر شكله:  #/members?sec=s1&id=k123  — ومفيش أي أثر لو مفيش بارامترات. */
+(function () {
+  if (window.__routeLayer) return;
+  window.__routeLayer = true;
+
+  function parseQS() {
+    const raw = String(location.hash || '');
+    const i = raw.indexOf('?');
+    if (i < 0) return {};
+    const out = {};
+    raw.slice(i + 1).split('&').forEach(function (kv) {
+      if (!kv) return;
+      const j = kv.indexOf('=');
+      const k = decodeURIComponent(j < 0 ? kv : kv.slice(0, j));
+      const v = j < 0 ? '' : decodeURIComponent(kv.slice(j + 1).replace(/\+/g, ' '));
+      if (k) out[k] = v;
+    });
+    return out;
+  }
+
+  function baseHash() {
+    const raw = String(location.hash || '').replace(/^#\/?/, '');
+    const i = raw.indexOf('?');
+    return i < 0 ? raw : raw.slice(0, i);
+  }
+
+  function buildQS(params) {
+    const keys = Object.keys(params).filter(function (k) { return params[k] !== '' && params[k] != null; });
+    if (!keys.length) return '';
+    return '?' + keys.map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
+  }
+
+  function apply() {
+    const p = parseQS();
+    if (p.sec) {
+      window.SEC_FILTER = p.sec;
+      try { if (window.CAMP) CAMP.sec = p.sec; } catch (e) {}
+      try { if (window.EVS) EVS.sec = p.sec; } catch (e) {}
+      try { window.dispatchEvent(new CustomEvent('route:sector', { detail: { sector: p.sec } })); } catch (e) {}
+    }
+    if (p.id && typeof window.openMember === 'function') {
+      try { window.openMember(p.id); } catch (e) {}
+    }
+    if (p.highlight) {
+      try {
+        const el = document.getElementById(p.highlight) || document.querySelector('[data-k="' + p.highlight + '"]');
+        if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+      } catch (e) {}
+    }
+  }
+
+  window.Route = {
+    params: parseQS,
+    get: function (k) { return parseQS()[k] || ''; },
+    apply: apply,
+    link: function (patch) {
+      const next = Object.assign({}, parseQS(), patch || {});
+      Object.keys(next).forEach(function (k) { if (next[k] === '' || next[k] == null) delete next[k]; });
+      return '#/' + baseHash() + buildQS(next);
+    },
+    set: function (patch, opts) {
+      const next = Object.assign({}, parseQS(), patch || {});
+      Object.keys(next).forEach(function (k) { if (next[k] === '' || next[k] == null) delete next[k]; });
+      const want = '#/' + baseHash() + buildQS(next);
+      if (String(location.hash || '') === want) { apply(); return; }
+      window.__hashWrite = true;
+      if (opts && opts.replace) history.replaceState(null, '', want);
+      else location.hash = want;
+    },
+    clear: function () { window.Route.set({ sec: '', id: '', receipt: '', date: '', highlight: '' }); },
+  };
+
+  window.addEventListener('hashchange', apply);
+  let tries = 0;
+  const iv = setInterval(function () {
+    tries++;
+    if (typeof window.go === 'function') { clearInterval(iv); apply(); }
+    else if (tries > 100) clearInterval(iv);
+  }, 200);
 })();
