@@ -6,6 +6,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import worker from './src/index.js';
+import crypto from 'node:crypto';
+import { zipStore, walk } from './src/archive.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, 'public');
@@ -201,11 +203,176 @@ function envFor() {
   };
 }
 
+
+/* ---------------- الأرشيف الكامل (ZIP) ----------------
+   لينك موقّع صالح ٢٤ ساعة، بيشتغل من غير تسجيل دخول عشان يتفتح من واتساب على الموبايل.
+   التوقيع بمفتاح مشتق من هاش كلمة سر الأدمن في المخزن، والهاش نفسه مش بيتحط في الأرشيف. */
+const ARCHIVE_TTL_MS = 24 * 60 * 60 * 1000;
+async function archiveSecret() {
+  const v = await kvGet('auth:pass');
+  return v || '';
+}
+function archiveSig(secret, exp) {
+  return crypto.createHmac('sha256', secret).update('archive:' + exp).digest('hex').slice(0, 40);
+}
+function csvCell(v) {
+  const t = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+}
+function toCsv(rows) {
+  if (!Array.isArray(rows) || !rows.length) return '';
+  const cols = [];
+  rows.forEach((r) => Object.keys(r || {}).forEach((k) => { if (cols.indexOf(k) < 0) cols.push(k); }));
+  const head = cols.map(csvCell).join(',');
+  const body = rows.map((r) => cols.map((c) => csvCell(r ? r[c] : '')).join(',')).join('\n');
+  return head + '\n' + body + '\n';
+}
+function htmlToMd(html) {
+  let t = String(html || '');
+  t = t.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<style[\s\S]*?<\/style>/gi, '');
+  t = t.replace(/<h1[^>]*>/gi, '\n# ').replace(/<h2[^>]*>/gi, '\n## ').replace(/<h3[^>]*>/gi, '\n### ');
+  t = t.replace(/<\/(h1|h2|h3|p|div|section|tr|li)>/gi, '\n');
+  t = t.replace(/<li[^>]*>/gi, '- ').replace(/<br\s*\/?>/gi, '\n');
+  t = t.replace(/<[^>]+>/g, '');
+  t = t.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+  return t.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+}
+const SENSITIVE_KEY = /session|token|secret|auth|pass|otp|code/i;
+async function buildArchive() {
+  const files = [];
+  const push = (name, data) => files.push({ name: 'scout-app/' + name, data });
+  const SKIP = ['node_modules', '.git', 'archive', 'build', '.render', 'tmp', '.cache'];
+  const srcFiles = await walk(HERE, '', [], SKIP);
+  for (const rel of srcFiles) {
+    if (/\.(bundle|pdf)$/i.test(rel)) continue;
+    try { push(rel, await fsp.readFile(path.join(HERE, rel))); } catch {}
+  }
+  const docRaw = await kvGet('db_v1');
+  let doc = {};
+  try { doc = JSON.parse(docRaw || '{}'); } catch {}
+  push('data/document.json', JSON.stringify(doc, null, 1));
+  const list = await kvList();
+  const kvNames = (list.keys || []).map((k) => k.name);
+  for (const k of kvNames) {
+    if (SENSITIVE_KEY.test(k)) continue;
+    try { push('data/kv/' + k.replace(/[^\w.\-:]/g, '_') + '.json', await kvGet(k)); } catch {}
+  }
+  const kvJson = async (k, d) => { try { return JSON.parse((await kvGet(k)) || 'null') ?? d; } catch { return d; } };
+  const members = Array.isArray(doc.members) ? doc.members : [];
+  const payments = Array.isArray(doc.payments) ? doc.payments : [];
+  if (members.length) push('data/csv/members.csv', toCsv(members));
+  if (payments.length) push('data/csv/payments.csv', toCsv(payments));
+  Object.keys(doc).forEach((k) => {
+    if (k === 'members' || k === 'payments') return;
+    if (Array.isArray(doc[k]) && doc[k].length && typeof doc[k][0] === 'object') push('data/csv/' + k + '.csv', toCsv(doc[k]));
+  });
+  const accounts = await kvJson('accounts', []);
+  if (Array.isArray(accounts) && accounts.length) {
+    push('data/csv/accounts.csv', toCsv(accounts.map((a) => ({
+      id: a.id, user: a.user, name: a.name, roleId: a.roleId, status: a.status, active: a.active,
+      sector: a.sector, stage: a.stage, phone: a.phone, nid: a.nid, created: a.created, source: a.source,
+      approver: a.approver, phone_verified: !!a.phone_verified,
+    }))));
+  }
+  const approvers = await kvJson('approvers', []);
+  if (Array.isArray(approvers) && approvers.length) push('data/csv/approvers.csv', toCsv(approvers));
+  const log = await kvJson('log', null);
+  if (Array.isArray(log) && log.length) push('data/csv/change-log.csv', toCsv(log));
+  else if (Array.isArray(doc.log) && doc.log.length) push('data/csv/change-log.csv', toCsv(doc.log));
+  try {
+    const refRes = await worker.fetch(new Request('https://local/reference'), envFor(), {});
+    const refHtml = await refRes.text();
+    push('reference/reference.html', refHtml);
+    push('reference/reference.md', htmlToMd(refHtml));
+  } catch {}
+  try {
+    const shots = await walk(path.join(HERE, 'archive', 'shots'));
+    for (const rel of shots) push('screenshots/' + rel, await fsp.readFile(path.join(HERE, 'archive', 'shots', rel)));
+  } catch {}
+  const readme = `# أرشيف برنامج مجموعة أڤا شنودة
+
+الأرشيف ده فيه كل حاجة عن البرنامج: الكود، والبيانات، والمرجع، وصور الشاشات.
+
+## الفولدرات
+- \`server.js\` — السيرفر بتاع Render (Node). بيقرا المستند من Postgres/Neon وبيقدّم الشاشات والـAPI.
+- \`src/\` — كود البرنامج: \`index.js\` فيه كل الراوتس والشاشات، و\`archive.js\` بيبني أرشيف ZIP من غير مكتبات.
+- \`public/\` — ملفات الواجهة اللي المتصفح بيحمّلها (index.html, app-live.js, layers-app.js, screens2.js, style.css ...).
+- \`data/document.json\` — المستند الكامل زي ما هو مخزّن (الأعضاء، المدفوعات، الإعدادات ...).
+- \`data/kv/\` — كل مفتاح في المخزن كملف JSON لوحده (من غير أي مفاتيح فيها جلسات أو كلمات سر أو توكنات).
+- \`data/csv/\` — جداول CSV جاهزة تفتح في Excel: الأعضاء، المدفوعات، الحسابات، مسؤولو الموافقات، سجل التعديلات.
+- \`reference/reference.html\` — صفحة المرجع زي ما بتظهر في البرنامج.
+- \`reference/reference.md\` — نفس المرجع نص Markdown.
+- \`screenshots/\` — صور شاشات البرنامج.
+- \`docs/\` و\`templates/\` — أوراق العمل والقوالب المستخدمة في التصدير.
+
+## التشغيل
+1. \`npm install\` (محتاج Node 20 أو أحدث).
+2. حط متغير البيئة \`DATABASE_URL\` لو هتشتغل على Postgres، أو سيبها فاضية وهتشتغل في الذاكرة للتجربة.
+3. \`npm start\` وبعدين افتح \`http://localhost:10000\`.
+
+## ملاحظة
+الأرشيف مفيهوش أي كلمات سر ولا توكنات ولا جلسات. اللي فيه بيانات المجموعة نفسها، فخليه في مكان آمن.
+`;
+  push('README.md', readme);
+  return { files, kvNames, doc };
+}
+async function handleArchive(req, res, url) {
+  const u = new URL(url);
+  if (u.pathname === '/api/archive/link') {
+    const meRes = await worker.fetch(new Request('https://local/api/me', { headers: { cookie: req.headers.cookie || '' } }), envFor(), {});
+    const me = meRes.ok ? await meRes.json().catch(() => null) : null;
+    if (!me || me.kind !== 'master') {
+      res.statusCode = 403;
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ error: 'للأدمن بس' }));
+      return;
+    }
+    const secret = await archiveSecret();
+    if (!secret) {
+      res.statusCode = 400;
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      res.end(JSON.stringify({ error: 'مفيش كلمة سر أدمن متسجلة — ظبطها الأول' }));
+      return;
+    }
+    const exp = Date.now() + ARCHIVE_TTL_MS;
+    const host = req.headers.host || 'localhost';
+    const link = 'https://' + host + '/api/archive?t=' + exp + '.' + archiveSig(secret, exp);
+    res.statusCode = 200;
+    res.setHeader('content-type', 'application/json; charset=utf-8');
+    res.setHeader('cache-control', 'no-store');
+    res.end(JSON.stringify({ ok: true, url: link, expires_at: new Date(exp).toISOString() }));
+    return;
+  }
+  const t = u.searchParams.get('t') || '';
+  const [expS, sig] = t.split('.');
+  const exp = Number(expS);
+  const secret = await archiveSecret();
+  if (!secret || !exp || !sig || Date.now() > exp || archiveSig(secret, exp) !== sig) {
+    res.statusCode = 403;
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.end('<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><body style="font-family:system-ui;padding:24px">اللينك مش صالح أو انتهت مدته (٢٤ ساعة). اطلب لينك جديد من البرنامج.</body></html>');
+    return;
+  }
+  const { files } = await buildArchive();
+  const zip = zipStore(files);
+  const day = new Date().toISOString().slice(0, 10);
+  res.statusCode = 200;
+  res.setHeader('content-type', 'application/zip');
+  res.setHeader('content-disposition', 'attachment; filename="scout-app-' + day + '.zip"');
+  res.setHeader('content-length', String(zip.length));
+  res.setHeader('cache-control', 'no-store');
+  res.end(zip);
+}
+
 const server = http.createServer(async (req, res) => {
   const started = Date.now();
   try {
     const host = req.headers.host || 'localhost';
     const url = 'https://' + host + (req.url || '/');
+    if ((req.url || '').startsWith('/api/archive')) {
+      await handleArchive(req, res, url);
+      return;
+    }
     let body;
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       const chunks = [];
