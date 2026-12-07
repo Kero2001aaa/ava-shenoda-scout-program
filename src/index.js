@@ -433,7 +433,6 @@ a{color:#1c2f6b;font-size:13px}</style></head>
 <label>التليفون</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">
 <label>تاريخ الميلاد</label>
 <div class="row3"><select id="bd"></select><select id="bm"></select><select id="by"></select></div>
-<label>الدور المطلوب</label><select id="role"><option value="">اختار الدور</option></select>
 <label>القطاع</label><select id="sector"><option value="">اختار القطاع</option></select>
 <label>المرحلة الدراسية (المنتهية)</label><select id="stage" disabled><option value="">اختار القطاع الأول</option></select>
 <label>ملاحظات (اختياري)</label><textarea id="note" rows="2" placeholder="أي حاجة تحب تقولها"></textarea>
@@ -465,20 +464,19 @@ function fill(sel,items){sel.innerHTML='';items.forEach(function(v){var o=docume
 })();
 var FULL=['أولى ابتدائي','ثانية ابتدائي','ثالثة ابتدائي','رابعة ابتدائي','خامسة ابتدائي','سادسة ابتدائي','أولى اعدادي','ثانية اعدادي','ثالثة اعدادي','أولى ثانوي','ثانية ثانوي','ثالثة ثانوي','أولى جامعي','ثانية جامعي','ثالثة جامعي','رابعة جامعي','آخر سنة جامعية'];
 function stageList(sec){
-  var out=(LADDER[sec]||FULL).slice();
-  if(out.indexOf(GRAD)<0)out.push(GRAD);
+  // المراحل بتيجي من البيانات الحقيقية بس — مفيش اختراع مراحل لقطاع مالوش بيانات
+  var out=((STAGES_BY_SECTOR||{})[sec]||[]).slice();
+  if(out.length&&out.indexOf(GRAD)<0)out.push(GRAD);
   return out;
 }
 fetch('/api/sectors-public').then(function(r){return r.json();}).then(function(d){
   var sel=document.getElementById('sector');
   (d.sectors||[]).forEach(function(s){var o=document.createElement('option');o.value=s;o.textContent=s;sel.appendChild(o);});
   STAGES_BY_SECTOR=d.stagesBySector||{};
-  var rs=document.getElementById('role');
-  (d.roles||[]).forEach(function(r){var o=document.createElement('option');o.value=r;o.textContent=r;rs.appendChild(o);});
   sel.onchange=function(){
     var st=document.getElementById('stage');
     var list=stageList(sel.value);
-    if(!sel.value){st.innerHTML='<option value="">اختار القطاع الأول</option>';st.disabled=true;return;}
+    if(!sel.value||!list.length){st.innerHTML='<option value="">اختار القطاع الأول</option>';st.disabled=true;return;}
     fill(st,['اختار المرحلة'].concat(list));st.disabled=false;
   };
 }).catch(function(){});
@@ -490,7 +488,7 @@ document.getElementById('go').onclick=async function(){
   var birth=by+'-'+('0'+mi).slice(-2)+'-'+('0'+bd).slice(-2);
   var stageEl=document.getElementById('stage');
   var b={name:document.getElementById('name').value,nid:document.getElementById('nid').value,phone:document.getElementById('phone').value,
-         birth:birth,role:document.getElementById('role').value,sector:document.getElementById('sector').value,
+         birth:birth,sector:document.getElementById('sector').value,
          stage:stageEl.value,note:document.getElementById('note').value};
   var r=await fetch('/api/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
   var j={}; try{j=await r.json();}catch(x){}
@@ -688,7 +686,9 @@ var index_default = {
       ["مساعد قائد", "قائد"].forEach((extraRole) => {
         if (roles.indexOf(extraRole) < 0) roles.push(extraRole);
       });
-      return json({ sectors: secs, stagesBySector, roles });
+      const SECTOR_ORDER = ["براعم", "أشبال", "زهرات", "كشافة", "مرشدات", "متقدم", "رائدات", "جوالة", "مساعدين قادة", "قادة"];
+      const extra = secs.filter((x) => SECTOR_ORDER.indexOf(x) < 0).sort();
+      return json({ sectors: SECTOR_ORDER.concat(extra), sectorOrder: SECTOR_ORDER, stagesBySector, roles });
     }
     if (p === "/api/signup" && req.method === "POST") {
       const b = await req.json().catch(() => ({}));
@@ -698,21 +698,11 @@ var index_default = {
       const birth = String(b.birth || "").trim().slice(0, 20);
       const sector = String(b.sector || "").trim().slice(0, 40);
       const stage = String(b.stage || "").trim().slice(0, 40);
-      const roleReqRaw = String(b.role || "").trim().slice(0, 40);
       const note = String(b.note || "").trim().slice(0, 200);
       if (!name || name.split(/\s+/).length < 2) return bad("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645\u0643 \u0628\u0627\u0644\u0643\u0627\u0645\u0644");
       if (nid.length !== 14) return bad("\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A \u0644\u0627\u0632\u0645 \u0661\u0664 \u0631\u0642\u0645");
       if (phone.length < 10) return bad("\u0631\u0642\u0645 \u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0645\u0634 \u0645\u0638\u0628\u0648\u0637");
       if (!/^\d{4}-\d{2}-\d{2}$/.test(birth)) return bad("\u0627\u062E\u062A\u0627\u0631 \u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0645\u064A\u0644\u0627\u062F \u0645\u0646 \u0627\u0644\u0642\u0648\u0627\u0626\u0645");
-      let roleReq = "";
-      try {
-        const stR = await kvJson(env, "settings", {});
-        const allowed = (Array.isArray(stR.roles) ? stR.roles : []).map((r) => String(r && r.name || "")).filter(Boolean);
-        ["\u0645\u0633\u0627\u0639\u062F \u0642\u0627\u0626\u062F", "\u0642\u0627\u0626\u062F"].forEach((x) => { if (allowed.indexOf(x) < 0) allowed.push(x); });
-        if (roleReqRaw && allowed.indexOf(roleReqRaw) >= 0) roleReq = roleReqRaw;
-      } catch (e) {
-        roleReq = "";
-      }
       const accounts = await kvJson(env, "accounts", []);
       if (accounts.some((a) => a.nid && a.nid === nid)) return bad("\u0641\u064A\u0647 \u062D\u0633\u0627\u0628 \u0645\u0642\u062F\u0645 \u0628\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A \u062F\u0647 \u0628\u0627\u0644\u0641\u0639\u0644");
       const st = await kvJson(env, "settings", {});
@@ -737,7 +727,6 @@ var index_default = {
         user,
         name,
         roleId: "",
-        roleReq,
         salt,
         hash,
         perms: {},
@@ -755,7 +744,6 @@ var index_default = {
       accounts.push(acc);
       await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
       await logEdit(env, { who: name, what: "\u0637\u0644\u0628 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F", target: user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "", after: acc.status });
-      if (roleReq) await logEdit(env, { who: name, what: "\u0637\u0644\u0628 \u062F\u0648\u0631 \u0641\u064A \u0627\u0644\u062A\u0633\u062C\u064A\u0644", target: user, field: "\u0627\u0644\u062F\u0648\u0631 \u0627\u0644\u0645\u0637\u0644\u0648\u0628", before: "", after: roleReq });
       return json({ ok: true, user, pass, status: acc.status, pending: !autoActive });
     }
     if (p === "/map" && req.method === "GET") {
