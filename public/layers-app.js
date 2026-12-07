@@ -628,40 +628,59 @@
       }).observe(page, { childList: true });
     }
   }
-  /* ---------------- مسؤولو الموافقات: قطاع + مرحلة ---------------- */
+  /* ---------------- مسؤولو الموافقات: أي حساب، ونطاق حر (قطاعات ومراحل) ---------------- */
   const prevSet2 = S.settings;
   S.settings = function (root) {
     if (typeof prevSet2 === 'function') prevSet2(root);
     setTimeout(async function () {
       const page = document.getElementById('page');
       if (!page || document.getElementById('apprCard')) return;
-      let d = null;
+      let d = null, stg = {};
       try { d = await fetch('/api/approvers', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }); } catch (e) { d = null; }
       if (!d || !d.approvers) return;
+      try { stg = await fetch('/api/settings', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (x) { return (x && x.settings) || {}; }); } catch (e) { stg = {}; }
       let secs = [];
-      try { const p2 = await fetch('/api/sectors-public').then(function (r) { return r.json(); }); secs = (p2.sectors || []); } catch (e) {}
+      try { const p2 = await fetch('/api/sectors-public').then(function (r) { return r.json(); }); secs = (p2.sectors || []); } catch (e) { secs = []; }
+      const accs = d.accounts || [];
+      const canEdit = d.can_edit !== false;
       const wrap = document.createElement('div');
       wrap.id = 'apprCard';
-      wrap.innerHTML = card('مسؤول الموافقات', 'مين بيراجع طلبات كل قطاع',
-        '<div class="hint">اكتب اسم المسؤول لكل قطاع. لو سبت المرحلة فاضية بيغطي القطاع كله، واللي مالوش مسؤول بيروح للإدارة.</div>' +
+      wrap.innerHTML = card('مسؤول الموافقات', 'أي حساب تقدر تخليه يراجع، ونطاقه انت اللي بتحدده',
+        '<div class="hint">اختار الحساب، وحدد القطاعات (أو كل القطاعات)، وتقدر تحدد مراحل معينة جوه القطاع. اللي مالوش مسؤول بيروح للإدارة، والتعديل بيتم في أي وقت.</div>' +
         d.approvers.map(function (a) {
-          return '<div class="v3"><div class="mhead"><b>' + esc(a.name) + '</b><span class="chip">' + esc(a.sector) + (a.stage ? ' · ' + esc(a.stage) : '') + '</span></div>' +
-            '<button class="btn ghost" data-apdel="' + esc(a.id) + '" style="margin-top:6px">شيل</button></div>';
+          return '<div class="v3"><div class="mhead"><b>' + esc(a.name) + '</b><span class="chip">' + esc(a.scope || '') + '</span></div>' +
+            '<div class="mrow-s">' + esc(a.user || '') + '</div>' +
+            (canEdit ? '<button class="btn ghost" data-apdel="' + esc(a.id) + '" style="margin-top:6px">شيل</button>' : '') + '</div>';
         }).join('') +
-        '<div class="v3"><div class="row" style="gap:6px;flex-wrap:wrap">' +
-        '<select class="in" id="apSec">' + secs.map(function (x) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('') + '</select>' +
-        '<input class="in" id="apStage" placeholder="المرحلة (اختياري)">' +
-        '<input class="in" id="apName" placeholder="اسم المسؤول">' +
-        '<button class="btn" id="apAdd">ضيف</button></div></div>');
+        (canEdit ? '<div class="v3"><div class="row" style="gap:6px;flex-wrap:wrap">' +
+          '<select class="in" id="apAcc">' + accs.map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.name || a.user) + ' — ' + esc(a.user) + '</option>'; }).join('') + '</select>' +
+          '</div>' +
+          '<div class="chips" style="margin-top:8px;flex-wrap:wrap" id="apSecs">' + secs.map(function (x) { return '<button class="chip" data-sec="' + esc(x) + '">' + esc(x) + '</button>'; }).join('') + '</div>' +
+          '<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">' +
+          '<label style="font-size:13px"><input type="checkbox" id="apAll" style="width:auto"> كل القطاعات والمراحل</label></div>' +
+          '<input class="in" id="apStages" placeholder="مراحل معينة (اختياري) — مثال: خامسة ابتدائي، سادسة ابتدائي" style="margin-top:8px">' +
+          '<button class="btn" id="apAdd" style="margin-top:8px">احفظ النطاق</button></div>' : '') +
+        '<div class="hint" style="margin-top:6px">تأكيد التليفون: الرقم اللي الكود بيتبعت عليه <code dir="ltr">' + esc(stg.wa_number || '201282468396') + '</code> — تقدر تغيّره من كارت واتساب تحت.</div>');
       page.appendChild(wrap);
+      if (!canEdit) return;
+      const picked = {};
+      wrap.querySelectorAll('[data-sec]').forEach(function (b) {
+        b.onclick = function () {
+          const v = b.dataset.sec;
+          if (picked[v]) { delete picked[v]; b.classList.remove('on'); } else { picked[v] = 1; b.classList.add('on'); }
+        };
+      });
       const postA = function (body) {
         return fetch('/api/approvers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
           .then(function (r) { return r.json(); });
       };
       const addBtn = document.getElementById('apAdd');
       if (addBtn) addBtn.onclick = async function () {
-        const gv = function (id) { const el = document.getElementById(id); return el ? el.value : ''; };
-        const j = await postA({ op: 'add', sector: gv('apSec'), stage: gv('apStage'), name: gv('apName') });
+        const accEl = document.getElementById('apAcc');
+        const stEl = document.getElementById('apStages');
+        const allEl = document.getElementById('apAll');
+        const stages = String(stEl ? stEl.value : '').split(/[,،]/).map(function (x) { return x.trim(); }).filter(Boolean);
+        const j = await postA({ op: 'add', account_id: accEl ? accEl.value : '', sectors: Object.keys(picked), stages: stages, all: !!(allEl && allEl.checked) });
         if (window.toast) window.toast(j && j.ok ? 'اتحفظ' : ('مش قادر: ' + ((j && j.error) || '')), j && j.ok ? 'ok' : 'bad');
         if (j && j.ok) { wrap.remove(); S.settings(root); }
       };
@@ -671,29 +690,8 @@
           if (j && j.ok) { wrap.remove(); S.settings(root); }
         };
       });
-      // كارت واتساب: الرقم اللي الأعضاء بيبعتوا عليه الكود + توكن الويب هوك
-      let st = {};
-      try { st = await fetch('/api/settings', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { st = {}; }
-      const stg = (st && st.settings) || {};
-      const wc = document.createElement('div');
-      wc.id = 'waCard';
-      wc.innerHTML = card('تأكيد التليفون على واتساب', 'الرقم اللي الكود بيتبعت عليه',
-        '<div class="hint">العضو بيشوف كود، وبيبعت الكود من واتساب رقمه على الرقم ده. لو الويب هوك متوصل، التليفون بيتوثّق لوحده؛ ولو مش متوصل، المسؤول بيوثّقه من شاشة الطلبات.</div>' +
-        '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">' +
-        '<input class="in" id="waNum" dir="ltr" placeholder="201xxxxxxxxx" value="' + esc(stg.wa_number || '') + '">' +
-        '<input class="in" id="waTok" dir="ltr" placeholder="توكن الويب هوك (اختياري)" value="' + esc(stg.wa_token || '') + '">' +
-        '<button class="btn" id="waSave">حفظ</button></div>' +
-        '<div class="hint" style="margin-top:6px">رابط الويب هوك: <code dir="ltr">/api/wa/inbound</code></div>');
-      page.appendChild(wc);
-      const ws = document.getElementById('waSave');
-      if (ws) ws.onclick = async function () {
-        const gv = function (id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
-        const r = await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'set', patch: { wa_number: gv('waNum'), wa_token: gv('waTok') } }) }).then(function (x) { return x.json(); });
-        if (window.toast) window.toast(r && r.ok ? 'اتحفظ' : 'مش قادر', r && r.ok ? 'ok' : 'bad');
-      };
     }, 400);
   };
-
   /* ---------------- كارت طلبات الموافقة: بيظهر لأي مسؤول عنده طلبات في نطاقه ---------------- */
   (function () {
     let timer = null, busy = false, lastAt = 0;

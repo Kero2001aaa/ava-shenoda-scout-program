@@ -219,16 +219,37 @@ function waInbound(body) {
   return { from, text, code };
 }
 // ===== مسؤول الموافقات لكل قطاع/مرحلة =====
+function coversScope(x, sector, stage) {
+  const sec = String(sector || "").trim();
+  const stg = String(stage || "").trim();
+  if (!x) return false;
+  if (x.all) return true;
+  if (Array.isArray(x.sectors)) {
+    if (!x.sectors.length) return false;
+    if (x.sectors.map(String).indexOf(sec) < 0) return false;
+    const stgs = Array.isArray(x.stages) ? x.stages.map(String).filter(Boolean) : [];
+    return !stgs.length || stgs.indexOf(stg) >= 0;
+  }
+  if (String(x.sector || "").trim() === sec && String(x.name || "").trim()) {
+    return !String(x.stage || "").trim() || String(x.stage || "").trim() === stg;
+  }
+  return false;
+}
+function scopeText(x) {
+  if (!x) return "";
+  if (x.all) return "كل القطاعات والمراحل";
+  if (Array.isArray(x.sectors)) {
+    const st = Array.isArray(x.stages) ? x.stages.filter(Boolean) : [];
+    return (x.sectors.length ? x.sectors.join(" ، ") : "مفيش قطاع") + (st.length ? " · " + st.join(" ، ") : "");
+  }
+  return String(x.sector || "") + (x.stage ? " · " + x.stage : "");
+}
 async function approverFor(env, sector, stage) {
-  var list = [];
+  let list = [];
   try { list = await kvJson(env, "approvers", []); } catch (e) { list = []; }
-  var sec = String(sector || "").trim();
-  var stg = String(stage || "").trim();
-  var exact = list.find((x) => String(x.sector || "").trim() === sec && String(x.stage || "").trim() === stg && String(x.name || "").trim());
-  if (exact) return { name: String(exact.name).trim().slice(0, 60), scope: "sector_stage", sector: sec, stage: stg };
-  var bySec = list.find((x) => String(x.sector || "").trim() === sec && !String(x.stage || "").trim() && String(x.name || "").trim());
-  if (bySec) return { name: String(bySec.name).trim().slice(0, 60), scope: "sector", sector: sec, stage: "" };
-  return { name: "الإدارة", scope: "fallback", sector: sec, stage: stg };
+  const hit = (list || []).find((x) => String(x.name || "").trim() && coversScope(x, sector, stage));
+  if (hit) return { name: String(hit.name).trim().slice(0, 60), scope: hit.all ? "all" : "scoped", sector: String(sector || ""), stage: String(stage || "") };
+  return { name: "الإدارة", scope: "fallback", sector: String(sector || ""), stage: String(stage || "") };
 }
 function authPage(title, inner) {
   return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">' +
@@ -2331,22 +2352,35 @@ var index_default = {
       const sessV = await getSession(req, env);
       if (!sessV) return json({ error: "محتاج تسجيل دخول" }, 401);
       const listV = await kvJson(env, "approvers", []);
-      if (req.method === "GET") return json({ approvers: listV.map((x) => ({ id: x.id, sector: x.sector || "", stage: x.stage || "", name: x.name || "", note: x.note || "" })), src: "kv-doc" });
       const canV = sessV.kind === "master" || (sessV.perms || {}).edit === "edit";
+      if (req.method === "GET") {
+        const accsV = canV ? await kvJson(env, "accounts", []) : [];
+        return json({
+          approvers: listV.map((x) => ({ id: x.id, account_id: x.account_id || "", user: x.user || "", name: x.name || "", sectors: Array.isArray(x.sectors) ? x.sectors : (x.sector ? [x.sector] : []), stages: Array.isArray(x.stages) ? x.stages : (x.stage ? [x.stage] : []), all: !!x.all, scope: scopeText(x), note: x.note || "" })),
+          accounts: accsV.map((a) => ({ id: a.id, name: a.name || "", user: a.user || "", status: a.status || "active" })),
+          can_edit: canV,
+          src: "kv-doc"
+        });
+      }
       if (!canV) return json({ error: "ممنوع — المسؤولين بيتعدلوا من الأدمن" }, 403);
       const bV = await req.json().catch(() => ({}));
       const opV = String(bV.op || "");
       if (opV === "add") {
-        const secV = String(bV.sector || "").trim().slice(0, 40);
-        const stgV = String(bV.stage || "").trim().slice(0, 40);
-        const nmV = String(bV.name || "").trim().slice(0, 60);
-        if (!secV || !nmV) return bad("محتاج القطاع واسم المسؤول", 400);
-        const exV = listV.find((x) => String(x.sector || "") === secV && String(x.stage || "") === stgV);
-        const beforeV = exV ? exV.name : "";
-        if (exV) { exV.name = nmV; exV.note = String(bV.note || "").slice(0, 120); }
-        else listV.push({ id: "a" + Date.now(), sector: secV, stage: stgV, name: nmV, note: String(bV.note || "").slice(0, 120) });
+        const accId = String(bV.account_id || "").trim();
+        const secs = Array.isArray(bV.sectors) ? bV.sectors.map((x) => String(x).trim().slice(0, 40)).filter(Boolean) : [];
+        const stgs = Array.isArray(bV.stages) ? bV.stages.map((x) => String(x).trim().slice(0, 40)).filter(Boolean) : [];
+        const allV = !!bV.all;
+        if (!accId) return bad("اختار الحساب اللي هيراجع", 400);
+        if (!allV && !secs.length) return bad("اختار قطاع أو كل القطاعات", 400);
+        const accsA = await kvJson(env, "accounts", []);
+        const accA = accsA.find((a) => a.id === accId);
+        if (!accA) return bad("الحساب مش موجود", 404);
+        const iA = listV.findIndex((x) => x.account_id === accId);
+        const before = iA >= 0 ? scopeText(listV[iA]) : "";
+        const row = { id: iA >= 0 ? listV[iA].id : "a" + Date.now(), account_id: accId, user: accA.user || "", name: accA.name || accA.user || "", sectors: allV ? [] : secs, stages: allV ? [] : stgs, all: allV, note: String(bV.note || "").slice(0, 120) };
+        if (iA >= 0) listV[iA] = row; else listV.push(row);
         await env.SCOUT_KV.put("approvers", JSON.stringify(listV));
-        await logEdit(env, { who: sessV.name || sessV.user || "", what: "مسؤول موافقات", target: secV + (stgV ? " · " + stgV : ""), field: "الاسم", before: beforeV, after: nmV });
+        await logEdit(env, { who: sessV.name || sessV.user || "", what: "مسؤول موافقات", target: row.name, field: "النطاق", before, after: scopeText(row) });
         return json({ ok: true, approvers: listV });
       }
       if (opV === "del") {
@@ -2364,18 +2398,18 @@ var index_default = {
       const accsP = await kvJson(env, "accounts", []);
       const listP = await kvJson(env, "approvers", []);
       const masterP = sessP.kind === "master";
-      const mineP = listP.filter((x) => String(x.name || "").trim() && (x.name === sessP.name || x.name === sessP.user));
+      const mineP = listP.filter((x) => (x.account_id && x.account_id === sessP.uid) || (!x.account_id && String(x.name || "").trim() && (x.name === sessP.name || x.name === sessP.user)));
       const coversP = (acc) => {
         if (masterP) return true;
-        return mineP.some((x) => String(x.sector || "") === String(acc.sector || "") && (!String(x.stage || "") || String(x.stage || "") === String(acc.stage || "")));
+        return mineP.some((x) => coversScope(x, acc.sector, acc.stage));
       };
       const pendP = accsP.filter((a) => String(a.status || "") === "pending" && coversP(a));
-      const reqsP = (await kvJson(env, "pass_requests", [])).filter((r) => !r.done && (masterP || mineP.some((x) => String(x.sector || "") === String(r.sector || ""))));
+      const reqsP = (await kvJson(env, "pass_requests", [])).filter((r) => !r.done && (masterP || mineP.some((x) => coversScope(x, r.sector, r.stage))));
       if (req.method === "GET") {
         return json({
           pending: pendP.map((a) => ({ id: a.id, name: a.name || "", sector: a.sector || "", stage: a.stage || "", user: a.user || "", created: a.created || "", note: a.note || "", approver: a.approver || "", phone: a.phone || "", phone_verified: !!a.phone_verified })),
           resets: reqsP.map((r) => ({ id: r.id, user: r.user, name: r.name || "", sector: r.sector || "", ts: r.ts })),
-          me: { name: sessP.name || sessP.user || "", master: masterP, scope: masterP ? "الكل" : mineP.map((x) => String(x.sector || "") + (x.stage ? " · " + x.stage : "")).join(" ، ") }
+          me: { name: sessP.name || sessP.user || "", master: masterP, scope: masterP ? "الكل" : mineP.map((x) => scopeText(x)).join(" ، ") }
         });
       }
       const bP = await req.json().catch(() => ({}));
@@ -2408,7 +2442,7 @@ var index_default = {
         const allP = await kvJson(env, "pass_requests", []);
         const tP = allP.find((x) => x.id === String(bP.id || ""));
         if (!tP) return bad("الطلب مش موجود", 404);
-        if (!masterP && !mineP.some((x) => String(x.sector || "") === String(tP.sector || ""))) return json({ error: "ممنوع" }, 403);
+        if (!masterP && !mineP.some((x) => coversScope(x, tP.sector, tP.stage))) return json({ error: "ممنوع" }, 403);
         tP.done = true;
         tP.done_at = (new Date()).toISOString();
         await env.SCOUT_KV.put("pass_requests", JSON.stringify(allP));
