@@ -209,8 +209,12 @@ function envFor() {
    التوقيع بمفتاح مشتق من هاش كلمة سر الأدمن في المخزن، والهاش نفسه مش بيتحط في الأرشيف. */
 const ARCHIVE_TTL_MS = 24 * 60 * 60 * 1000;
 async function archiveSecret() {
-  const v = await kvGet('auth:pass');
-  return v || '';
+  let v = await kvGet('archive_secret');
+  if (!v) {
+    v = crypto.randomBytes(24).toString('hex');
+    await kvPut('archive_secret', v);
+  }
+  return v;
 }
 function archiveSig(secret, exp) {
   return crypto.createHmac('sha256', secret).update('archive:' + exp).digest('hex').slice(0, 40);
@@ -255,6 +259,7 @@ async function buildArchive() {
   const kvNames = (list.keys || []).map((k) => k.name);
   for (const k of kvNames) {
     if (SENSITIVE_KEY.test(k)) continue;
+    if (k.startsWith('backup')) continue;
     try { push('data/kv/' + k.replace(/[^\w.\-:]/g, '_') + '.json', await kvGet(k)); } catch {}
   }
   const kvJson = async (k, d) => { try { return JSON.parse((await kvGet(k)) || 'null') ?? d; } catch { return d; } };
