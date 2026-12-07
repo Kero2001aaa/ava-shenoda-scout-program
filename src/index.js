@@ -1582,6 +1582,16 @@ async function docRoute(p, req, env, sess, u) {
     }
     return bad("عملية غير معروفة");
   }
+  if (p === "/api/family") {
+    const doc = await docLoad(env);
+    const idF = Number(u.searchParams.get("id") || 0);
+    const keyF = String(u.searchParams.get("key") || "").trim();
+    const m = idF ? doc.members.find((x) => x.id === idF) : keyF ? doc.members.find((x) => x.k === keyF) : null;
+    if (!m) return bad("محتاج رقم الفرد");
+    const sibName = String(m.sib_name || m.sibn || "").trim();
+    const sibs = doc.members.filter((x) => x.id !== m.id && ((sibName && x.name === sibName) || (m.sib && x.k === m.sib))).map((x) => ({ id: x.id, name: x.name, sector: x.sector, roster_no: x.roster_no }));
+    return json({ member: { id: m.id, name: m.name, sector: m.sector, roster_no: m.roster_no, sib_name: sibName }, sibs, src: "kv-doc" });
+  }
   if (p === "/api/money") {
     if (!money && !paid) return json({ error: "ممنوع — مالكش صلاحية" }, 403);
     const doc = await docLoad(env);
@@ -1857,6 +1867,9 @@ var index_default = {
         return new Response('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;background:#F7F9FD}svg{display:block}</style></head><body>' + svg + "</body></html>", { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       }
       return new Response(publicMapHtml({ nodes: nodesP, edges: edgesP, chains: chainsP }), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
+    }
+    if (p === "/api/alarms" || p === "/api/report" || p === "/api/campfin" || p === "/api/positions" || p === "/api/years/plan") {
+      return json({ error: "الشاشة دي لسه بتقرا من قاعدة البيانات القديمة اللي مش موجودة في النظام الجديد. مش بنعرض أرقام فاضية عشان متبقاش أرقام غلط — بتنقل دلوقتي.", code: "not_moved_yet" }, 503);
     }
     const sess = await getSession(req, env);
     MIR.actor = String(sess && sess.name || "app");
