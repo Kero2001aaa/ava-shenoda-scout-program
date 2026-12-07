@@ -674,6 +674,53 @@
     }, 400);
   };
 
+  /* ---------------- كارت طلبات الموافقة: بيظهر لأي مسؤول عنده طلبات في نطاقه ---------------- */
+  (function () {
+    let timer = null, busy = false, lastAt = 0;
+    const paint = async function (force) {
+      const page = document.getElementById('page');
+      if (!page || busy) return;
+      if (!force && Date.now() - lastAt < 2500) return;
+      busy = true; lastAt = Date.now();
+      let d = null;
+      try { const r = await fetch('/api/approvals', { cache: 'no-store' }); d = r.ok ? await r.json() : null; } catch (e) { d = null; }
+      busy = false;
+      const host = document.getElementById('approveHost');
+      if (!d) { if (host) host.remove(); return; }
+      const pend = d.pending || [], resets = d.resets || [];
+      const sig = JSON.stringify([pend.map(function (a) { return a.id; }), resets.map(function (r) { return r.id; })]);
+      if (!pend.length && !resets.length) { if (host) host.remove(); return; }
+      if (host && host.dataset.sig === sig) return;
+      const el = host || document.createElement('div');
+      el.id = 'approveHost';
+      el.dataset.sig = sig;
+      const rows = pend.map(function (a) {
+        return '<div class="v3"><div class="mhead"><b>' + esc(a.name) + '</b><span class="chip none">' + esc(a.sector || '') + ' · ' + esc(a.stage || '') + '</span></div>' +
+          '<div class="mrow-s">اسم المستخدم: ' + esc(a.user) + (a.note ? ' · ' + esc(a.note) : '') + '</div>' +
+          '<div class="row" style="gap:6px;margin-top:6px"><button class="btn" data-ok="' + esc(a.id) + '" style="flex:1">موافقة</button>' +
+          '<button class="btn ghost" data-no="' + esc(a.id) + '" style="flex:1">رفض</button></div></div>';
+      }).join('');
+      const rr = resets.map(function (x) {
+        return '<div class="v3"><div class="mhead"><b>' + esc(x.name || x.user) + '</b><span class="chip due">نسيت كلمة السر</span></div>' +
+          '<div class="mrow-s">' + esc(x.sector || '') + ' · ' + esc(String(x.ts || '').slice(0, 10)) + '</div>' +
+          '<button class="btn ghost" data-pd="' + esc(x.id) + '" style="margin-top:6px">تم</button></div>';
+      }).join('');
+      el.innerHTML = card('طلبات في انتظار موافقتك', '', rows + rr);
+      if (!host) page.insertBefore(el, page.firstChild);
+      const post = function (body) {
+        return fetch('/api/approvals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+          .then(function (r) { return r.json(); }).then(function (j) { if (window.toast) window.toast(j && j.ok ? 'اتعمل' : 'مش قادر', j && j.ok ? 'ok' : 'bad'); paint(true); });
+      };
+      el.querySelectorAll('[data-ok]').forEach(function (b) { b.onclick = function () { post({ op: 'approve', id: b.dataset.ok }); }; });
+      el.querySelectorAll('[data-no]').forEach(function (b) { b.onclick = function () { post({ op: 'reject', id: b.dataset.no }); }; });
+      el.querySelectorAll('[data-pd]').forEach(function (b) { b.onclick = function () { post({ op: 'passdone', id: b.dataset.pd }); }; });
+    };
+    const schedule = function () { clearTimeout(timer); timer = setTimeout(function () { paint(false); }, 600); };
+    const start = function () { paint(true); if (window.MutationObserver) new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true }); };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
+  })();
+
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();

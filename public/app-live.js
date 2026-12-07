@@ -414,41 +414,6 @@
       });
     }).catch(() => { host.innerHTML = ''; });
 
-    // ===== طلبات الموافقة: كل مسؤول بيشوف نطاقه بس =====
-    (function () {
-      const host2 = document.createElement('div');
-      host2.id = 'approveHost';
-      root.appendChild(host2);
-      const loadA = function () {
-        fetch('/api/approvals', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(drawA).catch(function () { host2.innerHTML = ''; });
-      };
-      const drawA = function (d) {
-        if (!d) { host2.innerHTML = ''; return; }
-        const pend = d.pending || [];
-        const resets = d.resets || [];
-        if (!pend.length && !resets.length) { host2.innerHTML = ''; return; }
-        const rows = pend.map(function (a) {
-          return '<div class="v3"><div class="mhead"><b>' + esc2(a.name) + '</b><span class="chip none">' + esc2(a.sector || '') + ' · ' + esc2(a.stage || '') + '</span></div>' +
-            '<div class="mrow-s">اسم المستخدم: ' + esc2(a.user) + (a.note ? ' · ' + esc2(a.note) : '') + '</div>' +
-            '<div class="row" style="gap:6px;margin-top:6px"><button class="btn" data-ok="' + a.id + '" style="flex:1">موافقة</button>' +
-            '<button class="btn ghost" data-no="' + a.id + '" style="flex:1">رفض</button></div></div>';
-        }).join('');
-        const rr = resets.map(function (r) {
-          return '<div class="v3"><div class="mhead"><b>' + esc2(r.name || r.user) + '</b><span class="chip due">نسيت كلمة السر</span></div>' +
-            '<div class="mrow-s">' + esc2(r.sector || '') + ' · ' + esc2(String(r.ts || '').slice(0, 10)) + '</div>' +
-            '<button class="btn ghost" data-pd="' + r.id + '" style="margin-top:6px">تم</button></div>';
-        }).join('');
-        host2.innerHTML = C('طلبات في انتظار موافقتك', rows + rr, (d.me && d.me.scope) || '');
-        const postA = function (body) {
-          return fetch('/api/approvals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-            .then(function (r) { return r.json(); });
-        };
-        host2.querySelectorAll('[data-ok]').forEach(function (b) { b.onclick = function () { postA({ op: 'approve', id: b.dataset.ok }).then(loadA); }; });
-        host2.querySelectorAll('[data-no]').forEach(function (b) { b.onclick = function () { postA({ op: 'reject', id: b.dataset.no }).then(loadA); }; });
-        host2.querySelectorAll('[data-pd]').forEach(function (b) { b.onclick = function () { postA({ op: 'passdone', id: b.dataset.pd }).then(loadA); }; });
-      };
-      loadA();
-    })();
   });
 
   // ===== ٨. استيراد وتصدير: تعريف محدد =====
