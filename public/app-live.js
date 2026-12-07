@@ -4285,3 +4285,58 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     else if (tries > 100) clearInterval(iv);
   }, 200);
 })();
+
+/* ===== خطوة ٣٥: الطبقة ٢ — كارت الفرد المجمّع (فلوس + معسكر + حضور + سجل + هيكل) ===== */
+(function () {
+  const S = (window.SCREENS = window.SCREENS || {});
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const n = (v) => Number(v || 0).toLocaleString('en-US');
+  const money = (v) => n(v) + ' ج.م';
+
+  const firstHash = (function () { try { return location.hash || ''; } catch (e) { return ''; } })();
+  const qp = function () {
+    const src = (location.hash && location.hash.indexOf('?') >= 0) ? location.hash : firstHash;
+    const out = {};
+    const i = String(src).indexOf('?');
+    if (i >= 0) {
+      String(src).slice(i + 1).split('&').forEach(function (kv) {
+        const j = kv.indexOf('=');
+        const k = decodeURIComponent(j < 0 ? kv : kv.slice(0, j));
+        const v = j < 0 ? '' : decodeURIComponent(kv.slice(j + 1));
+        if (k) out[k] = v;
+      });
+    }
+    return out;
+  };
+
+  S.card = function (root) {
+    const q = qp();
+    const key = q.key || (window.Route && Route.get('key')) || '';
+    const id = q.id || (window.Route && Route.get('id')) || '';
+    root.innerHTML = '<div class="card"><div class="empty">بيحمّل كارت الفرد…</div></div>';
+    const url = key ? '/api/card?key=' + encodeURIComponent(key) : '/api/card?id=' + encodeURIComponent(id);
+    fetch(url, { cache: 'no-store' }).then((r) => r.json()).then((d) => {
+      if (!d || !d.member) {
+        root.innerHTML = '<div class="card"><div class="empty">الفرد مش موجود</div></div>';
+        return;
+      }
+      const m = d.member;
+      const payRows = (d.pays || []).map((p) => '<div class="kv"><span>' + esc(p.receipt || '') + ' · ' + esc(String(p.ts || '').slice(0, 10)) + '</span><b>' + money(p.amount) + '</b></div>').join('') || '<div class="hint">مفيش دفعات</div>';
+      const auditRows = (d.audit || []).map((a) => '<div class="kv"><span>' + esc(a.what || '') + ' · ' + esc(a.field || '') + '</span><b>' + esc(String(a.after || '').slice(0, 24)) + '</b></div>').join('') || '<div class="hint">مفيش تعديلات</div>';
+      root.innerHTML =
+        '<div class="card"><div class="cardhead"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
+        '<div class="kv"><span>المطلوب</span><b>' + (Number(m.req) > 0 ? money(m.req) : 'مش محدد') + '</b></div>' +
+        '<div class="kv"><span>المدفوع (المسجّل في الكشف)</span><b>' + money(m.paid) + '</b></div>' +
+        '<div class="kv"><span>الباقي</span><b>' + (Number(m.req) > 0 && m.left_amt != null ? money(m.left_amt) : '—') + '</b></div>' +
+        (d.paySum != null ? '<div class="kv"><span>إجمالي الدفعات السارية في البرنامج</span><b>' + money(d.paySum) + '</b></div>' : '') +
+        (Number(m.req) === 0 && Number(d.paySum) > 0 ? '<div class="hint">فئة الرسم مش محددة للفرد ده، فالمطلوب والمدفوع في الكشف بيطلعوا صفر — الدفعات نفسها مسجّلة تحت.</div>' : '') +
+        '</div>' +
+        '<div class="card"><div class="cardhead"><b>آخر الدفعات</b></div>' + payRows + '</div>' +
+        '<div class="card"><div class="cardhead"><b>المعسكر</b></div>' + (d.camp ? '<div class="kv"><span>' + esc(d.camp.camp_name || '') + '</span><b>' + (d.camp.camp_price != null ? money(d.camp.camp_price) : '') + '</b></div>' : '<div class="hint">مش مسجل في معسكر</div>') + '</div>' +
+        '<div class="card"><div class="cardhead"><b>الحضور</b></div>' + (d.att ? '<div class="kv"><span>حضر</span><b>' + n(d.att.present) + ' من ' + n(d.att.total) + '</b></div>' : '<div class="hint">مفيش سجل حضور</div>') + '</div>' +
+        '<div class="card"><div class="cardhead"><b>آخر التعديلات</b></div>' + auditRows + '</div>';
+    }).catch(() => {
+      root.innerHTML = '<div class="card"><div class="empty">حصل خطأ في التحميل</div></div>';
+    });
+  };
+})();
