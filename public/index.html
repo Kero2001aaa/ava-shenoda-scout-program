@@ -6,6 +6,91 @@
 <meta name="theme-color" content="#16237C">
 <title>مجموعة أڤا شنودة الكشفية</title>
 <link rel="stylesheet" href="style.css">
+<script>
+/* شاشة الاستيقاظ: الخدمة المجانية بتنام بعد فترة سكون، وأول طلب بعدها بياخد
+   حوالي دقيقة. بدل ما الشاشة تطلع خطأ، بنعرض "بنشغّل الخدمة" ونعيد المحاولة. */
+(function () {
+  var box = null;
+  var timer = null;
+  var shown = false;
+
+  function style() {
+    if (document.getElementById('wakeStyle')) return;
+    var s = document.createElement('style');
+    s.id = 'wakeStyle';
+    s.textContent =
+      '#wakeBox{position:fixed;inset:0;z-index:99999;background:rgba(22,35,124,.92);color:#fff;' +
+      'display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;' +
+      'font-family:inherit;text-align:center;padding:24px;direction:rtl}' +
+      '#wakeBox .wk-t{font-size:17px;font-weight:700;line-height:1.7}' +
+      '#wakeBox .wk-s{font-size:13px;opacity:.85;line-height:1.7}' +
+      '#wakeBox .wk-d{width:34px;height:34px;border:3px solid rgba(255,255,255,.3);' +
+      'border-top-color:#fff;border-radius:50%;animation:wkSpin .9s linear infinite}' +
+      '@keyframes wkSpin{to{transform:rotate(360deg)}}';
+    document.head.appendChild(s);
+  }
+
+  function show(msg) {
+    if (shown) return;
+    shown = true;
+    style();
+    box = document.createElement('div');
+    box.id = 'wakeBox';
+    box.innerHTML =
+      '<div class="wk-d"></div>' +
+      '<div class="wk-t">' + (msg || 'بنشغّل الخدمة… استنى ثواني') + '</div>' +
+      '<div class="wk-s">البرنامج مجاني فبيوقف لوحده بعد فترة سكون، وأول فتح بياخد لحد دقيقة.</div>';
+    document.body ? document.body.appendChild(box) : document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(box); });
+  }
+
+  function hide() {
+    shown = false;
+    if (box && box.parentNode) box.parentNode.removeChild(box);
+    box = null;
+  }
+
+  function arm() {
+    if (timer || shown) return;
+    timer = setTimeout(function () { timer = null; show(); }, 4000);
+  }
+  function disarm() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (shown) hide();
+  }
+
+  var raw = window.fetch;
+  if (raw) {
+    window.fetch = function () {
+      var args = arguments;
+      arm();
+      return raw.apply(this, args).then(function (r) {
+        if (r && (r.status === 502 || r.status === 503 || r.status === 504)) {
+          show('الخدمة بتصحى… بنعيد المحاولة');
+        } else {
+          disarm();
+        }
+        return r;
+      }, function (err) {
+        return new Promise(function (res, rej) {
+          var tries = 0;
+          (function again() {
+            show('الخدمة بتصحى… بنعيد المحاولة');
+            tries++;
+            setTimeout(function () {
+              raw.apply(window, args).then(function (r) { disarm(); res(r); }, function (e2) {
+                if (tries < 4) again(); else { disarm(); rej(e2 || err); }
+              });
+            }, 3000);
+          })();
+        });
+      });
+    };
+  }
+
+  window.addEventListener('online', function () { disarm(); });
+})();
+
+</script>
 </head>
 <body>
 <header class="appbar" id="appbar">

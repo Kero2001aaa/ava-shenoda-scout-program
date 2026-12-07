@@ -11,9 +11,20 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, 'public');
 const PORT = Number(process.env.PORT || 10000);
 
-/* ---------------- key/value store (document + every KV key) ---------------- */
+/* ---------------- key/value store (document + every KV key) ----------------
+   The whole key set (document included, ~1 MB) is loaded once into process
+   memory at boot. Every read is served from memory. Writes go straight to
+   Postgres and then update memory, and a single small version row is checked
+   at most every CACHE_TTL ms so a write from anywhere else is picked up.
+   Neon is therefore touched rarely: no document read per request. */
 let pool = null;
-const mem = new Map();
+const mem = new Map();          // used only when there is no DATABASE_URL
+const CACHE = new Map();        // key -> text, process memory
+const CACHE_TTL = 5000;         // ms between version checks
+let verLocal = 0;
+let verChecked = 0;
+let cacheHits = 0;
+let cacheMisses = 0;
 
 async function storeInit() {
   const url = process.env.DATABASE_URL;
@@ -28,14 +39,56 @@ async function storeInit() {
     max: 4,
   });
   await pool.query('CREATE TABLE IF NOT EXISTS kv (k text PRIMARY KEY, v text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())');
+  await pool.query('CREATE TABLE IF NOT EXISTS kvver (id int PRIMARY KEY, v bigint NOT NULL DEFAULT 0)');
+  await pool.query('INSERT INTO kvver (id, v) VALUES (1, 0) ON CONFLICT (id) DO NOTHING');
   const n = await pool.query('SELECT count(*)::int AS n FROM kv');
   console.log('[store] postgres ready, keys:', n.rows[0].n);
 }
 
+async function dbVersion() {
+  const r = await pool.query('SELECT v FROM kvver WHERE id = 1');
+  return Number(r.rows[0] ? r.rows[0].v : 0);
+}
+async function bumpVersion() {
+  const r = await pool.query('UPDATE kvver SET v = v + 1 WHERE id = 1 RETURNING v');
+  verLocal = Number(r.rows[0] ? r.rows[0].v : verLocal + 1);
+  verChecked = Date.now();
+}
+
+/* one bulk read at boot: the document and every key live in memory afterwards */
+async function warmCache() {
+  if (!pool) return;
+  const r = await pool.query('SELECT k, v FROM kv');
+  CACHE.clear();
+  for (const row of r.rows) CACHE.set(row.k, row.v);
+  verLocal = await dbVersion();
+  verChecked = Date.now();
+  const bytes = r.rows.reduce((a, x) => a + (x.v ? x.v.length : 0), 0);
+  console.log('[store] warmed', CACHE.size, 'keys,', Math.round(bytes / 1024), 'KB, ver', verLocal);
+}
+
+/* a write elsewhere (another process, a manual psql edit) bumps the version row */
+async function refreshIfStale() {
+  if (!pool) return;
+  if (Date.now() - verChecked < CACHE_TTL) return;
+  const v = await dbVersion();
+  verChecked = Date.now();
+  if (v !== verLocal) {
+    verLocal = v;
+    await warmCache();
+    console.log('[store] reloaded from postgres, ver', v);
+  }
+}
+
 async function kvGet(k) {
   if (!pool) return mem.has(k) ? mem.get(k) : null;
+  await refreshIfStale();
+  if (CACHE.has(k)) { cacheHits++; return CACHE.get(k); }
+  cacheMisses++;
   const r = await pool.query('SELECT v FROM kv WHERE k = $1', [k]);
-  return r.rows[0] ? r.rows[0].v : null;
+  const v = r.rows[0] ? r.rows[0].v : null;
+  if (v === null) CACHE.delete(k); else CACHE.set(k, v);
+  return v;
 }
 async function kvPut(k, v) {
   const text = typeof v === 'string' ? v : JSON.stringify(v);
@@ -44,13 +97,18 @@ async function kvPut(k, v) {
     'INSERT INTO kv (k, v, updated_at) VALUES ($1, $2, now()) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = now()',
     [k, text]
   );
+  CACHE.set(k, text);
+  await bumpVersion();
 }
 async function kvDelete(k) {
   if (!pool) { mem.delete(k); return; }
   await pool.query('DELETE FROM kv WHERE k = $1', [k]);
+  CACHE.delete(k);
+  await bumpVersion();
 }
 async function kvList() {
   if (!pool) return { keys: [...mem.keys()].map((name) => ({ name })), list_complete: true };
+  await refreshIfStale();
   const r = await pool.query('SELECT k FROM kv ORDER BY k');
   return { keys: r.rows.map((x) => ({ name: x.k })), list_complete: true };
 }
@@ -178,4 +236,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 await storeInit();
+await warmCache();
 server.listen(PORT, () => console.log('[scout] listening on ' + PORT));
+setInterval(() => {
+  console.log('[store] memory keys:', CACHE.size, 'hits:', cacheHits, 'misses:', cacheMisses, 'ver:', verLocal);
+}, 300000).unref();
