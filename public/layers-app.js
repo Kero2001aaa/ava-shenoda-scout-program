@@ -1,0 +1,597 @@
+/* ================= الطبقات 4 · 5 · 6 · 10 · 11 · 12 · 13 · 14 · 15 · 16 · 17 · 18 · 19 · 20 =================
+   ملف واحد بيضيف الطبقات فوق الشاشات الموجودة، بنفس نمط app-live.js:
+   كل طبقة بتلفّ الشاشة الأصلية أو بتستبدلها، ومفيش أي طبقة بتغيّر صلاحيات السيرفر.
+*/
+(function () {
+  const S = (window.SCREENS = window.SCREENS || {});
+  const APP = (window.APP = window.APP || {});
+  APP.filter = Object.assign({ sector: '', stage: '' }, APP.filter || {});
+  APP.cache = APP.cache || {};
+  APP.events = APP.events || new EventTarget();
+  APP.me = APP.me || null;
+  APP.queue = APP.queue || [];
+
+  const esc = function (v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+  const nm = function (v) { return Number(v || 0).toLocaleString('en-US'); };
+  const card = function (title, sub, body, id) {
+    return '<div class="card"' + (id ? ' id="' + id + '"' : '') + '><div class="sec-h"><span class="sec-n">' + esc(title) + '</span>' +
+      (sub ? '<span class="sec-c">' + esc(sub) + '</span>' : '') + '</div>' + (body || '') + '</div>';
+  };
+
+  /* ---------------- الحالة في الـ URL (تكملة الطبقة 1) ---------------- */
+  function hashParts() {
+    const raw = String(location.hash || '').replace(/^#\/?/, '');
+    const qi = raw.indexOf('?');
+    const tab = qi < 0 ? raw : raw.slice(0, qi);
+    const q = {};
+    if (qi >= 0) {
+      raw.slice(qi + 1).split('&').forEach(function (kv) {
+        if (!kv) return;
+        const i = kv.indexOf('=');
+        const k = decodeURIComponent(i < 0 ? kv : kv.slice(0, i));
+        q[k] = i < 0 ? '' : decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' '));
+      });
+    }
+    return { tab: tab || 'home', q: q };
+  }
+  function setHash(patch) {
+    const p = hashParts();
+    const q = Object.assign({}, p.q, patch);
+    Object.keys(q).forEach(function (k) { if (q[k] === '' || q[k] == null) delete q[k]; });
+    const qs = Object.keys(q).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(q[k]); }).join('&');
+    const want = '#/' + p.tab + (qs ? '?' + qs : '');
+    if (String(location.hash || '') === want) return;
+    location.hash = want;
+  }
+  const FK = 'scout_filter_v1';
+  function saveFilter() {
+    try { sessionStorage.setItem(FK, JSON.stringify({ sector: APP.filter.sector || '', stage: APP.filter.stage || '' })); } catch (e) {}
+  }
+  function readFilter() {
+    // المصدر: الـ hash لو فيه فلتر (لينك مشارك)، وإلا آخر فلتر مستخدم في الجلسة
+    const p = hashParts();
+    let saved = {};
+    try { saved = JSON.parse(sessionStorage.getItem(FK) || '{}') || {}; } catch (e) { saved = {}; }
+    APP.filter.sector = p.q.sec || saved.sector || '';
+    APP.filter.stage = p.q.stage || saved.stage || '';
+    return APP.filter;
+  }
+  window.readFilter = readFilter;
+
+  /* ---------------- الطبقة 10: من أنا + قفل قطاع قائد القطاع ---------------- */
+  async function loadMe() {
+    try { APP.me = await fetch('/api/me', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { APP.me = null; }
+    if (APP.me && APP.me.scope) {
+      APP.filter.sector = APP.me.scope;
+      setHash({ sec: APP.me.scope });
+    }
+    return APP.me;
+  }
+  window.loadMe = loadMe;
+  function can(key) {
+    if (!key) return true;
+    if (!APP.me) return true;
+    if (APP.me.kind === 'master') return true;
+    const p = (APP.me.perms || {})[key];
+    return p === 'edit' || p === 'view' || p === 'read';
+  }
+  function canEdit(key) {
+    if (!key) return true;
+    if (!APP.me) return false;
+    if (APP.me.kind === 'master') return true;
+    return (APP.me.perms || {})[key] === 'edit';
+  }
+  window.can = can;
+
+  /* ---------------- الطبقة 5: حدث بعد كل كتابة + الطبقة 17: طابور أوفلاين ---------------- */
+  APP.afterMutation = function (type, id, data) {
+    APP.cache[type] = null;
+    APP.events.dispatchEvent(new CustomEvent('mutation:' + type, { detail: { id: id, data: data || null, ts: Date.now() } }));
+    if (type === 'payment' && window.applyMoney) { try { window.applyMoney(); } catch (e) {} }
+  };
+  const QK = 'scout_offline_queue_v1';
+  function readQueue() {
+    try { return JSON.parse(localStorage.getItem(QK) || '[]'); } catch (e) { return []; }
+  }
+  function writeQueue(list) {
+    try { localStorage.setItem(QK, JSON.stringify(list.slice(-50))); } catch (e) {}
+    paintQueueBadge();
+  }
+  async function flushQueue() {
+    const list = readQueue();
+    if (!list.length) return 0;
+    let done = 0;
+    const rest = [];
+    for (const item of list) {
+      try {
+        const r = await window.__rawFetch(item.url, { method: item.method, headers: item.headers, body: item.body, credentials: 'same-origin' });
+        if (r.ok) done++; else rest.push(item);
+      } catch (e) { rest.push(item); }
+    }
+    writeQueue(rest);
+    if (done && window.toast) window.toast('اتبعت ' + done + ' عملية كانت مستنية النت', 'ok');
+    return done;
+  }
+  window.flushOfflineQueue = flushQueue;
+  function paintQueueBadge() {
+    const q = readQueue().length;
+    let b = document.getElementById('offlineBadge');
+    if (!q) { if (b) b.remove(); return; }
+    if (!b) {
+      b = document.createElement('button');
+      b.id = 'offlineBadge';
+      b.className = 'chip bad';
+      b.style.cssText = 'position:fixed;inset-block-end:70px;inset-inline-start:12px;z-index:60';
+      document.body.appendChild(b);
+    }
+    b.textContent = 'مستني النت: ' + q + ' عملية — اضغط للإرسال';
+    b.onclick = function () { flushQueue(); };
+  }
+
+  // كل POST على /api: لو النت مقطوع يدخل الطابور، ولو نجح يبعت حدث mutation
+  window.__rawFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    const isApi = url.indexOf('/api/') >= 0;
+    if (isApi && method !== 'GET' && navigator.onLine === false) {
+      writeQueue(readQueue().concat([{ url: url, method: method, headers: (init && init.headers) || {}, body: (init && init.body) || null, ts: Date.now() }]));
+      return Promise.resolve(new Response(JSON.stringify({ ok: true, queued: true, offline: true }), { status: 202, headers: { 'content-type': 'application/json' } }));
+    }
+    return window.__rawFetch(input, init).then(function (res) {
+      if (isApi && method !== 'GET' && res.ok) {
+        const kind = url.indexOf('/api/pay') === 0 ? 'payment'
+          : url.indexOf('/api/member') === 0 ? 'member'
+          : url.indexOf('/api/att') === 0 ? 'attendance'
+          : url.indexOf('/api/camp') === 0 ? 'camp_reg'
+          : url.indexOf('/api/positions') === 0 ? 'position'
+          : 'write';
+        APP.afterMutation(kind, url, { url: url, at: Date.now() });
+      }
+      return res;
+    });
+  };
+  window.addEventListener('online', function () { flushQueue(); });
+  APP.events.addEventListener('mutation:payment', function () { refreshCurrent(); });
+  APP.events.addEventListener('mutation:member', function () { refreshCurrent(); });
+  APP.events.addEventListener('mutation:attendance', function () { refreshCurrent(); });
+
+  function currentTab() { return hashParts().tab; }
+  function refreshCurrent() {
+    const t = currentTab();
+    if (window.go && t) window.go(t);
+  }
+
+  /* ---------------- شريط الفلتر الموحد (الطبقة 4) ---------------- */
+  async function lookups() {
+    if (APP.cache.lookups) return APP.cache.lookups;
+    let d = { sectors: [], stagesBySector: {} };
+    try { d = await fetch('/api/sectors-public', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) {}
+    APP.cache.lookups = d || { sectors: [], stagesBySector: {} };
+    return APP.cache.lookups;
+  }
+  function allStages(lk) {
+    const out = [];
+    Object.keys(lk.stagesBySector || {}).forEach(function (k) {
+      (lk.stagesBySector[k] || []).forEach(function (s) { if (out.indexOf(s) < 0) out.push(s); });
+    });
+    return out;
+  }
+  async function paintFilterBar() {
+    const page = document.getElementById('page');
+    if (!page) return;
+    const lk = await lookups();
+    let bar = document.getElementById('filterBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'filterBar';
+      bar.className = 'card';
+      bar.style.cssText = 'margin:8px 12px;padding:8px 10px';
+      page.insertBefore(bar, page.firstChild);
+    }
+    const sectors = (lk.sectors || []).map(function (s) { return typeof s === 'string' ? s : (s.name || s.sector || ''); }).filter(Boolean);
+    const stages = allStages(lk);
+    const f = readFilter();
+    const sig = sectors.join('|') + '#' + stages.join('|') + '#' + (APP.me && APP.me.scope ? APP.me.scope : '');
+    if (bar.dataset.sig === sig && bar.querySelector('#fSec')) {
+      // الشريط مبني بالفعل — نزامن القيم بس من غير ما نعيد بناء العناصر
+      const s1 = bar.querySelector('#fSec');
+      const s2 = bar.querySelector('#fStage');
+      if (s1 && s1.value !== (f.sector || '')) s1.value = f.sector || '';
+      if (s2 && s2.value !== (f.stage || '')) s2.value = f.stage || '';
+      return;
+    }
+    bar.dataset.sig = sig;
+    const locked = !!(APP.me && APP.me.scope);
+    bar.innerHTML =
+      '<div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">' +
+      '<span class="hint">الفلتر:</span>' +
+      '<select class="in" id="fSec" style="max-width:150px"' + (locked ? ' disabled' : '') + '>' +
+      '<option value="">كل القطاعات</option>' +
+      sectors.map(function (x) { return '<option value="' + esc(x) + '"' + (f.sector === x ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') +
+      '</select>' +
+      '<select class="in" id="fStage" style="max-width:170px">' +
+      '<option value="">كل المراحل</option>' +
+      stages.map(function (x) { return '<option value="' + esc(x) + '"' + (f.stage === x ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') +
+      '</select>' +
+      '<button class="chip' + (f.sector || f.stage ? '' : ' hide') + '" id="fClear">مسح الفلتر ×</button>' +
+      (locked ? '<span class="chip on">مقفول على ' + esc(APP.me.scope) + '</span>' : '') +
+      '</div>';
+    if (!bar.dataset.bound) {
+      bar.dataset.bound = '1';
+      bar.addEventListener('change', onBarChange);
+      bar.addEventListener('click', onBarClick);
+    }
+    function onBarChange(e) {
+      const t = e.target;
+      if (!t || (t.id !== 'fSec' && t.id !== 'fStage')) return;
+      APP.filter.sector = bar.querySelector('#fSec').value;
+      APP.filter.stage = bar.querySelector('#fStage').value;
+      saveFilter();
+      try { setHash({ sec: APP.filter.sector, stage: APP.filter.stage }); } catch (err) {}
+      APP.events.dispatchEvent(new CustomEvent('filter:change', { detail: Object.assign({}, APP.filter) }));
+      refreshCurrent();
+    };
+    function onBarClick(e) {
+      const t = e.target;
+      if (!t || t.id !== 'fClear') return;
+      APP.filter.sector = '';
+      APP.filter.stage = '';
+      saveFilter();
+      try { setHash({ sec: '', stage: '' }); } catch (err) {}
+      refreshCurrent();
+    }
+  }
+  window.paintFilterBar = paintFilterBar;
+
+  /* ---------------- الطبقة 4 + 6 + 12 + 16: شاشة الأعضاء من السيرفر ---------------- */
+  async function membersData() {
+    // المصدر: /api/money?all=1 — نفس حساب السيرفر الواحد (مدفوع/مطلوب/باقي) + القطاع والمرحلة
+    const d = await fetch('/api/money?all=1', { cache: 'no-store' }).then(function (r) { return r.json(); });
+    if (!d || d.error || !d.rows) {
+      const alt = await fetch('/api/members?all=1', { cache: 'no-store' }).then(function (r) { return r.json(); });
+      return ((alt && alt.rows) || []).map(function (m) {
+        return { id: m.id, name: m.name, sector: m.sector, stage: m.stage || '', paid: m.paid, req: m.req, left: m.left_amt };
+      });
+    }
+    return d.rows;
+  }
+  S.members = function (root) {
+    root.innerHTML = '<div class="card"><div class="empty">بيحمّل الأفراد…</div></div>';
+    Promise.all([membersData(), lookups(), APP.me ? Promise.resolve(APP.me) : loadMe()]).then(function (res) {
+      const rows = res[0];
+      const lk = res[1];
+      const f = readFilter();
+      const q = String(APP.memberQ || '').trim().toLowerCase();
+      const money = can('paid');
+      const list = rows.filter(function (m) {
+        if (f.sector && m.sector !== f.sector) return false;
+        if (f.stage && String(m.stage || '').trim() !== f.stage) return false;
+        if (q && String(m.name || '').toLowerCase().indexOf(q) < 0) return false;
+        return true;
+      });
+      const head = '<div class="row between" style="margin-bottom:6px"><b>' + nm(list.length) + ' فرد</b>' +
+        '<span class="hint">' + (f.sector ? esc(f.sector) : 'كل القطاعات') + (f.stage ? ' · ' + esc(f.stage) : '') + '</span></div>' +
+        '<input class="in" id="mq" placeholder="دوّر بالاسم…" value="' + esc(APP.memberQ || '') + '" style="margin-bottom:8px">';
+      const body = head + '<div id="mlist">' + list.slice(0, 400).map(function (m) {
+        const moneyTxt = money ? '<span class="chip ' + (Number(m.paid || 0) > 0 ? 'paid' : 'none') + '">مدفوع ' + nm(m.paid) + '</span>' +
+          ' <span class="chip none">باقي ' + nm(m.left) + '</span>' : '';
+        return '<div class="v3" data-row="' + m.id + '">' +
+          '<div class="mhead"><a href="#/card?id=' + m.id + '" class="member-link"><b>' + esc(m.name) + '</b></a>' +
+          '<button class="chip" data-edit="' + m.id + '">✏</button></div>' +
+          '<div class="mrow-s">' + esc(m.sector) + (m.stage ? ' · ' + esc(m.stage) : '') + ' ' + moneyTxt + '</div>' +
+          '</div>';
+      }).join('') + '</div>' + (list.length > 400 ? '<div class="hint">معروض أول ٤٠٠ من ' + nm(list.length) + ' — ضيّق بالفلتر أو البحث</div>' : '');
+      root.innerHTML = card('الأفراد', 'من قاعدة البيانات', body);
+      const qi = root.querySelector('#mq');
+      if (qi) qi.oninput = function (e) {
+        APP.memberQ = e.target.value;
+        clearTimeout(S.members._t);
+        S.members._t = setTimeout(function () { refreshCurrent(); }, 300);
+      };
+      root.querySelectorAll('[data-edit]').forEach(function (b) {
+        b.onclick = function () { openEdit(root, b.dataset.edit, rows, lk); };
+      });
+    });
+  };
+
+  function openEdit(root, id, rows, lk) {
+    const m = rows.filter(function (x) { return String(x.id) === String(id); })[0];
+    const row = root.querySelector('[data-row="' + id + '"]');
+    if (!m || !row) return;
+    const stages = (lk.stagesBySector || {})[m.sector] || [];
+    const canName = canEdit('people') || canEdit('edit') || (APP.me && APP.me.kind === 'master');
+    const money = can('paid');
+    row.innerHTML =
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+      '<input class="in" id="eName" value="' + esc(m.name) + '" style="max-width:180px"' + (canName ? '' : ' disabled') + '>' +
+      '<select class="in" id="eStage" style="max-width:150px">' +
+      stages.map(function (s) { return '<option value="' + esc(s) + '"' + (String(m.stage || '').trim() === s ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') +
+      '</select>' +
+      (money ? '<span class="hint">المطلوب ' + nm(m.req) + ' · المدفوع ' + nm(m.paid) + ' · الباقي ' + nm(m.left) + '</span>' : '') +
+      '<button class="btn" id="eSave">حفظ</button>' +
+      '<button class="chip" id="eCancel">إلغاء</button>' +
+      '</div>' +
+      '<div class="hint" id="eMsg"></div>';
+    row.querySelector('#eCancel').onclick = function () { refreshCurrent(); };
+    row.querySelector('#eSave').onclick = async function () {
+      const patch = {};
+      const nmv = row.querySelector('#eName').value.trim();
+      const stv = row.querySelector('#eStage').value;
+      if (canName && nmv && nmv !== m.name) patch.name = nmv;
+      if (stv && stv !== String(m.stage || '').trim()) patch.stage = stv;
+      if (!Object.keys(patch).length) { row.querySelector('#eMsg').textContent = 'مفيش تغيير'; return; }
+      const btn = row.querySelector('#eSave');
+      btn.disabled = true;
+      try {
+        const r = await fetch('/api/member/edit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [Number(id)], patch: patch }) });
+        const d = await r.json();
+        if (!r.ok || d.error) { row.querySelector('#eMsg').textContent = 'مش قادر أحفظ: ' + (d.error || r.status); btn.disabled = false; return; }
+        if (window.toast) window.toast('اتحفظ — الفرد اتحدّث في كل الشاشات', 'ok');
+      } catch (e) {
+        row.querySelector('#eMsg').textContent = 'مش قادر أحفظ دلوقتي';
+        btn.disabled = false;
+      }
+    };
+  }
+
+  /* ---------------- الطبقة 11: البحث المركّب ---------------- */
+  S.search = function (root) {
+    root.innerHTML = card('البحث', 'فرد · إيصال · معسكر · عهدة',
+      '<input class="in" id="sq" placeholder="اكتب اسم أو رقم إيصال أو مبلغ…" style="margin-bottom:8px">' +
+      '<div id="sres"><div class="empty">اكتب حرفين على الأقل</div></div>');
+    const input = root.querySelector('#sq');
+    const out = root.querySelector('#sres');
+    let t = null;
+    input.oninput = function () {
+      const q = input.value.trim();
+      clearTimeout(t);
+      if (q.length < 2) { out.innerHTML = '<div class="empty">اكتب حرفين على الأقل</div>'; return; }
+      t = setTimeout(async function () {
+        out.innerHTML = '<div class="empty">بيدوّر…</div>';
+        const d = await fetch('/api/search?q=' + encodeURIComponent(q), { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; });
+        if (!d) { out.innerHTML = '<div class="empty">مش قادر أدوّر دلوقتي</div>'; return; }
+        const money = can('paid');
+        let html = '<div class="hint">' + nm(d.total) + ' نتيجة</div>';
+        if (d.members && d.members.length) {
+          html += '<div class="sec-h"><span class="sec-n">أفراد</span><span class="sec-c">' + d.members.length + '</span></div>' +
+            d.members.map(function (m) {
+              return '<a class="v3" href="#/card?id=' + m.id + '" style="display:block;text-decoration:none;color:inherit">' +
+                '<div class="mhead"><b>' + esc(m.name) + '</b>' + (money ? '<span class="chip none">باقي ' + nm(m.left_amt) + '</span>' : '') + '</div>' +
+                '<div class="mrow-s">' + esc(m.sector) + ' · ' + esc(m.stage || '') + ' · كشف ' + esc(m.roster_no || '') + '</div></a>';
+            }).join('');
+        }
+        if (d.pays && d.pays.length) {
+          html += '<div class="sec-h"><span class="sec-n">إيصالات</span><span class="sec-c">' + d.pays.length + '</span></div>' +
+            d.pays.map(function (p) {
+              return '<div class="v3"><div class="mhead"><b>' + esc(p.receipt || '') + '</b><span class="chip paid">' + nm(p.amount) + '</span></div>' +
+                '<div class="mrow-s">' + esc(p.name || '') + ' · ' + esc(p.sector || '') + '</div></div>';
+            }).join('');
+        }
+        if (d.camps && d.camps.length) {
+          html += '<div class="sec-h"><span class="sec-n">معسكرات</span><span class="sec-c">' + d.camps.length + '</span></div>' +
+            d.camps.map(function (c) { return '<div class="v3"><div class="mhead"><b>' + esc(c.name) + '</b><span class="chip">' + nm(c.price) + '</span></div></div>'; }).join('');
+        }
+        if (d.custody && d.custody.length) {
+          html += '<div class="sec-h"><span class="sec-n">عهد</span><span class="sec-c">' + d.custody.length + '</span></div>' +
+            d.custody.map(function (c) { return '<div class="v3"><div class="mhead"><b>' + esc(c.item) + '</b><span class="chip">' + esc(c.direction) + ' ' + nm(c.qty) + '</span></div><div class="mrow-s">' + esc(c.name || '') + '</div></div>'; }).join('');
+        }
+        out.innerHTML = html;
+      }, 350);
+    };
+  };
+
+  /* ---------------- الطبقة 13 + 18: الأسرة والإيصالات جوه كارت الفرد ---------------- */
+  const prevCard = S.card;
+  S.card = function (root) {
+    if (typeof prevCard === 'function') prevCard(root);
+    const p = hashParts();
+    const id = p.q.id;
+    if (!id) return;
+    setTimeout(async function () {
+      const page = document.getElementById('page');
+      if (!page || document.getElementById('famCard')) return;
+      let d = null;
+      try { d = await fetch('/api/card?id=' + encodeURIComponent(id), { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
+      if (!d || d.error) return;
+      const money = can('paid');
+      const mo = d.money || null;
+      const wrap = document.createElement('div');
+
+      // الطبقة 18: إيصالات قابلة للطباعة
+      let recHtml = '';
+      if (money && d.pays && d.pays.length) {
+        recHtml = card('الإيصالات', d.pays.length + ' إيصال', d.pays.map(function (p2, i) {
+          return '<div class="v3" data-rc="' + esc(p2.receipt || ('#' + p2.id)) + '">' +
+            '<div class="mhead"><b>' + esc(p2.receipt || ('#' + p2.id)) + '</b><span class="chip paid">' + nm(p2.amount) + ' جنيه</span></div>' +
+            '<div class="mrow-s">' + esc(String(p2.ts || '').slice(0, 10)) + ' · ' + esc(p2.kind || '') + '</div></div>';
+        }).join('') + '<div class="row" style="margin-top:8px"><button class="btn ghost" id="printRc">طباعة الإيصالات</button></div>');
+      }
+      // الطبقة 13: الأسرة
+      let famHtml = '';
+      try {
+        const fam = await fetch('/api/family?member=' + encodeURIComponent(id), { cache: 'no-store' }).then(function (r) { return r.json(); });
+        if (fam && fam.rows) {
+          famHtml = card('الأسرة', fam.family_key ? ('نفس الأخ: ' + fam.family_key) : 'مفيش أخ مسجّل',
+            (fam.note ? '<div class="hint">' + esc(fam.note) + '</div>' : '') +
+            fam.rows.map(function (x) {
+              return '<a class="v3" href="#/card?id=' + x.id + '" style="display:block;text-decoration:none;color:inherit">' +
+                '<div class="mhead"><b>' + esc(x.name) + '</b>' + (money ? '<span class="chip none">باقي ' + nm(x.left_amt) + '</span>' : '') + '</div>' +
+                '<div class="mrow-s">' + esc(x.sector) + ' · ' + esc(x.stage || '') + '</div></a>';
+            }).join('') +
+            (money ? '<div class="hint">إجمالي الأسرة: مطلوب ' + nm(fam.totals.req) + ' · مدفوع ' + nm(fam.totals.paid) + ' · باقي ' + nm(fam.totals.left) + '</div>' : ''));
+        }
+      } catch (e) {}
+      if (mo && money) {
+        wrap.innerHTML = card('تفصيل المدفوع', 'المدفوع من الدفعات · قيمة الشيت جنبه',
+          '<div class="row between"><span>المدفوع (من الدفعات)</span><b>' + nm(mo.paid) + ' جنيه</b></div>' +
+          '<div class="row between"><span>قيمة الشيت</span><b>' + nm(mo.sheet_paid) + ' جنيه</b></div>' +
+          '<div class="row between"><span>المطلوب</span><b>' + nm(mo.req) + ' جنيه</b></div>' +
+          '<div class="row between"><span>الباقي</span><b>' + nm(mo.left) + ' جنيه</b></div>' +
+          (mo.diff ? '<div class="hint">فرق بين الدفعات والشيت: ' + nm(mo.diff) + ' جنيه — الطريقة الحالية: ' + esc(mo.mode) + '</div>' : '')) +
+          recHtml + famHtml;
+      } else {
+        wrap.innerHTML = famHtml;
+      }
+      page.appendChild(wrap);
+      const pr = document.getElementById('printRc');
+      if (pr) pr.onclick = function () { window.print(); };
+    }, 500);
+  };
+
+  /* ---------------- الطبقة 14: مثلث المعسكر ---------------- */
+  const prevMoney = S.money;
+  S.money = function (root) {
+    if (typeof prevMoney === 'function') prevMoney(root);
+    setTimeout(async function () {
+      const page = document.getElementById('page');
+      if (!page || document.getElementById('campTri')) return;
+      let d = null;
+      try { d = await fetch('/api/campfin', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
+      if (!d || !d.camps) return;
+      const wrap = document.createElement('div');
+      wrap.innerHTML = card('مثلث المعسكر', 'تسجيل ↔ سعر ↔ دفعات',
+        (d.camps.length ? d.camps.map(function (c) {
+          return '<div class="v3"><div class="mhead"><b>' + esc(c.name) + '</b><span class="chip">' + nm(c.price) + ' للفرد</span></div>' +
+            '<div class="mrow-s">مسجّل ' + nm(c.regs) + ' · متوقع ' + nm(c.expected) + ' · محصّل ' + nm(c.paid) + ' · باقي ' + nm(c.left) + '</div></div>';
+        }).join('') : '<div class="empty">مفيش معسكرات</div>') +
+        '<div class="hint">إجمالي: مسجّل ' + nm(d.totals.regs) + ' · متوقع ' + nm(d.totals.expected) + ' · محصّل ' + nm(d.totals.paid) + ' · باقي ' + nm(d.totals.left) +
+        ' · دفعات عامة مش مربوطة بمعسكر: ' + nm(d.general_payments.total) + '</div>', 'campTri');
+      page.appendChild(wrap);
+    }, 400);
+  };
+
+  /* ---------------- الطبقة 15: معالج انتقال السنة ---------------- */
+  const prevYear = S.year;
+  S.year = function (root) {
+    if (typeof prevYear === 'function') prevYear(root);
+    setTimeout(async function () {
+      const page = document.getElementById('page');
+      if (!page || document.getElementById('yearWiz')) return;
+      let d = null;
+      try { d = await fetch('/api/years/plan', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
+      if (!d || !d.plan) return;
+      const admin = APP.me && (APP.me.kind === 'master' || (APP.me.perms || {}).edit === 'edit');
+      const wrap = document.createElement('div');
+      wrap.innerHTML = card('معالج انتقال السنة', 'معاينة الأول — مفيش تغيير من غير تأكيد',
+        '<div class="hint">كل صف: المرحلة الحالية → المرحلة الجديدة بعد الانتقال، وعدد الأفراد اللي هيتأثروا.</div>' +
+        d.plan.slice(0, 60).map(function (r) {
+          return '<div class="v3"><div class="mhead"><b>' + esc(r.sector) + ' · ' + esc(r.stage) + '</b><span class="chip">' + nm(r.n) + '</span></div>' +
+            '<div class="mrow-s">→ ' + esc(r.next || 'مفيش مرحلة بعدها') + '</div></div>';
+        }).join('') +
+        (admin ? '<div class="row" style="margin-top:8px"><input class="in" id="ywConfirm" placeholder="اكتب APPLY للتأكيد" style="max-width:180px"><button class="btn" id="ywGo">طبّق الانتقال</button></div><div class="hint" id="ywMsg"></div>'
+          : '<div class="hint">التطبيق للأدمن بس.</div>'), 'yearWiz');
+      page.appendChild(wrap);
+      const go2 = document.getElementById('ywGo');
+      if (go2) go2.onclick = async function () {
+        const conf = (document.getElementById('ywConfirm').value || '').trim();
+        const msg = document.getElementById('ywMsg');
+        if (conf !== 'APPLY') { msg.textContent = 'لازم تكتب APPLY'; return; }
+        go2.disabled = true;
+        const r = await fetch('/api/years/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'apply', confirm: 'APPLY' }) });
+        const dd = await r.json();
+        msg.textContent = r.ok && !dd.error ? ('اتنقل ' + nm(dd.moved) + ' فرد') : ('مش قادر: ' + (dd.error || r.status));
+        go2.disabled = false;
+      };
+    }, 400);
+  };
+
+  /* ---------------- الطبقة 19: المناصب ↔ الأفراد ---------------- */
+  const prevOrg = S.org;
+  S.org = function (root) {
+    if (typeof prevOrg === 'function') prevOrg(root);
+    setTimeout(async function () {
+      const page = document.getElementById('page');
+      if (!page || document.getElementById('posCard')) return;
+      let d = null;
+      try { d = await fetch('/api/positions', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
+      if (!d || !d.positions) return;
+      const wrap = document.createElement('div');
+      wrap.innerHTML = card('المناصب ↔ الأفراد', nm(d.empty) + ' منصب فاضي',
+        '<div class="hint">اربط المنصب بفرد، أو فكّ الربط. كل تغيير بيتسجل في السجل.</div>' +
+        d.positions.slice(0, 60).map(function (p) {
+          return '<div class="v3"><div class="mhead"><b>' + esc(p.label || p.title || ('منصب #' + p.id)) + '</b>' +
+            '<span class="chip ' + (p.member ? 'paid' : 'none') + '">' + (p.member ? esc(p.member) : 'فاضي') + '</span></div>' +
+            '<div class="mrow-s">' + esc(p.dept || '') + ' ' + esc(p.sector || '') + '</div>' +
+            '<div class="row" style="gap:6px;margin-top:6px"><input class="in" data-pos-in="' + p.id + '" placeholder="رقم الفرد" style="max-width:110px">' +
+            '<button class="chip" data-pos-set="' + p.id + '">اربط</button>' +
+            (p.member ? '<button class="chip" data-pos-clear="' + p.id + '">فك</button>' : '') + '</div></div>';
+        }).join(''), 'posCard');
+      page.appendChild(wrap);
+      const post = async function (body) {
+        const r = await fetch('/api/positions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        const dd = await r.json();
+        if (window.toast) window.toast(r.ok && !dd.error ? 'اتحفظ' : ('مش قادر: ' + (dd.error || r.status)), r.ok ? 'ok' : 'bad');
+        if (r.ok) setTimeout(refreshCurrent, 400);
+      };
+      wrap.querySelectorAll('[data-pos-set]').forEach(function (b) {
+        b.onclick = function () {
+          const pid = b.dataset.posSet;
+          const inp = wrap.querySelector('[data-pos-in="' + pid + '"]');
+          const mid = Number((inp.value || '').trim());
+          if (!mid) { if (window.toast) window.toast('اكتب رقم الفرد', 'bad'); return; }
+          post({ op: 'assign', position_id: Number(pid), member_id: mid });
+        };
+      });
+      wrap.querySelectorAll('[data-pos-clear]').forEach(function (b) {
+        b.onclick = function () { post({ op: 'assign', position_id: Number(b.dataset.posClear), member_id: 0 }); };
+      });
+    }, 400);
+  };
+
+  /* ---------------- الطبقة 20: الحضور → التنبيه → الإجراء ---------------- */
+  const prevAtt = S.attendance;
+  S.attendance = function (root) {
+    if (typeof prevAtt === 'function') prevAtt(root);
+    setTimeout(async function () {
+      const page = document.getElementById('page');
+      if (!page || document.getElementById('attChain')) return;
+      let d = null;
+      try { d = await fetch('/api/att/chain', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
+      if (!d) return;
+      const wrap = document.createElement('div');
+      wrap.innerHTML = card('سلسلة الغياب', 'حد الغياب ' + nm(d.limit) + ' اجتماعات',
+        '<div class="hint">' + nm(d.attendance_rows) + ' تسجيل حضور · ' + nm(d.meetings.length) + ' اجتماع · ' + nm(d.streaks) + ' فرد عليه غياب متصل</div>' +
+        (d.flagged.length ? d.flagged.map(function (x) {
+          return '<div class="v3"><div class="mhead"><b>' + esc(x.name || ('#' + x.member_id)) + '</b><span class="chip bad">' + nm(x.run) + ' غياب</span></div>' +
+            '<div class="mrow-s">' + esc(x.sector || '') + ' · آخر اجتماع ' + esc(x.last || '') + (x.contacted ? (' · اتواصل ' + esc(String(x.contacted).slice(0, 10))) : ' · لسه متواصلش') + '</div>' +
+            '<div class="row" style="margin-top:6px"><button class="chip" data-att-c="' + x.member_id + '">تم التواصل</button></div></div>';
+        }).join('') : '<div class="empty">مفيش حد وصل حد الغياب</div>'), 'attChain');
+      page.appendChild(wrap);
+      wrap.querySelectorAll('[data-att-c]').forEach(function (b) {
+        b.onclick = async function () {
+          const r = await fetch('/api/att/chain', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ member_id: Number(b.dataset.attC), note: 'تم التواصل من شاشة الحضور' }) });
+          const dd = await r.json();
+          if (window.toast) window.toast(r.ok && !dd.error ? 'اتسجل إنك تواصلت' : ('مش قادر: ' + (dd.error || r.status)), r.ok ? 'ok' : 'bad');
+          if (r.ok) setTimeout(refreshCurrent, 400);
+        };
+      });
+    }, 400);
+  };
+
+  /* ---------------- تشغيل: الفلتر + من أنا ---------------- */
+  function boot() {
+    readFilter();
+    loadMe().then(function () { readFilter(); paintFilterBar(); paintQueueBadge(); });
+    window.addEventListener('hashchange', function () {
+      const before = JSON.stringify(APP.filter);
+      readFilter();
+      setTimeout(paintFilterBar, 60);
+      if (JSON.stringify(APP.filter) !== before) setTimeout(refreshCurrent, 140);
+    });
+    const page = document.getElementById('page');
+    if (page && window.MutationObserver) {
+      let t = null;
+      new MutationObserver(function () {
+        clearTimeout(t);
+        t = setTimeout(function () { if (!document.getElementById('filterBar')) paintFilterBar(); }, 120);
+      }).observe(page, { childList: true });
+    }
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();

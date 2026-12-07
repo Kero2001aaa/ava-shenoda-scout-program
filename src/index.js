@@ -1235,6 +1235,7 @@ var index_default = {
         return json(out);
       }
       if (p === "/api/money") {
+        const sc = scopeSectorOf(sess);
         if (!canSee(sess, "money") && !canSee(sess, "paid")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \u0627\u0644\u0641\u0644\u0648\u0633", need: "money", code: 403 }, 403);
         const u2 = new URL(req.url);
         const one = Number(u2.searchParams.get("member") || 0);
