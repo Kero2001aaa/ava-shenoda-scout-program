@@ -218,7 +218,7 @@ var actFor = /* @__PURE__ */ __name((p, method, sess) => {
   } else if (p === "/api/rules") {
     act = "view";
     writeNeedsEdit = isW;
-  } else if (p === "/api/member" || p === "/api/member/edit") {
+  } else if (p === "/api/member" || p === "/api/member/edit" || p === "/api/card") {
     act = "edit";
     writeNeedsEdit = method !== "GET";
   } else if (p === "/api/fees") {
@@ -1051,6 +1051,73 @@ var index_default = {
         const cnt = await env.DB.prepare("SELECT COUNT(*) AS n FROM members" + where).bind(...b).first();
         const rows = await env.DB.prepare("SELECT * FROM members" + where + " ORDER BY sector, num LIMIT ? OFFSET ?").bind(...b, lim, off).all();
         return json({ total: cnt ? cnt.n : 0, rows: rows.results || [] });
+      }
+      if (p === "/api/card" && req.method === "GET") {
+        const ckk = String(u.searchParams.get("key") || "");
+        let cid = parseInt(u.searchParams.get("id") || "0", 10);
+        if (!cid && ckk) {
+          const csec = ckk.split("|")[0];
+          const crest = Number(ckk.split("|")[1] || 0);
+          const cmm = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND (roster_no = ? OR sheet_row = ?) LIMIT 1").bind(csec, crest, crest).first();
+          cid = cmm ? cmm.id : 0;
+        }
+        if (!cid) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+        const CK = "card:v1:" + cid;
+        let card = null;
+        try { card = await kvJson(env, CK, null); } catch (e) { card = null; }
+        if (!card || !card.member || !card.member.id) {
+          const m = await env.DB.prepare("SELECT * FROM members WHERE id = ?").bind(cid).first();
+          if (!m) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          let pays = [];
+          try {
+            const pr = await env.DB.prepare("SELECT id, receipt, amount, ts, kind FROM rel_payment WHERE member_id = ? AND voided = 0 ORDER BY id DESC LIMIT 12").bind(cid).all();
+            pays = pr.results || [];
+          } catch (e) {
+            pays = [];
+          }
+          let paySum = 0;
+          try {
+            const ps = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS s FROM rel_payment WHERE member_id = ? AND voided = 0").bind(cid).first();
+            paySum = ps ? Number(ps.s || 0) : 0;
+          } catch (e) {
+            paySum = 0;
+          }
+          let camp = null;
+          try {
+            camp = await env.DB.prepare("SELECT r.*, c.name AS camp_name, c.price AS camp_price FROM rel_camp_reg r LEFT JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = ? ORDER BY r.id DESC LIMIT 1").bind(cid).first();
+          } catch (e) {
+            camp = null;
+          }
+          let att = null;
+          try {
+            const a = await env.DB.prepare("SELECT COUNT(*) AS n, SUM(CASE WHEN status IN ('present','\u062D\u0636\u0631','P') THEN 1 ELSE 0 END) AS p FROM rel_attendance WHERE member_id = ?").bind(cid).first();
+            att = a ? { total: Number(a.n || 0), present: Number(a.p || 0) } : null;
+          } catch (e) {
+            att = null;
+          }
+          let log = [];
+          try {
+            const lg = await env.DB.prepare("SELECT id, ts, who, what, field, before, after FROM audit WHERE member_id = ? ORDER BY id DESC LIMIT 10").bind(cid).all();
+            log = lg.results || [];
+          } catch (e) {
+            log = [];
+          }
+          card = { member: m, pays, paySum, camp, att, audit: log, at: (/* @__PURE__ */ new Date()).toISOString() };
+          try {
+            await env.SCOUT_KV.put(CK, JSON.stringify(card), { expirationTtl: 120 });
+          } catch (e) {
+          }
+        }
+        const out = JSON.parse(JSON.stringify(card));
+        if (!canSee(sess, "paid")) delete out.member.paid;
+        if (!canSee(sess, "nid")) delete out.member.nid;
+        if (!canSee(sess, "health")) delete out.member.health;
+        if (!canSee(sess, "money")) {
+          delete out.pays;
+          delete out.paySum;
+        }
+        out.cached = !!card && !!card.at;
+        return json(out);
       }
       if (p === "/api/member" && req.method === "GET") {
         const kk = String(u.searchParams.get("key") || "");
