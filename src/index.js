@@ -175,6 +175,12 @@ var accEffective = /* @__PURE__ */ __name(async (env, acc) => {
 }, "accEffective");
 // ===== اسم المستخدم: الشخص بيختاره بنفسه، إنجليزي، والمكرر بيترفض مع اقتراح =====
 var USER_RE = /^[A-Za-z][A-Za-z0-9._-]{2,19}$/;
+function userNorm(u) {
+  return String(u || "").trim().toLowerCase()
+    .replace(/[\u064B-\u0652\u0640]/g, "")
+    .replace(/[\u0623\u0625\u0622\u0671]/g, "\u0627").replace(/\u0649/g, "\u064A").replace(/\u0629/g, "\u0647")
+    .replace(/\s+/g, "");
+}
 function userCheck(u) {
   var v = String(u || "").trim();
   if (!v) return "اكتب اسم مستخدم";
