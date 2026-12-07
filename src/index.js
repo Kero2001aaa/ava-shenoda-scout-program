@@ -29,6 +29,119 @@ var sha256hex = /* @__PURE__ */ __name(async (v) => {
   return Array.from(new Uint8Array(b)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "sha256hex");
 var authCookie = /* @__PURE__ */ __name(async (env) => sha256hex("scout-v1|" + String(env.SCOUT_PASS || "")), "authCookie");
+/* ===== كلمة سر الأدمن محفوظة مشفّرة (PBKDF2) + توكن إعداد لمرة واحدة ===== */
+var PBKDF2_ITER = 150000;
+var hexOf = /* @__PURE__ */ __name((buf) => Array.from(new Uint8Array(buf)).map((x) => x.toString(16).padStart(2, "0")).join(""), "hexOf");
+var hexToBytes = /* @__PURE__ */ __name((h) => {
+  const a = new Uint8Array(h.length / 2);
+  for (let i = 0; i < a.length; i++) a[i] = parseInt(h.substr(i * 2, 2), 16);
+  return a;
+}, "hexToBytes");
+var passRecord = /* @__PURE__ */ __name(async (env) => {
+  try {
+    const raw = await env.SCOUT_KV.get("auth:pass");
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+}, "passRecord");
+var passHash = /* @__PURE__ */ __name(async (pass, saltHex, iter) => {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(pass)), { name: "PBKDF2" }, false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: hexToBytes(saltHex), iterations: Number(iter) || PBKDF2_ITER, hash: "SHA-256" }, key, 256);
+  return hexOf(bits);
+}, "passHash");
+var masterVerify = /* @__PURE__ */ __name(async (env, pass) => {
+  const rec = await passRecord(env);
+  if (rec && rec.hash) {
+    const got = await passHash(pass, rec.salt, rec.iter);
+    return got === rec.hash;
+  }
+  const envPass = String(env.SCOUT_PASS || "");
+  return !!envPass && String(pass) === envPass;
+}, "masterVerify");
+var masterCookieOk = /* @__PURE__ */ __name(async (env, got) => {
+  if (!got) return false;
+  const rec = await passRecord(env);
+  if (rec && rec.hash && got === await sha256hex("scout-v1|" + rec.hash)) return true;
+  if (String(env.SCOUT_PASS || "") && got === await authCookie(env)) return true;
+  return false;
+}, "masterCookieOk");
+var masterCookieVal = /* @__PURE__ */ __name(async (env) => {
+  const rec = await passRecord(env);
+  if (rec && rec.hash) return sha256hex("scout-v1|" + rec.hash);
+  return authCookie(env);
+}, "masterCookieVal");
+var setupHtml = /* @__PURE__ */ __name(() => `<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#16237C">
+<title>إعداد كلمة سر الأدمن — مجموعة أڤا شنودة</title>
+<style>
+body{margin:0;background:#f4efec;color:#251f21;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;min-height:100vh}
+.wrap{max-width:460px;margin:0 auto;padding:28px 18px 60px}
+.card{background:#fff;border-radius:16px;padding:20px 18px;box-shadow:0 6px 24px rgba(22,35,124,.08)}
+h1{font-size:19px;margin:0 0 8px;color:#16237C}
+p{font-size:14px;line-height:1.85;color:#4a4446;margin:0 0 14px}
+label{display:block;font-size:13px;font-weight:600;margin:14px 0 6px;color:#33304f}
+input{width:100%;box-sizing:border-box;padding:12px 12px;border:1px solid #d9d5d2;border-radius:10px;font-size:15px;font-family:inherit;background:#fdfcfb}
+input:focus{outline:2px solid #16237C33;border-color:#16237C}
+button{width:100%;margin-top:18px;padding:13px;border:0;border-radius:11px;background:#16237C;color:#fff;font-size:15px;font-weight:700;font-family:inherit}
+button:disabled{opacity:.6}
+.msg{margin-top:14px;font-size:14px;line-height:1.8;padding:10px 12px;border-radius:10px;display:none}
+.msg.err{display:block;background:#fdecea;color:#a5271c}
+.msg.ok{display:block;background:#e8f5ee;color:#1c6b45}
+.hint{font-size:12.5px;color:#6b6467;line-height:1.8;margin-top:10px}
+a.go{display:inline-block;margin-top:12px;color:#16237C;font-weight:700;font-size:14px}
+</style></head><body><div class="wrap"><div class="card">
+<h1>إعداد كلمة سر الأدمن</h1>
+<p>اكتب كلمة السر اللي عايز تدخل بيها البرنامج من هنا ورايح. بتتحفظ مشفّرة على السيرفر، ومحدش يقدر يشوفها بعد كده.</p>
+<div id="msg" class="msg"></div>
+<form id="f" autocomplete="off">
+  <label for="t">كود الإعداد</label>
+  <input id="t" name="t" placeholder="الصق كود الإعداد هنا" spellcheck="false" autocomplete="off">
+  <label for="p1">كلمة السر الجديدة</label>
+  <input id="p1" name="p1" type="password" placeholder="٦ حروف على الأقل" autocomplete="new-password">
+  <label for="p2">تأكيد كلمة السر</label>
+  <input id="p2" name="p2" type="password" placeholder="اكتبها تاني" autocomplete="new-password">
+  <button id="b" type="submit">احفظ كلمة السر</button>
+</form>
+<div class="hint">الكود بيشتغل مرة واحدة بس وبينتهي بعد ٢٤ ساعة. لو الكود انتهى أو اتستخدم، لازم حد يبعتلك كود جديد.</div>
+<a class="go" href="/login">الذهاب لصفحة الدخول ›</a>
+</div></div>
+<script>
+(function(){
+  var q = new URLSearchParams(location.search);
+  var t = q.get("t") || "";
+  var ti = document.getElementById("t");
+  if (t) { ti.value = t; }
+  var msg = document.getElementById("msg");
+  function say(kind, text) { msg.className = "msg " + kind; msg.textContent = text; }
+  document.getElementById("f").addEventListener("submit", async function(ev){
+    ev.preventDefault();
+    var p1 = document.getElementById("p1").value;
+    var p2 = document.getElementById("p2").value;
+    if (p1.length < 6) { say("err", "كلمة السر لازم ٦ حروف على الأقل"); return; }
+    if (p1 !== p2) { say("err", "كلمتين السر مش زي بعض"); return; }
+    var b = document.getElementById("b");
+    b.disabled = true;
+    try {
+      var r = await fetch("/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ t: ti.value.trim(), pass: p1 }) });
+      var j = await r.json();
+      if (r.ok && j.ok) {
+        say("ok", "تمام، كلمة السر اتظبطت. تقدر تدخل بيها دلوقتي.");
+        document.getElementById("f").style.display = "none";
+        setTimeout(function(){ location.href = "/login"; }, 2500);
+      } else {
+        say("err", j.error || "مش عارف أحفظ كلمة السر");
+        b.disabled = false;
+      }
+    } catch (e) {
+      say("err", "الخدمة مش بترد، جرب تاني");
+      b.disabled = false;
+    }
+  });
+})();
+</script></body></html>`, "setupHtml");
 var randHex = /* @__PURE__ */ __name((n = 16) => Array.from(crypto.getRandomValues(new Uint8Array(n))).map((x2) => x2.toString(16).padStart(2, "0")).join(""), "randHex");
 // ===== أرقام عربية/فارسية تتحول لاتيني قبل التحقق =====
 var AR_DIGITS = "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669";
@@ -281,7 +394,7 @@ var cardDrop = /* @__PURE__ */ __name(async (env, id) => {
 var getSession = /* @__PURE__ */ __name(async (req, env) => {
   const want = await authCookie(env);
   const got = readCookie(req, "scout_auth");
-  if (String(env.SCOUT_PASS || "") && got && got === want) return { kind: "master", uid: "master", name: "\u0623\u062F\u0645\u0646", user: "admin", role: "\u0623\u062F\u0645\u0646", perms: FULL_PERMS };
+  if (got && await masterCookieOk(env, got)) return { kind: "master", uid: "master", name: "\u0623\u062F\u0645\u0646", user: "admin", role: "\u0623\u062F\u0645\u0646", perms: FULL_PERMS };
   const tok = req.headers.get("x-scout-session") || readCookie(req, "scout_sid");
   if (!tok) return null;
   const sessions = await kvJson(env, "sessions", {});
@@ -1011,6 +1124,7 @@ async function docSave(env, doc) {
 var MIR = { actor: "app" };
 function mirSkip(k) {
   if (k === DOC_KEY || k === "real_data" || k === "sessions") return true;
+  if (k.indexOf("auth:") === 0) return true;
   if (k.indexOf("c:") === 0 || k.indexOf("last:") === 0 || k.indexOf("map:") === 0) return true;
   return false;
 }
@@ -1400,10 +1514,10 @@ var index_default = {
         await logEdit(env, { who: acc.name || acc.user, what: "\u062F\u062E\u0648\u0644 \u062D\u0633\u0627\u0628", target: acc.user, field: "\u062F\u0648\u0631", before: "", after: acc.roleId || "" });
         return new Response(JSON.stringify({ ok: true, name: acc.name, role: acc.roleId || "" }), { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "set-cookie": "scout_sid=" + tok + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" } });
       }
-      const good = String(env.SCOUT_PASS || "");
-      if (!good) return json({ error: "\u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u0634 \u0645\u062A\u0638\u0628\u0637 \u2014 \u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u0645\u0634 \u0645\u062A\u0633\u062C\u0644\u0629" }, 503);
-      if (pass !== good) return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);
-      const val = await authCookie(env);
+      const recPass0 = await passRecord(env);
+      if (!recPass0 && !String(env.SCOUT_PASS || "")) return json({ error: "\u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u0634 \u0645\u062A\u0638\u0628\u0637 \u2014 \u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u0645\u0634 \u0645\u062A\u0633\u062C\u0644\u0629" }, 503);
+      if (!(await masterVerify(env, pass))) return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);
+      const val = await masterCookieVal(env);
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "set-cookie": "scout_auth=" + val + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" } });
     }
     if (p === "/api/logout") {
@@ -1538,6 +1652,33 @@ var index_default = {
     const sess = await getSession(req, env);
     MIR.actor = String(sess && sess.name || "app");
     const ok = !!sess;
+    if (p === "/setup" && req.method === "GET") {
+      return new Response(setupHtml(), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+    if (p === "/api/setup" && req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      const tokRaw = String(b.t || "").trim();
+      const passNew = String(b.pass || "");
+      const recSet = await passRecord(env);
+      if (recSet && recSet.hash) return json({ error: "كلمة السر متظبطة خلاص — صفحة الإعداد مقفولة" }, 409);
+      if (!tokRaw || tokRaw.length < 20) return json({ error: "كود الإعداد مطلوب" }, 400);
+      const tkey = "auth:token:" + await sha256hex("setup|" + tokRaw);
+      const traw = await env.SCOUT_KV.get(tkey);
+      if (!traw) return json({ error: "الكود غلط أو اتستخدم قبل كده" }, 401);
+      let trec = {};
+      try { trec = JSON.parse(traw) || {}; } catch (e) { trec = {}; }
+      if (!trec.exp || Date.now() > new Date(trec.exp).getTime()) {
+        await env.SCOUT_KV.delete(tkey);
+        return json({ error: "مدة الكود خلصت" }, 401);
+      }
+      if (passNew.length < 6 || passNew.length > 200) return json({ error: "كلمة السر لازم ٦ حروف على الأقل" }, 400);
+      const saltNew = randHex(16);
+      const hashNew = await passHash(passNew, saltNew, PBKDF2_ITER);
+      await env.SCOUT_KV.put("auth:pass", JSON.stringify({ v: 1, alg: "pbkdf2-sha256", iter: PBKDF2_ITER, salt: saltNew, hash: hashNew, at: (/* @__PURE__ */ new Date()).toISOString() }));
+      await env.SCOUT_KV.delete(tkey);
+      await logEdit(env, { who: "إعداد أول مرة", what: "ضبط كلمة سر الأدمن", target: "admin", field: "auth", before: "", after: "hash" });
+      return json({ ok: true });
+    }
     if (p === "/login") {
       if (ok) return Response.redirect(u.origin + "/", 302);
       return new Response(LOGIN_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
