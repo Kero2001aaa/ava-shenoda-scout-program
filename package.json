@@ -1,10 +1,18 @@
 {
-  "name": "scout-proto",
-  "version": "1.0.0",
+  "name": "scout-app",
   "private": true,
   "type": "module",
-  "description": "برنامج مجموعة أڤا شنودة الكشفية — Cloudflare Worker + D1 + KV",
+  "version": "1.0.0",
+  "description": "Ava Shenoda scouting group app - Node service on Render with Neon Postgres",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node seed.js"
+  },
   "dependencies": {
-    "fflate": "^0.8.3"
+    "pg": "^8.23.1"
   }
 }

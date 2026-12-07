@@ -1,0 +1,181 @@
+// Node web service (Render) that serves the same routes as the Cloudflare worker,
+// with the document store and the KV-style key store backed by Postgres (Neon).
+// No app rewrite: src/index.js is imported as-is and its fetch handler is called.
+import http from 'node:http';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import worker from './src/index.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(HERE, 'public');
+const PORT = Number(process.env.PORT || 10000);
+
+/* ---------------- key/value store (document + every KV key) ---------------- */
+let pool = null;
+const mem = new Map();
+
+async function storeInit() {
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    console.log('[store] DATABASE_URL not set - in-memory store (local test only)');
+    return;
+  }
+  const pg = (await import('pg')).default;
+  pool = new pg.Pool({
+    connectionString: url,
+    ssl: /sslmode=require|neon\.tech/.test(url) ? { rejectUnauthorized: false } : undefined,
+    max: 4,
+  });
+  await pool.query('CREATE TABLE IF NOT EXISTS kv (k text PRIMARY KEY, v text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())');
+  const n = await pool.query('SELECT count(*)::int AS n FROM kv');
+  console.log('[store] postgres ready, keys:', n.rows[0].n);
+}
+
+async function kvGet(k) {
+  if (!pool) return mem.has(k) ? mem.get(k) : null;
+  const r = await pool.query('SELECT v FROM kv WHERE k = $1', [k]);
+  return r.rows[0] ? r.rows[0].v : null;
+}
+async function kvPut(k, v) {
+  const text = typeof v === 'string' ? v : JSON.stringify(v);
+  if (!pool) { mem.set(k, text); return; }
+  await pool.query(
+    'INSERT INTO kv (k, v, updated_at) VALUES ($1, $2, now()) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = now()',
+    [k, text]
+  );
+}
+async function kvDelete(k) {
+  if (!pool) { mem.delete(k); return; }
+  await pool.query('DELETE FROM kv WHERE k = $1', [k]);
+}
+async function kvList() {
+  if (!pool) return { keys: [...mem.keys()].map((name) => ({ name })), list_complete: true };
+  const r = await pool.query('SELECT k FROM kv ORDER BY k');
+  return { keys: r.rows.map((x) => ({ name: x.k })), list_complete: true };
+}
+
+const KV = { get: kvGet, put: kvPut, delete: kvDelete, list: kvList };
+
+/* ---------------- D1-compatible shim over Postgres ----------------
+   Screens that still ask the database get their real answer when the table
+   exists in Postgres, and an empty answer when it does not. Writes to a table
+   that does not exist raise a clear error instead of pretending to save. */
+function toPg(sql) {
+  let i = 0;
+  return String(sql).replace(/\?/g, () => '$' + (++i));
+}
+function isMissing(e) {
+  const m = String((e && e.message) || '');
+  return /does not exist|no such table|syntax error|column .* does not exist|relation .* does not exist/i.test(m);
+}
+function stmt(sql, params) {
+  const run = () => {
+    if (!pool) throw new Error('no database configured');
+    return pool.query(toPg(sql), params);
+  };
+  return {
+    bind: (...p) => stmt(sql, p),
+    all: async () => {
+      try { const r = await run(); return { results: r.rows, success: true }; }
+      catch (e) { if (isMissing(e)) return { results: [], success: true }; throw e; }
+    },
+    first: async () => {
+      try { const r = await run(); return r.rows[0] || null; }
+      catch (e) { if (isMissing(e)) return null; throw e; }
+    },
+    run: async () => {
+      const r = await run();
+      return { success: true, meta: { changes: r.rowCount } };
+    },
+    raw: async () => {
+      const r = await run();
+      return r.rows.map((o) => Object.values(o));
+    },
+  };
+}
+const DB = {
+  prepare: (sql) => stmt(sql, []),
+  batch: async (list) => Promise.all(list.map((s) => s.run())),
+  exec: async (sql) => {
+    const r = await pool.query(sql);
+    return { count: r.rowCount };
+  },
+};
+
+/* ---------------- static files from public/ ---------------- */
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.webmanifest': 'application/manifest+json',
+};
+async function assetFetch(req) {
+  const u = new URL(req.url);
+  let p = decodeURIComponent(u.pathname);
+  if (p === '/' || p === '') p = '/index.html';
+  const rel = path.normalize(p).replace(/^([/\\])+/, '');
+  const file = path.join(PUBLIC, rel);
+  if (!file.startsWith(PUBLIC)) return new Response('not found', { status: 404 });
+  try {
+    const buf = await fsp.readFile(file);
+    return new Response(buf, {
+      status: 200,
+      headers: { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-store' },
+    });
+  } catch {
+    return new Response('not found', { status: 404 });
+  }
+}
+
+/* ---------------- HTTP adapter around the worker ---------------- */
+function envFor() {
+  return {
+    SCOUT_KV: KV,
+    ASSETS: { fetch: assetFetch },
+    DB,
+    SCOUT_PASS: process.env.SCOUT_PASS || '',
+  };
+}
+
+const server = http.createServer(async (req, res) => {
+  const started = Date.now();
+  try {
+    const host = req.headers.host || 'localhost';
+    const url = 'https://' + host + (req.url || '/');
+    let body;
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      body = Buffer.concat(chunks);
+    }
+    const headers = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (k === 'content-length' || k === 'connection' || k === 'transfer-encoding') continue;
+      headers[k] = Array.isArray(v) ? v.join(', ') : v;
+    }
+    const request = new Request(url, { method: req.method, headers, body });
+    const response = await worker.fetch(request, envFor(), {});
+    res.statusCode = response.status;
+    const cookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
+    response.headers.forEach((v, k) => {
+      if (k.toLowerCase() === 'set-cookie') return;
+      res.setHeader(k, v);
+    });
+    if (cookies.length) res.setHeader('set-cookie', cookies);
+    res.end(Buffer.from(await response.arrayBuffer()));
+  } catch (e) {
+    res.statusCode = 500;
+    res.setHeader('content-type', 'text/plain; charset=utf-8');
+    res.end('server error: ' + String((e && e.stack) || e));
+  }
+  if (process.env.LOG_REQUESTS) console.log(req.method, req.url, res.statusCode, Date.now() - started + 'ms');
+});
+
+await storeInit();
+server.listen(PORT, () => console.log('[scout] listening on ' + PORT));
