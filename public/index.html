@@ -26,6 +26,34 @@
 <div class="actionbar hide" id="actionbar"></div>
 <div class="toast" id="toast"></div>
 
+<script>
+/* لو قاعدة البيانات وصلت حدها اليومي: بانر واضح بدل ما التطبيق يعرض أرقام تجريبية من غير ما حد يعرف */
+(function () {
+  var shown = false;
+  function banner(msg) {
+    if (shown || !document.body) return;
+    shown = true;
+    var d = document.createElement('div');
+    d.setAttribute('dir', 'rtl');
+    d.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99998;background:#b42318;color:#fff;font:600 13px/1.8 system-ui,-apple-system,Tahoma,sans-serif;padding:10px 14px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.2)';
+    d.textContent = msg;
+    document.body.appendChild(d);
+  }
+  var of = window.fetch;
+  window.fetch = function () {
+    return of.apply(this, arguments).then(function (r) {
+      if (r.status === 500 || r.status === 503) {
+        r.clone().text().then(function (t) {
+          if (t && t.indexOf('row read limit') >= 0) {
+            banner('قاعدة البيانات وصلت الحد اليومي المجاني للقراءة — البيانات مش هتظهر لحد منتصف الليل UTC (2 صباحاً بتوقيت القاهرة). أي أرقام ظاهرة تحت مش حقيقية.');
+          }
+        }).catch(function () {});
+      }
+      return r;
+    });
+  };
+})();
+</script>
 <script src="data.js"></script>
 <script src="reqs.js"></script>
 <script src="app.js"></script>
@@ -34,6 +62,6 @@
 <script src="layers.js"></script>
 <script src="app-live.js"></script>
 <script src="selftest.js"></script>
-<script src="layers-app.js?v=12"></script>
+<script src="layers-app.js?v=13"></script>
 </body>
 </html>

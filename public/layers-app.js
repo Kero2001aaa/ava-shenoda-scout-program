@@ -63,8 +63,27 @@
   window.readFilter = readFilter;
 
   /* ---------------- الطبقة 10: من أنا + قفل قطاع قائد القطاع ---------------- */
+  // حساب مفعّل من غير دور: مفيش شاشات تفتح، فبنقولها له بدل ما يشوف شاشة فاضية أو أرقام مش حقيقية
+  function noPermsScreen(me) {
+    var box = document.createElement('div');
+    box.setAttribute('dir', 'rtl');
+    box.style.cssText = 'position:fixed;inset:0;background:#0f1b3d;display:flex;align-items:center;justify-content:center;padding:16px;z-index:99999;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif';
+    box.innerHTML = '<div style="background:#fff;border-radius:18px;padding:22px;max-width:380px;width:100%;box-sizing:border-box;color:#12203f">' +
+      '<h1 style="font-size:18px;margin:0 0 8px">حسابك شغال، بس لسه مالوش دور</h1>' +
+      '<p style="font-size:13.5px;color:#5a6480;line-height:1.8;margin:0 0 10px">دخلت صح باسم <b>' + esc(me.name || me.user || '') + '</b>، لكن الأدمن لسه محدّدش صلاحياتك، فمفيش شاشات تفتح.</p>' +
+      '<p style="font-size:13.5px;color:#5a6480;line-height:1.8;margin:0 0 14px">كلّم الأدمن يحدد دورك من صفحة الصلاحيات، وبعدها اعمل تحديث للصفحة.</p>' +
+      '<button id="npOut" style="width:100%;padding:12px;border:0;border-radius:12px;background:#1c2f6b;color:#fff;font-size:15px">خروج</button></div>';
+    document.body.appendChild(box);
+    var b = document.getElementById('npOut');
+    if (b) b.onclick = function () { fetch('/api/logout', { method: 'POST' }).then(function () { location.href = '/login'; }); };
+  }
   async function loadMe() {
     try { APP.me = await fetch('/api/me', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { APP.me = null; }
+    if (APP.me && APP.me.kind === 'account') {
+      var pm = APP.me.perms || {};
+      var anyPerm = Object.keys(pm).some(function (k) { return pm[k] === 'view' || pm[k] === 'edit'; });
+      if (!anyPerm) { noPermsScreen(APP.me); return APP.me; }
+    }
     if (APP.me && APP.me.scope) {
       APP.filter.sector = APP.me.scope;
       setHash({ sec: APP.me.scope });
