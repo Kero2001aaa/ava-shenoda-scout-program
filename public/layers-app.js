@@ -305,7 +305,10 @@
     const m = rows.filter(function (x) { return String(x.id) === String(id); })[0];
     const row = root.querySelector('[data-row="' + id + '"]');
     if (!m || !row) return;
-    const stages = (lk.stagesBySector || {})[m.sector] || [];
+    // سلم المراحل الثابت (نفس مصدر صفحة التسجيل) — مع الحفاظ على مرحلة الفرد الحالية لو مش في السلم
+    let stages = ((lk.stageLadder || {})[m.sector] || []).slice();
+    const curStage = String(m.stage || '').trim();
+    if (curStage && stages.indexOf(curStage) < 0) stages = [curStage].concat(stages);
     const canName = canEdit('people') || canEdit('edit') || (APP.me && APP.me.kind === 'master');
     const money = can('paid');
     row.innerHTML =

@@ -271,6 +271,15 @@ var actFor = /* @__PURE__ */ __name((p, method, sess) => {
   }
   return { act, writeNeedsEdit };
 }, "actFor");
+// ===== سلم المراحل الثابت (مصدر واحد للقوايم) =====
+var STAGE_LADDER = ["أولى ابتدائي", "ثانية ابتدائي", "ثالثة ابتدائي", "رابعة ابتدائي", "خامسة ابتدائي", "سادسة ابتدائي", "أولى اعدادي", "ثانية اعدادي", "ثالثة اعدادي", "أولى ثانوي", "ثانية ثانوي", "ثالثة ثانوي", "أولى جامعي", "ثانية جامعي", "ثالثة جامعي", "رابعة جامعي", "آخر سنة جامعية"];
+var STAGE_SLICES = { "براعم": [0, 2], "أشبال": [3, 5], "زهرات": [3, 5], "كشافة": [6, 8], "مرشدات": [6, 8], "متقدم": [9, 11], "رائدات": [9, 11], "جوالة": [12, 16] };
+var stageLadderFor = /* @__PURE__ */ __name((sec) => {
+  const sl = STAGE_SLICES[String(sec || "")];
+  const out = sl ? STAGE_LADDER.slice(sl[0], sl[1] + 1) : STAGE_LADDER.slice();
+  if (out.indexOf("خريج") < 0) out.push("خريج");
+  return out;
+}, "stageLadderFor");
 var MEMBER_FIELDS = {
   name: { max: 60, check: /* @__PURE__ */ __name((v) => String(v || "").trim().split(/\s+/).filter(Boolean).length >= 2 ? "" : "\u0627\u0644\u0627\u0633\u0645 \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0643\u0644\u0645\u062A\u064A\u0646 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644", "check") },
   stage: { max: 20, check: /* @__PURE__ */ __name((v) => String(v || "").trim() ? "" : "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0645\u0637\u0644\u0648\u0628\u0629", "check") },
@@ -441,17 +450,8 @@ a{color:#1c2f6b;font-size:13px}</style></head>
 </div>
 <script>
 var MONTHS=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
-var LADDER={
- 'أشبال':['أولى ابتدائي','ثانية ابتدائي','ثالثة ابتدائي','رابعة ابتدائي','خامسة ابتدائي','سادسة ابتدائي'],
- 'زهرات':['أولى ابتدائي','ثانية ابتدائي','ثالثة ابتدائي','رابعة ابتدائي','خامسة ابتدائي','سادسة ابتدائي'],
- 'كشافة':['أولى اعدادي','ثانية اعدادي','ثالثة اعدادي'],
- 'مرشدات':['أولى اعدادي','ثانية اعدادي','ثالثة اعدادي'],
- 'متقدم':['أولى ثانوي','ثانية ثانوي','ثالثة ثانوي'],
- 'رائدات':['أولى ثانوي','ثانية ثانوي','ثالثة ثانوي'],
- 'جوالة':['ثالثة ثانوي','أولى جامعي','ثانية جامعي','ثالثة جامعي','رابعة جامعي','آخر سنة جامعية']
-};
 var GRAD='خريج';
-var STAGES_BY_SECTOR={};
+var STAGE_LADDER_BY_SECTOR={};
 function fill(sel,items){sel.innerHTML='';items.forEach(function(v){var o=document.createElement('option');o.value=v;o.textContent=v;sel.appendChild(o);});}
 (function(){
   var bd=document.getElementById('bd'),bm=document.getElementById('bm'),by=document.getElementById('by');
@@ -462,17 +462,14 @@ function fill(sel,items){sel.innerHTML='';items.forEach(function(v){var o=docume
   fill(by,['سنة'].concat(years));
   bd.value='يوم';bm.value='شهر';by.value='سنة';
 })();
-var FULL=['أولى ابتدائي','ثانية ابتدائي','ثالثة ابتدائي','رابعة ابتدائي','خامسة ابتدائي','سادسة ابتدائي','أولى اعدادي','ثانية اعدادي','ثالثة اعدادي','أولى ثانوي','ثانية ثانوي','ثالثة ثانوي','أولى جامعي','ثانية جامعي','ثالثة جامعي','رابعة جامعي','آخر سنة جامعية'];
 function stageList(sec){
-  // المراحل بتيجي من البيانات الحقيقية بس — مفيش اختراع مراحل لقطاع مالوش بيانات
-  var out=((STAGES_BY_SECTOR||{})[sec]||[]).slice();
-  if(out.length&&out.indexOf(GRAD)<0)out.push(GRAD);
-  return out;
+  // سلم ثابت واحد بييجي من السيرفر — مفيش مراحل مخترعة ولا مشتقة من البيانات
+  return ((STAGE_LADDER_BY_SECTOR||{})[sec]||[]).slice();
 }
 fetch('/api/sectors-public').then(function(r){return r.json();}).then(function(d){
   var sel=document.getElementById('sector');
   (d.sectors||[]).forEach(function(s){var o=document.createElement('option');o.value=s;o.textContent=s;sel.appendChild(o);});
-  STAGES_BY_SECTOR=d.stagesBySector||{};
+  STAGE_LADDER_BY_SECTOR=d.stageLadder||{};
   sel.onchange=function(){
     var st=document.getElementById('stage');
     var list=stageList(sel.value);
@@ -688,7 +685,10 @@ var index_default = {
       });
       const SECTOR_ORDER = ["براعم", "أشبال", "زهرات", "كشافة", "مرشدات", "متقدم", "رائدات", "جوالة", "مساعدين قادة", "قادة"];
       const extra = secs.filter((x) => SECTOR_ORDER.indexOf(x) < 0).sort();
-      return json({ sectors: SECTOR_ORDER.concat(extra), sectorOrder: SECTOR_ORDER, stagesBySector, roles });
+      const ordered = SECTOR_ORDER.concat(extra);
+      const stageLadder = {};
+      ordered.forEach((sec) => { stageLadder[sec] = stageLadderFor(sec); });
+      return json({ sectors: ordered, sectorOrder: SECTOR_ORDER, stagesBySector, stageLadder, roles });
     }
     if (p === "/api/signup" && req.method === "POST") {
       const b = await req.json().catch(() => ({}));
