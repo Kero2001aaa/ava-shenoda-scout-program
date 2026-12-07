@@ -260,7 +260,16 @@ async function buildArchive() {
   for (const k of kvNames) {
     if (SENSITIVE_KEY.test(k)) continue;
     if (k.startsWith('backup')) continue;
-    try { push('data/kv/' + k.replace(/[^\w.\-:]/g, '_') + '.json', await kvGet(k)); } catch {}
+    try {
+      let raw = await kvGet(k);
+      if (k === 'accounts') {
+        try {
+          const arr = JSON.parse(raw || '[]');
+          raw = JSON.stringify(Array.isArray(arr) ? arr.map((a) => { const c = { ...a }; delete c.salt; delete c.hash; delete c.verify_code; return c; }) : arr, null, 1);
+        } catch {}
+      }
+      push('data/kv/' + k.replace(/[^\w.\-:]/g, '_') + '.json', raw);
+    } catch {}
   }
   const kvJson = async (k, d) => { try { return JSON.parse((await kvGet(k)) || 'null') ?? d; } catch { return d; } };
   const members = Array.isArray(doc.members) ? doc.members : [];
