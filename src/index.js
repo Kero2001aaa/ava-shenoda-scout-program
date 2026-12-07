@@ -482,12 +482,20 @@ var cardDrop = /* @__PURE__ */ __name(async (env, id) => {
   } catch (e) {
   }
 }, "cardDrop");
+/* جلسة قراءة عامة: أي GET من غير تسجيل دخول بياخدها، وكل الكتابة محتاجة جلسة حقيقية */
+var PUBLIC_SESSION = {
+  kind: "public", uid: "guest", user: "guest", name: "\u0632\u0627\u0626\u0631", role: "\u0642\u0631\u0627\u0621\u0629 \u0641\u0642\u0637", roleId: "", sector: "",
+  perms: { view: "view", edit: "view", add: "view", del: "view", money: "view", paid: "view", export: "none", nid: "view", health: "view", accounts: "none", struct: "view", settings: "view" }
+};
+function publicSessionFor(req) {
+  return req && req.method === "GET" ? PUBLIC_SESSION : null;
+}
 var getSession = /* @__PURE__ */ __name(async (req, env) => {
   const want = await authCookie(env);
   const got = readCookie(req, "scout_auth");
   if (got && await masterCookieOk(env, got)) return { kind: "master", uid: "master", name: "\u0623\u062F\u0645\u0646", user: "admin", role: "\u0623\u062F\u0645\u0646", perms: FULL_PERMS };
   const tok = req.headers.get("x-scout-session") || readCookie(req, "scout_sid");
-  if (!tok) return null;
+  if (!tok) return publicSessionFor(req);
   const sessions = await kvJson(env, "sessions", {});
   const rec = sessions[tok];
   if (!rec) return null;
