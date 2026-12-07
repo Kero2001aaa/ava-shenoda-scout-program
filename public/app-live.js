@@ -4376,9 +4376,11 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
             const chip = Array.prototype.slice.call(document.querySelectorAll('#mask [data-fs]')).filter(function (x) {
               return String(x.dataset.fs || '') === sec || String(x.innerText || '').trim() === sec;
             })[0];
-            if (chip) chip.click();
-          }, 300);
-        }, 200);
+            if (!chip) return;
+            chip.click();
+            setTimeout(function () { if (typeof closeModal === 'function') closeModal(); }, 500);
+          }, 600);
+        }, 400);
       };
       const bFull = document.getElementById('cFull');
       if (bFull) bFull.onclick = function () { if (typeof LEGACY === 'function') LEGACY(key || m.id); };
