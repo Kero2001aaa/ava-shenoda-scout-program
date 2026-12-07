@@ -973,6 +973,56 @@ async function docSave(env, doc) {
   doc.updated_at = (/* @__PURE__ */ new Date()).toISOString();
   await env.SCOUT_KV.put(DOC_KEY, JSON.stringify(doc));
 }
+// ===== مرآة المستند: أي كتابة على أي مفتاح KV بتتحفظ جوه المستند وبتتسجل في سجل التغييرات =====
+var MIR = { actor: "app" };
+function mirSkip(k) {
+  if (k === DOC_KEY || k === "real_data" || k === "sessions") return true;
+  if (k.indexOf("c:") === 0 || k.indexOf("last:") === 0 || k.indexOf("map:") === 0) return true;
+  return false;
+}
+function mirBrief(v) {
+  if (v === void 0 || v === null) return "";
+  var t = typeof v === "string" ? v : JSON.stringify(v);
+  if (t == null) return "";
+  return t.length <= 400 ? t : ("bytes=" + t.length + " head=" + t.slice(0, 160));
+}
+function kvMirrorEnv(env0) {
+  var st = { loaded: false, doc: null };
+  async function load() {
+    if (st.loaded) return st.doc;
+    st.loaded = true;
+    try {
+      var raw = await env0.SCOUT_KV.get(DOC_KEY);
+      if (raw) st.doc = JSON.parse(raw);
+    } catch (e) { st.doc = null; }
+    return st.doc;
+  }
+  var kv = {
+    get: function (k, o) { return env0.SCOUT_KV.get(k, o); },
+    delete: function (k) { return env0.SCOUT_KV.delete(k); },
+    list: function (o) { return env0.SCOUT_KV.list(o); },
+    put: async function (k, v, o) {
+      var r = await env0.SCOUT_KV.put(k, v, o);
+      if (!mirSkip(k)) {
+        try {
+          var doc = await load();
+          if (doc) {
+            doc.kv = doc.kv || {};
+            var before = mirBrief(doc.kv[k]);
+            var parsed = null;
+            try { parsed = JSON.parse(v); } catch (e) { parsed = String(v); }
+            doc.kv[k] = parsed;
+            docLog(doc, { at: (/* @__PURE__ */ new Date()).toISOString(), actor: MIR.actor, kind: "kv", field: k, before: before, after: mirBrief(parsed) });
+            doc.updated_at = (/* @__PURE__ */ new Date()).toISOString();
+            await env0.SCOUT_KV.put(DOC_KEY, JSON.stringify(doc));
+          }
+        } catch (e) {}
+      }
+      return r;
+    }
+  };
+  return new Proxy(env0, { get: function (t, prop) { return prop === "SCOUT_KV" ? kv : t[prop]; } });
+}
 // المدفوع = قيمة الشيت (اللي اتستوردت) + أي دفعة اتسجلت من التطبيق.
 // كده الرقم الحالي هو رقم الشيت بالظبط، والدفعات الجديدة بتزيد فوقه، ولما يتدمج سجل D1
 // القديم بيتحط في الدفعات بس من غير ما يتحسب مرتين.
@@ -1021,6 +1071,94 @@ function csvOf(rows, cols) {
 }
 // بيرجع رد أو null لو المسار مش من بتاعه
 async function docRoute(p, req, env, sess, u) {
+  if (p === "/api/doc/seed" && req.method === "POST") {
+    const doc = await docLoad(env);
+    doc.kv = doc.kv || {};
+    const names = [];
+    let cursor = null;
+    for (let i = 0; i < 30; i++) {
+      const page = await env.SCOUT_KV.list(cursor ? { cursor } : {});
+      for (const k of (page.keys || [])) names.push(k.name);
+      if (page.list_complete) break;
+      cursor = page.cursor;
+    }
+    let n = 0;
+    for (const k of names) {
+      if (mirSkip(k)) continue;
+      try {
+        const raw = await env.SCOUT_KV.get(k);
+        let v = raw;
+        try { v = JSON.parse(raw); } catch (e) {}
+        doc.kv[k] = v;
+        n++;
+      } catch (e) {}
+    }
+    docLog(doc, { at: (/* @__PURE__ */ new Date()).toISOString(), actor: MIR.actor, kind: "seed", field: "kv", before: "", after: n + " keys" });
+    await docSave(env, doc);
+    return json({ ok: true, keys: names.length, mirrored: n, total: Object.keys(doc.kv).length });
+  }
+  if (p === "/api/cash") {
+    const rawC = await env.SCOUT_KV.get("cash");
+    let books = [];
+    try { books = rawC ? JSON.parse(rawC) : []; } catch (e) { books = []; }
+    if (!Array.isArray(books) || !books.length) {
+      books = [
+        { id: "camp2027", name: "خزنة معسكر ٢٠٢٧", kind: "معسكر", entries: [] },
+        { id: "sub", name: "خزنة الاشتراك السنوي", kind: "سنوي", entries: [] },
+        { id: "general", name: "خزنة عامة", kind: "عام", entries: [] }
+      ];
+    }
+    books.forEach((b) => { b.entries = b.entries || []; });
+    if (req.method === "GET") return json({ books, src: "kv-doc" });
+    const b = await req.json().catch(() => ({}));
+    const who = String(sess.name || "النظام").slice(0, 40);
+    const op = String(b.op || "");
+    if (op === "addbook") {
+      books.push({ id: "b" + Date.now(), name: String(b.name || "خزنة").slice(0, 60), kind: String(b.kind || "عام").slice(0, 20), entries: [] });
+    } else {
+      const bk = books.find((x) => x.id === String(b.id || ""));
+      if (!bk) return bad("الخزنة مش موجودة", 404);
+      if (op === "entry") {
+        const amt = Number(b.amount || 0);
+        if (!(amt > 0)) return bad("مبلغ غير صحيح");
+        bk.entries.push({ id: Date.now(), dir: b.dir === "out" ? "out" : "in", amount: amt, note: String(b.note || "").slice(0, 120), who, ts: (/* @__PURE__ */ new Date()).toISOString() });
+      } else if (op === "del") {
+        const before = bk.entries.length;
+        bk.entries = bk.entries.filter((e) => String(e.id) !== String(b.entry));
+        if (bk.entries.length === before) return bad("الحركة مش موجودة", 404);
+      } else return bad("عملية غير معروفة");
+    }
+    await env.SCOUT_KV.put("cash", JSON.stringify(books));
+    await logEdit(env, { who, what: op === "del" ? "حذف حركة خزنة" : op === "addbook" ? "إضافة خزنة" : "حركة خزنة", target: String(b.id || b.name || ""), field: "cash", before: "", after: String(b.amount || "") });
+    return json({ ok: true, books, src: "kv-doc" });
+  }
+  if (p === "/api/export/full") {
+    const doc = await docLoad(env);
+    const names = [];
+    let cursor = null;
+    for (let i = 0; i < 30; i++) {
+      const page = await env.SCOUT_KV.list(cursor ? { cursor } : {});
+      for (const k of (page.keys || [])) names.push(k.name);
+      if (page.list_complete) break;
+      cursor = page.cursor;
+    }
+    const out = { exported_at: (/* @__PURE__ */ new Date()).toISOString(), doc, kv: {}, kv_keys: [] };
+    for (const k of names) {
+      if (k === DOC_KEY || k === "sessions") continue;
+      if (k.indexOf("c:") === 0 || k.indexOf("last:") === 0 || k.indexOf("map:") === 0) continue;
+      out.kv_keys.push(k);
+      try {
+        const raw = await env.SCOUT_KV.get(k);
+        let v = raw;
+        try { v = JSON.parse(raw); } catch (e) {}
+        out.kv[k] = v;
+      } catch (e) { out.kv[k] = null; }
+    }
+    return new Response(JSON.stringify(out), { status: 200, headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-disposition": 'attachment; filename="scout-full-' + (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) + '.json"',
+      "cache-control": "no-store" } });
+  }
   if (p === "/api/export/doc") {
     const doc = await docLoad(env);
     return new Response(JSON.stringify(doc, null, 1), { status: 200, headers: {
@@ -1142,7 +1280,7 @@ var index_default = {
   // الغلاف ده بيمسك أي استثناء من أي مسار، عام أو محمي، ويحوله لرد مفهوم.
   async fetch(req, env) {
     try {
-      env = instrumentDb(env);
+      env = kvMirrorEnv(instrumentDb(env));
       const isWrite = req.method !== "GET" && req.method !== "HEAD";
       if (isWrite) await bumpStamp(env);
       let res = null;
@@ -1370,6 +1508,7 @@ var index_default = {
       return new Response(publicMapHtml({ nodes: nodesP, edges: edgesP, chains: chainsP }), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300" } });
     }
     const sess = await getSession(req, env);
+    MIR.actor = String(sess && sess.name || "app");
     const ok = !!sess;
     if (p === "/login") {
       if (ok) return Response.redirect(u.origin + "/", 302);
