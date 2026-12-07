@@ -395,47 +395,93 @@ var readCookie = /* @__PURE__ */ __name((req, name) => {
   return hit ? hit.slice(name.length + 1) : "";
 }, "readCookie");
 var SIGNUP_HTML = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>\u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F \u2014 \u0628\u0631\u0646\u0627\u0645\u062C \u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0629</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>حساب جديد — برنامج المجموعة</title>
 <style>body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#0f1b3d;color:#fff;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
 .box{width:100%;max-width:380px;padding:22px;background:#fff;color:#12203f;border-radius:18px;box-sizing:border-box}
 h1{font-size:18px;margin:0 0 6px}p{font-size:13px;color:#5a6480;margin:0 0 14px}
 label{display:block;font-size:12.5px;color:#5a6480;margin:10px 0 4px}
-input,select,textarea{width:100%;padding:12px;border:1px solid #d5dae6;border-radius:12px;font-size:15px;box-sizing:border-box;font-family:inherit}
+input,select,textarea{width:100%;padding:12px;border:1px solid #d5dae6;border-radius:12px;font-size:15px;box-sizing:border-box;font-family:inherit;background:#fff}
+.row3{display:grid;grid-template-columns:1fr 1.3fr 1.1fr;gap:8px}
+.row3 select{padding:12px 6px}
 button{width:100%;margin-top:14px;padding:13px;border:0;border-radius:12px;background:#1c2f6b;color:#fff;font-size:15px;font-weight:600}
 .err{color:#b42318;font-size:12.5px;margin-top:10px;min-height:16px}
 .ok{background:#0E7A57;border-radius:12px;padding:14px;margin-top:12px;color:#fff;font-size:14px}
 code{display:block;background:#f3f5fa;color:#12203f;border-radius:10px;padding:10px;margin:6px 0;font-size:18px;letter-spacing:1px;text-align:center;font-weight:700}
 a{color:#1c2f6b;font-size:13px}</style></head>
 <body><div class="box" id="box">
-<h1>\u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F</h1><p>\u0627\u0643\u062A\u0628 \u0628\u064A\u0627\u0646\u0627\u062A\u0643\u060C \u0648\u0647\u0646\u0637\u0644\u0639\u0644\u0643 \u0627\u0633\u0645 \u0645\u0633\u062A\u062E\u062F\u0645 \u0648\u0643\u0644\u0645\u0629 \u0633\u0631. \u0627\u0644\u062D\u0633\u0627\u0628 \u0628\u064A\u0634\u062A\u063A\u0644 \u0628\u0639\u062F \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646.</p>
-<label>\u0627\u0644\u0627\u0633\u0645 \u0628\u0627\u0644\u0643\u0627\u0645\u0644</label><input id="name" autocomplete="name" placeholder="\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0631\u0628\u0627\u0639\u064A">
-<label>\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A</label><input id="nid" inputmode="numeric" maxlength="14" placeholder="\u0661\u0664 \u0631\u0642\u0645">
-<label>\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">
-<label>\u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0645\u064A\u0644\u0627\u062F</label><input id="birth" placeholder="\u0645\u062B\u0627\u0644: 2010-05-12">
-<label>\u0627\u0644\u0642\u0637\u0627\u0639</label><select id="sector"><option value="">\u0627\u062E\u062A\u0627\u0631 \u0627\u0644\u0642\u0637\u0627\u0639</option></select>
-<label>\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u062F\u0631\u0627\u0633\u064A\u0629</label><input id="stage" placeholder="\u0645\u062B\u0627\u0644: \u0623\u0648\u0644\u0649 \u0625\u0639\u062F\u0627\u062F\u064A">
-<label>\u0645\u0644\u0627\u062D\u0638\u0627\u062A (\u0627\u062E\u062A\u064A\u0627\u0631\u064A)</label><textarea id="note" rows="2" placeholder="\u0623\u064A \u062D\u0627\u062C\u0629 \u062A\u062D\u0628 \u062A\u0642\u0648\u0644\u0647\u0627"></textarea>
-<button id="go">\u0633\u062C\u0651\u0644</button><div class="err" id="e"></div>
-<div style="margin-top:12px;text-align:center"><a href="/login">\u0639\u0646\u062F\u0643 \u062D\u0633\u0627\u0628\u061F \u0627\u062F\u062E\u0644</a></div>
+<h1>حساب جديد</h1><p>اكتب بياناتك، وهنطلعلك اسم مستخدم وكلمة سر. الحساب بيشتغل بعد موافقة الأدمن.</p>
+<label>الاسم بالكامل</label><input id="name" autocomplete="name" placeholder="الاسم الرباعي">
+<label>الرقم القومي</label><input id="nid" inputmode="numeric" maxlength="14" placeholder="١٤ رقم">
+<label>التليفون</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">
+<label>تاريخ الميلاد</label>
+<div class="row3"><select id="bd"></select><select id="bm"></select><select id="by"></select></div>
+<label>الدور المطلوب</label><select id="role"><option value="">اختار الدور</option></select>
+<label>القطاع</label><select id="sector"><option value="">اختار القطاع</option></select>
+<label>المرحلة الدراسية (المنتهية)</label><select id="stage" disabled><option value="">اختار القطاع الأول</option></select>
+<label>ملاحظات (اختياري)</label><textarea id="note" rows="2" placeholder="أي حاجة تحب تقولها"></textarea>
+<button id="go">سجّل</button><div class="err" id="e"></div>
+<div style="margin-top:12px;text-align:center"><a href="/login">عندك حساب؟ ادخل</a></div>
 </div>
 <script>
+var MONTHS=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+var LADDER={
+ 'أشبال':['أولى ابتدائي','ثانية ابتدائي','ثالثة ابتدائي','رابعة ابتدائي','خامسة ابتدائي','سادسة ابتدائي'],
+ 'زهرات':['أولى ابتدائي','ثانية ابتدائي','ثالثة ابتدائي','رابعة ابتدائي','خامسة ابتدائي','سادسة ابتدائي'],
+ 'كشافة':['أولى اعدادي','ثانية اعدادي','ثالثة اعدادي'],
+ 'مرشدات':['أولى اعدادي','ثانية اعدادي','ثالثة اعدادي'],
+ 'متقدم':['أولى ثانوي','ثانية ثانوي','ثالثة ثانوي'],
+ 'رائدات':['أولى ثانوي','ثانية ثانوي','ثالثة ثانوي'],
+ 'جوالة':['ثالثة ثانوي','أولى جامعي','ثانية جامعي','ثالثة جامعي','رابعة جامعي','آخر سنة جامعية']
+};
+var GRAD='خريج';
+var STAGES_BY_SECTOR={};
+function fill(sel,items){sel.innerHTML='';items.forEach(function(v){var o=document.createElement('option');o.value=v;o.textContent=v;sel.appendChild(o);});}
+(function(){
+  var bd=document.getElementById('bd'),bm=document.getElementById('bm'),by=document.getElementById('by');
+  var days=[];for(var d=1;d<=31;d++)days.push(String(d));
+  fill(bd,['يوم'].concat(days));fill(bm,['شهر'].concat(MONTHS));
+  var years=[];var now=new Date().getFullYear();
+  for(var y=now-6;y>=1940;y--)years.push(String(y));
+  fill(by,['سنة'].concat(years));
+  bd.value='يوم';bm.value='شهر';by.value='سنة';
+})();
+var FULL=['أولى ابتدائي','ثانية ابتدائي','ثالثة ابتدائي','رابعة ابتدائي','خامسة ابتدائي','سادسة ابتدائي','أولى اعدادي','ثانية اعدادي','ثالثة اعدادي','أولى ثانوي','ثانية ثانوي','ثالثة ثانوي','أولى جامعي','ثانية جامعي','ثالثة جامعي','رابعة جامعي','آخر سنة جامعية'];
+function stageList(sec){
+  var out=(LADDER[sec]||FULL).slice();
+  if(out.indexOf(GRAD)<0)out.push(GRAD);
+  return out;
+}
 fetch('/api/sectors-public').then(function(r){return r.json();}).then(function(d){
   var sel=document.getElementById('sector');
   (d.sectors||[]).forEach(function(s){var o=document.createElement('option');o.value=s;o.textContent=s;sel.appendChild(o);});
+  STAGES_BY_SECTOR=d.stagesBySector||{};
+  var rs=document.getElementById('role');
+  (d.roles||[]).forEach(function(r){var o=document.createElement('option');o.value=r;o.textContent=r;rs.appendChild(o);});
+  sel.onchange=function(){
+    var st=document.getElementById('stage');
+    var list=stageList(sel.value);
+    if(!sel.value){st.innerHTML='<option value="">اختار القطاع الأول</option>';st.disabled=true;return;}
+    fill(st,['اختار المرحلة'].concat(list));st.disabled=false;
+  };
 }).catch(function(){});
 document.getElementById('go').onclick=async function(){
-  var b={name:document.getElementById('name').value,nid:document.getElementById('nid').value,phone:document.getElementById('phone').value,
-         birth:document.getElementById('birth').value,sector:document.getElementById('sector').value,
-         stage:document.getElementById('stage').value,note:document.getElementById('note').value};
   var e=document.getElementById('e'); e.textContent='';
+  var bd=document.getElementById('bd').value,bm=document.getElementById('bm').value,by=document.getElementById('by').value;
+  if(bd==='يوم'||bm==='شهر'||by==='سنة'){e.textContent='اختار تاريخ الميلاد من يوم وشهر وسنة';return;}
+  var mi=MONTHS.indexOf(bm)+1;
+  var birth=by+'-'+('0'+mi).slice(-2)+'-'+('0'+bd).slice(-2);
+  var stageEl=document.getElementById('stage');
+  var b={name:document.getElementById('name').value,nid:document.getElementById('nid').value,phone:document.getElementById('phone').value,
+         birth:birth,role:document.getElementById('role').value,sector:document.getElementById('sector').value,
+         stage:stageEl.value,note:document.getElementById('note').value};
   var r=await fetch('/api/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
   var j={}; try{j=await r.json();}catch(x){}
-  if(!r.ok){e.textContent=j.error||'\u0645\u0634 \u0642\u0627\u062F\u0631 \u0623\u0633\u062C\u0651\u0644';return;}
-  document.getElementById('box').innerHTML='<h1>\u062D\u0633\u0627\u0628\u0643 \u0627\u062A\u0639\u0645\u0644</h1>'+
-    (j.pending?'<p>\u062D\u0633\u0627\u0628\u0643 \u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646. \u0627\u062D\u0641\u0638 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u062F\u064A\u060C \u0648\u0647\u062A\u0633\u062A\u062E\u062F\u0645\u0647\u0627 \u0644\u0644\u062F\u062E\u0648\u0644 \u0628\u0639\u062F \u0645\u0627 \u064A\u062A\u0641\u0639\u0651\u0644.</p>':'<p>\u062D\u0633\u0627\u0628\u0643 \u0634\u063A\u0627\u0644. \u0627\u062D\u0641\u0638 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u062F\u064A \u0644\u0644\u062F\u062E\u0648\u0644.</p>')+
-    '<label>\u0627\u0633\u0645 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645</label><code>'+j.user+'</code><label>\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631</label><code>'+j.pass+'</code>'+
-    '<div class="ok">\u0635\u0648\u0651\u0631 \u0627\u0644\u0634\u0627\u0634\u0629 \u062F\u064A \u0623\u0648 \u0627\u0643\u062A\u0628\u0647\u0645 \u0641\u064A \u0645\u0643\u0627\u0646 \u0622\u0645\u0646 \u2014 \u0645\u0634 \u0647\u062A\u0638\u0647\u0631 \u062A\u0627\u0646\u064A.</div>'+
-    '<div style="margin-top:14px;text-align:center"><a href="/login">\u0631\u0648\u062D \u0644\u0634\u0627\u0634\u0629 \u0627\u0644\u062F\u062E\u0648\u0644</a></div>';
+  if(!r.ok){e.textContent=j.error||'مش قادر أسجّل';return;}
+  document.getElementById('box').innerHTML='<h1>حسابك اتعمل</h1>'+
+    (j.pending?'<p>حسابك مستني موافقة الأدمن. احفظ البيانات دي، وهتستخدمها للدخول بعد ما يتفعّل.</p>':'<p>حسابك شغال. احفظ البيانات دي للدخول.</p>')+
+    '<label>اسم المستخدم</label><code>'+j.user+'</code><label>كلمة السر</label><code>'+j.pass+'</code>'+
+    '<div class="ok">صوّر الشاشة دي أو اكتبهم في مكان آمن — مش هتظهر تاني.</div>'+
+    '<div style="margin-top:14px;text-align:center"><a href="/login">روح لشاشة الدخول</a></div>';
 };
 <\/script></body></html>`;
 var LOGIN_HTML = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
@@ -600,16 +646,31 @@ var index_default = {
     if (p === "/api/sectors-public") {
       const raw = await env.SCOUT_KV.get("real_data");
       let secs = [];
+      const stagesBySector = {};
       try {
         const d = raw ? JSON.parse(raw) : null;
         const set = {};
         (d && d.rows || []).forEach((r) => {
           if (r.s) set[r.s] = 1;
+          const stg = String(r.st || r.stage || "").trim();
+          if (r.s && stg) {
+            stagesBySector[r.s] = stagesBySector[r.s] || [];
+            if (stagesBySector[r.s].indexOf(stg) < 0) stagesBySector[r.s].push(stg);
+          }
         });
         secs = Object.keys(set);
       } catch (e) {
       }
-      return json({ sectors: secs });
+      let roles = [];
+      try {
+        const stg2 = await kvJson(env, "settings", {});
+        roles = (Array.isArray(stg2.roles) ? stg2.roles : []).map((r) => String(r && r.name || "")).filter(Boolean);
+      } catch (e) {
+      }
+      ["مساعد قائد", "قائد"].forEach((extraRole) => {
+        if (roles.indexOf(extraRole) < 0) roles.push(extraRole);
+      });
+      return json({ sectors: secs, stagesBySector, roles });
     }
     if (p === "/api/signup" && req.method === "POST") {
       const b = await req.json().catch(() => ({}));
@@ -619,10 +680,21 @@ var index_default = {
       const birth = String(b.birth || "").trim().slice(0, 20);
       const sector = String(b.sector || "").trim().slice(0, 40);
       const stage = String(b.stage || "").trim().slice(0, 40);
+      const roleReqRaw = String(b.role || "").trim().slice(0, 40);
       const note = String(b.note || "").trim().slice(0, 200);
       if (!name || name.split(/\s+/).length < 2) return bad("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645\u0643 \u0628\u0627\u0644\u0643\u0627\u0645\u0644");
       if (nid.length !== 14) return bad("\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A \u0644\u0627\u0632\u0645 \u0661\u0664 \u0631\u0642\u0645");
       if (phone.length < 10) return bad("\u0631\u0642\u0645 \u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0645\u0634 \u0645\u0638\u0628\u0648\u0637");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(birth)) return bad("\u0627\u062E\u062A\u0627\u0631 \u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0645\u064A\u0644\u0627\u062F \u0645\u0646 \u0627\u0644\u0642\u0648\u0627\u0626\u0645");
+      let roleReq = "";
+      try {
+        const stR = await kvJson(env, "settings", {});
+        const allowed = (Array.isArray(stR.roles) ? stR.roles : []).map((r) => String(r && r.name || "")).filter(Boolean);
+        ["\u0645\u0633\u0627\u0639\u062F \u0642\u0627\u0626\u062F", "\u0642\u0627\u0626\u062F"].forEach((x) => { if (allowed.indexOf(x) < 0) allowed.push(x); });
+        if (roleReqRaw && allowed.indexOf(roleReqRaw) >= 0) roleReq = roleReqRaw;
+      } catch (e) {
+        roleReq = "";
+      }
       const accounts = await kvJson(env, "accounts", []);
       if (accounts.some((a) => a.nid && a.nid === nid)) return bad("\u0641\u064A\u0647 \u062D\u0633\u0627\u0628 \u0645\u0642\u062F\u0645 \u0628\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A \u062F\u0647 \u0628\u0627\u0644\u0641\u0639\u0644");
       const st = await kvJson(env, "settings", {});
@@ -647,6 +719,7 @@ var index_default = {
         user,
         name,
         roleId: "",
+        roleReq,
         salt,
         hash,
         perms: {},
@@ -664,6 +737,7 @@ var index_default = {
       accounts.push(acc);
       await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
       await logEdit(env, { who: name, what: "\u0637\u0644\u0628 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F", target: user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "", after: acc.status });
+      if (roleReq) await logEdit(env, { who: name, what: "\u0637\u0644\u0628 \u062F\u0648\u0631 \u0641\u064A \u0627\u0644\u062A\u0633\u062C\u064A\u0644", target: user, field: "\u0627\u0644\u062F\u0648\u0631 \u0627\u0644\u0645\u0637\u0644\u0648\u0628", before: "", after: roleReq });
       return json({ ok: true, user, pass, status: acc.status, pending: !autoActive });
     }
     if (p === "/map" && req.method === "GET") {
@@ -702,7 +776,7 @@ var index_default = {
     if (p === "/api/accounts") {
       if (!canAccounts(sess)) return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
       const accounts = await kvJson(env, "accounts", []);
-      if (req.method === "GET") return json({ accounts: accounts.map((a) => ({ id: a.id, user: a.user, name: a.name, roleId: a.roleId, active: a.active !== false, status: a.status || "active", perms: a.perms || {}, created: a.created || "", nid: a.nid || "", phone: a.phone || "", sector: a.sector || "", stage: a.stage || "", note: a.note || "", source: a.source || "" })) });
+      if (req.method === "GET") return json({ accounts: accounts.map((a) => ({ id: a.id, user: a.user, name: a.name, roleId: a.roleId, active: a.active !== false, status: a.status || "active", perms: a.perms || {}, created: a.created || "", nid: a.nid || "", phone: a.phone || "", sector: a.sector || "", stage: a.stage || "", note: a.note || "", roleReq: a.roleReq || "", source: a.source || "" })) });
       const b = await req.json().catch(() => ({}));
       const op = String(b.op || "");
       if (op === "add") {
