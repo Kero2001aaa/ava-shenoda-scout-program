@@ -70,6 +70,7 @@ var referenceHtml = /* @__PURE__ */ __name(() => {
   const css = 'body{margin:0;background:#f4efec;color:#251f21;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}' +
     '.wrap{max-width:820px;margin:0 auto;background:#fff;min-height:100vh;padding:18px 16px 44px;box-sizing:border-box}' +
     'a.back{display:inline-block;font-size:13px;color:#1c2f6b;text-decoration:none;margin-bottom:14px}' +
+    'a.dl{display:inline-block;margin:0 0 14px 10px;background:#1c2f6b;color:#fff;text-decoration:none;font-size:13px;padding:8px 14px;border-radius:10px}' +
     'h1{font-size:22px;margin:0 0 6px;line-height:1.35}.fact{color:#585254;font-size:13px;margin:0 0 10px}' +
     'p.intro{color:#585254;font-size:14px;line-height:1.75;margin:0 0 16px}' +
     'h2{font-size:17px;margin:26px 0 6px;padding-top:14px;border-top:1px solid #eae9ea}' +
@@ -81,8 +82,42 @@ var referenceHtml = /* @__PURE__ */ __name(() => {
     '.note{background:#f4efec;border-radius:12px;padding:12px;font-size:13px;line-height:1.75;margin:8px 0 6px}' +
     '.foot{color:#585254;font-size:12px;line-height:1.8;margin-top:26px;border-top:1px solid #eae9ea;padding-top:12px}' +
     '@media(min-width:760px){.wrap{padding:28px 34px 56px}h1{font-size:26px}h2{font-size:19px}.top b{font-size:15px}.d{font-size:14px}}';
-  return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\u0645\u0631\u062c\u0639 \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629</title><style>' + css + '</style></head><body><div class="wrap"><a class="back" href="/">\u2192 \u0627\u0644\u0631\u062c\u0648\u0639 \u0644\u0644\u0628\u0631\u0646\u0627\u0645\u062c</a><h1>\u0645\u0631\u062c\u0639 \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629</h1><p class="fact">\u0622\u062e\u0631 \u0641\u062d\u0635 7 \u062f\u064a\u0633\u0645\u0628\u0631 2026</p><p class="intro">\u0643\u0644 \u0627\u0633\u0645 \u0648\u062d\u0642\u0644 \u0648\u0642\u0627\u0639\u062f\u0629 \u0641\u064a \u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062c\u060c \u0645\u0642\u0631\u0648\u0621\u0629 \u0645\u0646 \u0627\u0644\u0643\u0648\u062f \u0648\u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a \u0646\u0641\u0633\u0647\u0627: \u0645\u0639\u0646\u0627\u0647\u060c \u0645\u0646 \u0641\u064a\u0646 \u0628\u064a\u064a\u062c\u064a\u060c \u0648\u0625\u064a\u0647 \u0627\u0644\u0644\u064a \u0628\u064a\u062d\u0635\u0644 \u0644\u0645\u0627 \u064a\u0643\u0648\u0646 \u0646\u0627\u0642\u0635 \u0623\u0648 \u063a\u0644\u0637. \u0623\u064a \u0633\u0637\u0631 \u0645\u0643\u062a\u0648\u0628 \u062c\u0646\u0628\u0647 \u00ab\u0642\u0631\u0627\u0631\u00bb \u0647\u0648 \u0627\u062e\u062a\u064a\u0627\u0631 \u0639\u0645\u0644\u0646\u0627\u0647\u060c \u0645\u0634 \u0642\u0627\u0639\u062f\u0629 \u0645\u0641\u0631\u0648\u0636\u0629.</p>' + body + dec + '<div class="foot">\u0627\u062a\u0641\u062d\u0635\u062a 7 \u062f\u064a\u0633\u0645\u0628\u0631 2026 \u0639\u0644\u0649 \u0627\u0644\u0646\u0633\u062e\u0629 a304db1e \u0645\u0646 \u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062c. \u0623\u064a \u062a\u0639\u062f\u064a\u0644 \u062c\u0627\u064a \u0628\u064a\u062a\u062d\u062f\u0651\u062b \u0647\u0646\u0627 \u0648\u0641\u064a \u0645\u0644\u0641 \u0627\u0644\u0645\u0631\u062c\u0639 \u0645\u0639 \u0627\u0644\u0627\u062a\u0646\u064a\u0646.</div></div></body></html>';
+  return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\u0645\u0631\u062c\u0639 \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629</title><style>' + css + '</style></head><body><div class="wrap"><a class="back" href="/">\u2192 \u0627\u0644\u0631\u062c\u0648\u0639 \u0644\u0644\u0628\u0631\u0646\u0627\u0645\u062c</a><a class="dl" href="/api/export/reference" download>تنزيل المرجع ⬇</a><h1>\u0645\u0631\u062c\u0639 \u0628\u0631\u0646\u0627\u0645\u062c \u0627\u0644\u0645\u062c\u0645\u0648\u0639\u0629</h1><p class="fact">\u0622\u062e\u0631 \u0641\u062d\u0635 7 \u062f\u064a\u0633\u0645\u0628\u0631 2026</p><p class="intro">\u0643\u0644 \u0627\u0633\u0645 \u0648\u062d\u0642\u0644 \u0648\u0642\u0627\u0639\u062f\u0629 \u0641\u064a \u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062c\u060c \u0645\u0642\u0631\u0648\u0621\u0629 \u0645\u0646 \u0627\u0644\u0643\u0648\u062f \u0648\u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a \u0646\u0641\u0633\u0647\u0627: \u0645\u0639\u0646\u0627\u0647\u060c \u0645\u0646 \u0641\u064a\u0646 \u0628\u064a\u064a\u062c\u064a\u060c \u0648\u0625\u064a\u0647 \u0627\u0644\u0644\u064a \u0628\u064a\u062d\u0635\u0644 \u0644\u0645\u0627 \u064a\u0643\u0648\u0646 \u0646\u0627\u0642\u0635 \u0623\u0648 \u063a\u0644\u0637. \u0623\u064a \u0633\u0637\u0631 \u0645\u0643\u062a\u0648\u0628 \u062c\u0646\u0628\u0647 \u00ab\u0642\u0631\u0627\u0631\u00bb \u0647\u0648 \u0627\u062e\u062a\u064a\u0627\u0631 \u0639\u0645\u0644\u0646\u0627\u0647\u060c \u0645\u0634 \u0642\u0627\u0639\u062f\u0629 \u0645\u0641\u0631\u0648\u0636\u0629.</p>' + body + dec + '<div class="foot">\u0627\u062a\u0641\u062d\u0635\u062a 7 \u062f\u064a\u0633\u0645\u0628\u0631 2026 \u0639\u0644\u0649 \u0627\u0644\u0646\u0633\u062e\u0629 a304db1e \u0645\u0646 \u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062c. \u0623\u064a \u062a\u0639\u062f\u064a\u0644 \u062c\u0627\u064a \u0628\u064a\u062a\u062d\u062f\u0651\u062b \u0647\u0646\u0627 \u0648\u0641\u064a \u0645\u0644\u0641 \u0627\u0644\u0645\u0631\u062c\u0639 \u0645\u0639 \u0627\u0644\u0627\u062a\u0646\u064a\u0646.</div></div></body></html>';
 }, "referenceHtml");
+// المرجع متاح للتنزيل من غير تسجيل دخول: وثيقة شرح بس، من غير أسماء أو أرقام أو أي بيانات شخصية.
+function referenceDownload(u) {
+  const fmt = String(u.searchParams.get("format") || "html").toLowerCase();
+  const stamp = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  if (fmt === "md" || fmt === "markdown" || fmt === "txt") {
+    const L = [];
+    L.push("# مرجع برنامج مجموعة أفا شنودة");
+    L.push("");
+    L.push("نسخة " + stamp);
+    L.push("");
+    for (const sec of (REF_DATA.sections || [])) {
+      L.push("## " + sec.label);
+      if (sec.intro) { L.push(""); L.push(sec.intro); }
+      L.push("");
+      for (const r of (sec.rows || [])) {
+        L.push("- **" + r.name + "**: " + r.detail + (r.value ? " (" + r.value + ")" : ""));
+      }
+      L.push("");
+    }
+    L.push("## القرارات");
+    L.push("");
+    for (const d of (REF_DATA.decisions || [])) L.push("- **" + d.name + "**: " + d.detail);
+    L.push("");
+    return new Response(L.join("\n"), { status: 200, headers: {
+      "content-type": "text/markdown; charset=utf-8",
+      "content-disposition": 'attachment; filename="scout-reference-' + stamp + '.md"',
+      "cache-control": "no-store" } });
+  }
+  return new Response(referenceHtml(), { status: 200, headers: {
+    "content-type": "text/html; charset=utf-8",
+    "content-disposition": 'attachment; filename="scout-reference-' + stamp + '.html"',
+    "cache-control": "no-store" } });
+}
+
 var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(pass)), "PBKDF2", false, ["deriveBits"]);
   const bits2 = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode(String(salt)), iterations: 1e5, hash: "SHA-256" }, key, 256);
@@ -1097,38 +1132,7 @@ async function docRoute(p, req, env, sess, u) {
     await docSave(env, doc);
     return json({ ok: true, keys: names.length, mirrored: n, total: Object.keys(doc.kv).length });
   }
-  if (p === "/api/export/reference") {
-    const fmt = String(u.searchParams.get("format") || "html").toLowerCase();
-    const stamp = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-    if (fmt === "md" || fmt === "markdown" || fmt === "txt") {
-      const L = [];
-      L.push("# مرجع برنامج مجموعة أفا شنودة");
-      L.push("");
-      L.push("نسخة " + stamp);
-      L.push("");
-      for (const sec of (REF_DATA.sections || [])) {
-        L.push("## " + sec.label);
-        if (sec.intro) { L.push(""); L.push(sec.intro); }
-        L.push("");
-        for (const r of (sec.rows || [])) {
-          L.push("- **" + r.name + "**: " + r.detail + (r.value ? " (" + r.value + ")" : ""));
-        }
-        L.push("");
-      }
-      L.push("## القرارات");
-      L.push("");
-      for (const d of (REF_DATA.decisions || [])) L.push("- **" + d.name + "**: " + d.detail);
-      L.push("");
-      return new Response(L.join("\n"), { status: 200, headers: {
-        "content-type": "text/markdown; charset=utf-8",
-        "content-disposition": 'attachment; filename="scout-reference-' + stamp + '.md"',
-        "cache-control": "no-store" } });
-    }
-    return new Response(referenceHtml(), { status: 200, headers: {
-      "content-type": "text/html; charset=utf-8",
-      "content-disposition": 'attachment; filename="scout-reference-' + stamp + '.html"',
-      "cache-control": "no-store" } });
-  }
+  if (p === "/api/export/reference") return referenceDownload(u);
   if (p === "/api/cash") {
     const rawC = await env.SCOUT_KV.get("cash");
     let books = [];
@@ -1373,6 +1377,7 @@ var index_default = {
   async __fetch(req, env) {
     const u = new URL(req.url);
     const p = u.pathname;
+    if (p === "/api/export/reference") return referenceDownload(u);
     if (p === "/api/login" && req.method === "POST") {
       const b = await req.json().catch(() => ({}));
       const pass = String(b.pass || "");
