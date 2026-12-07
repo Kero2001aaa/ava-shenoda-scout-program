@@ -682,88 +682,87 @@ document.getElementById('u').addEventListener('keydown',function(e){if(e.key==='
 // ===== خريطة العلاقات: قراءة واحدة من sqlite_master + كاش في KV =====
 // الجداول والعلاقات بتتقرأ من تعريف الجداول نفسه (DDL) بدل استعلامين لكل جدول،
 // والعدد بيتحسب مرة كل ساعة ويتخزن، ففتح شاشة الخريطة مش بيكلف D1 كل مرة.
-const MAP_SKIP = ["_cf_KV", "d1_migrations", "sqlite_sequence", "meta", "sync_changes", "sync_runs", "sheet_sources", "sessions"];
-const MAP_GRAPH_KEY = "map_snapshot_v2";
-const MAP_COUNTS_KEY = "map_counts_v1";
-
+// ===== خريطة العلاقات: بتتحسب من النسخة الواحدة في KV، من غير أي قراءة من D1 =====
+// العُقد = أقسام المستند نفسه، والعلاقات = الحقول اللي بتربط الأقسام، والأعداد من المستند.
+const MAP_SKIP = [];
+function mapNum(v) {
+  try {
+    const a = typeof v === "string" ? JSON.parse(v) : v;
+    if (Array.isArray(a)) return a.length;
+    if (a && typeof a === "object") return Object.keys(a).length;
+    return 0;
+  } catch (e) {
+    return 0;
+  }
+}
 async function mapGraph(env) {
-  const skip = new Set(MAP_SKIP);
-  let snap = null;
-  try { snap = await kvJson(env, MAP_GRAPH_KEY, null); } catch (e) { snap = null; }
-  if (snap && Array.isArray(snap.nodes) && snap.nodes.length) return { nodes: snap.nodes, edges: snap.edges || [] };
-  const all = (await env.DB.prepare("SELECT name, sql FROM sqlite_master WHERE type='table'").all()).results || [];
-  const tbls = all.map((r) => r.name).filter((x) => !skip.has(x) && !/^_cf_/.test(x));
-  const nodes = [];
+  const doc = await docLoad(env);
+  const kv = doc && doc.kv && typeof doc.kv === "object" ? doc.kv : {};
+  const mem = Array.isArray(doc && doc.members) ? doc.members : [];
+  const sibN = mem.filter((m) => {
+    const v = String((m && m.sib) || "").trim().toLowerCase();
+    return v && v !== "no" && v !== "0" && v !== "false";
+  }).length;
+  const secN = new Set(mem.map((m) => String((m && m.sector) || "").trim()).filter(Boolean)).size;
+  const stgN = new Set(mem.map((m) => String((m && m.stage) || "").trim()).filter(Boolean)).size;
+  const books = Array.isArray(kv.cash) ? kv.cash : [];
+  let cashEntries = 0;
+  books.forEach((b) => { cashEntries += b && Array.isArray(b.entries) ? b.entries.length : 0; });
+  let payN = Array.isArray(doc && doc.payments) ? doc.payments.length : 0;
+  Object.keys(kv).forEach((k) => { if (k.indexOf("pay:") === 0) payN++; });
+  const kvN = Object.keys(kv).filter((k) => k.indexOf("backup") !== 0).length;
+  const counts = {
+    members: mem.length,
+    lk_sector: secN,
+    lk_stage: stgN,
+    sib: sibN,
+    rel_payment: payN,
+    rel_cash: cashEntries,
+    cash_book: books.length,
+    ledger: mapNum(kv.ledger),
+    rel_attendance: mapNum(kv.att),
+    rel_camp: mapNum(kv.camp),
+    rel_account: mapNum(kv.accounts),
+    doc_changes: Array.isArray(doc && doc.changes) ? doc.changes.length : 0,
+    doc_kv: kvN,
+    audit_log: mapNum(kv.audit_log)
+  };
+  const nodes = Object.keys(counts).map((id) => ({ id }));
   const edges = [];
   const seen = new Set();
   const addEdge = (from, to, col, kind) => {
+    if (!(from in counts) || !(to in counts) || from === to) return;
     const k = from + "|" + to + "|" + col;
     if (seen.has(k)) return;
     seen.add(k);
-    edges.push({ from, to, col, kind });
+    edges.push({ from, to, col, kind: kind || "col" });
   };
-  for (const r of all) {
-    const t = r.name;
-    if (skip.has(t) || /^_cf_/.test(t)) continue;
-    nodes.push({ id: t });
-    const ddl = String(r.sql || "");
-    const openI = ddl.indexOf("(");
-    const closeI = ddl.lastIndexOf(")");
-    const body = openI >= 0 && closeI > openI ? ddl.slice(openI + 1, closeI) : "";
-    const parts = [];
-    let depth = 0, cur = "";
-    for (const ch of body) {
-      if (ch === "(") depth++;
-      else if (ch === ")") depth--;
-      if (ch === "," && depth === 0) { parts.push(cur); cur = ""; } else cur += ch;
-    }
-    if (cur.trim()) parts.push(cur);
-    for (const raw of parts) {
-      const def = raw.trim();
-      if (!def) continue;
-      const fk = /FOREIGN\s+KEY\s*\(\s*"?([A-Za-z0-9_]+)"?\s*\)\s*REFERENCES\s+"?([A-Za-z0-9_]+)"?/i.exec(def);
-      if (fk) { addEdge(t, fk[2], fk[1], "fk"); continue; }
-      if (/^(CONSTRAINT|PRIMARY|UNIQUE|CHECK)\b/i.test(def)) continue;
-      const mcol = /^"?([A-Za-z0-9_]+)"?/.exec(def);
-      if (!mcol) continue;
-      const cname = mcol[1];
-      const inl = /REFERENCES\s+"?([A-Za-z0-9_]+)"?/i.exec(def);
-      if (inl) addEdge(t, inl[1], cname, "fk");
-      const mm = /^(.+?)_id$/.exec(cname);
-      if (!mm) continue;
-      const base = mm[1];
-      const cand = tbls.find((x) => x === base || x === base + "s" || x === base + "es");
-      if (cand && cand !== t) addEdge(t, cand, cname, "col");
-    }
-  }
-  try {
-    await env.SCOUT_KV.put(MAP_GRAPH_KEY, JSON.stringify({ nodes, edges, at: (/* @__PURE__ */ new Date()).toISOString() }), { expirationTtl: 600 });
-  } catch (e) {
-  }
-  return { nodes, edges };
+  addEdge("members", "lk_sector", "sector", "col");
+  addEdge("members", "lk_stage", "stage", "col");
+  addEdge("members", "sib", "sib", "col");
+  addEdge("members", "rel_payment", "memberId", "fk");
+  addEdge("rel_payment", "rel_cash", "amount", "fk");
+  addEdge("rel_cash", "cash_book", "book", "fk");
+  addEdge("rel_payment", "ledger", "entry", "fk");
+  addEdge("members", "rel_attendance", "memberId", "fk");
+  addEdge("members", "rel_camp", "memberId", "fk");
+  addEdge("members", "rel_account", "name", "col");
+  addEdge("members", "doc_changes", "memberId", "fk");
+  addEdge("doc_changes", "doc_kv", "change", "col");
+  addEdge("doc_kv", "audit_log", "audit_log", "col");
+  addEdge("doc_kv", "cash_book", "cash", "col");
+  addEdge("doc_kv", "rel_attendance", "att", "col");
+  const chains = [
+    { id: "pay", label: "الدفعة", note: "دفعة بتتسجل → الدفعات → حركة الخزنة → الخزنة", steps: ["members", "rel_payment", "rel_cash", "cash_book"] },
+    { id: "log", label: "التعديل", note: "تعديل على عضو → سجل التغييرات → نسخة المفاتيح", steps: ["members", "doc_changes", "doc_kv"] },
+    { id: "att", label: "الحضور", note: "حضور اجتماع → العضو", steps: ["members", "rel_attendance"] },
+    { id: "money", label: "القيود", note: "دفعة → قيد مالي", steps: ["rel_payment", "ledger"] }
+  ].filter((c) => c.steps.length > 1 && c.steps.every((s) => s in counts));
+  return { nodes, edges, chains, counts };
 }
-
-async function mapCounts(env, tbls) {
-  let cached = null;
-  try { cached = await kvJson(env, MAP_COUNTS_KEY, null); } catch (e) { cached = null; }
-  if (cached && cached.counts && cached.at) {
-    const age = Date.now() - new Date(cached.at).getTime();
-    if (age >= 0 && age < 3600 * 1000) return cached.counts;
-  }
-  const counts = {};
-  for (const t of tbls) {
-    try {
-      const c = await env.DB.prepare('SELECT COUNT(*) AS n FROM "' + t + '"').first();
-      counts[t] = c ? c.n : null;
-    } catch (e) {
-      counts[t] = null;
-    }
-  }
-  try {
-    await env.SCOUT_KV.put(MAP_COUNTS_KEY, JSON.stringify({ counts, at: (/* #__PURE__ */ new Date()).toISOString() }), { expirationTtl: 3600 });
-  } catch (e) {
-  }
-  return counts;
+async function mapCounts(env) {
+  const g = await mapGraph(env);
+  return g.counts;
 }
 
 // ===== أي خطأ من قاعدة البيانات بيتحول لصفحة مفهومة بدل 1101 =====
@@ -1527,22 +1526,14 @@ var index_default = {
       const gP = await mapGraph(env);
       const nodesP = gP.nodes;
       const edgesP = gP.edges;
-      const tblsP = nodesP.map((n) => n.id);
-      const hasP = /* @__PURE__ */ __name((x2) => nodesP.some((n22) => n22.id === x2), "hasP");
-      const chainsP = [
-        { id: "pay", label: "\u0627\u0644\u062F\u0641\u0639\u0629", note: "\u062F\u0641\u0639\u0629 \u0628\u062A\u062A\u0633\u062C\u0644 \u2192 \u0631\u0635\u064A\u062F \u0627\u0644\u0639\u0636\u0648 \u0627\u0644\u0645\u062F\u0641\u0648\u0639 \u2192 \u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u0637\u0627\u0639 \u2192 \u0627\u0644\u062E\u0632\u0646\u0629 \u2192 \u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0623\u0639\u062F\u0627\u062F", steps: ["rel_payment", "members", "sectors", "rel_cash", "cash_book"].filter(hasP) },
-        { id: "fee", label: "\u0641\u0626\u0629 \u0627\u0644\u0633\u0639\u0631", note: "\u0641\u0626\u0629 \u0628\u0633\u0639\u0631 \u0644\u0644\u0633\u0646\u0629 \u2192 \u0633\u0639\u0631 \u0627\u0644\u0639\u0636\u0648 \u2192 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u2192 \u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u0637\u0627\u0639", steps: ["lk_fee_cat", "lk_fee_price", "members", "sectors"].filter(hasP) },
-        { id: "camp", label: "\u0627\u0644\u0645\u0639\u0633\u0643\u0631", note: "\u062A\u0633\u062C\u064A\u0644 \u0641\u064A \u0645\u0639\u0633\u0643\u0631 \u2192 \u0633\u0639\u0631 \u0627\u0644\u0645\u0639\u0633\u0643\u0631 \u2192 \u0627\u0644\u0645\u0637\u0644\u0648\u0628", steps: ["rel_camp", "rel_camp_reg", "members"].filter(hasP) },
-        { id: "att", label: "\u0627\u0644\u062D\u0636\u0648\u0631", note: "\u062D\u0636\u0648\u0631 \u0627\u062C\u062A\u0645\u0627\u0639 \u2192 \u0646\u0633\u0628\u0629 \u0627\u0644\u0639\u0636\u0648 \u2192 \u0627\u0644\u062A\u0642\u0631\u064A\u0631", steps: ["lk_meeting", "rel_attendance", "members"].filter(hasP) },
-        { id: "log", label: "\u0627\u0644\u0633\u062C\u0644", note: "\u0623\u064A \u062A\u0639\u062F\u064A\u0644 \u0628\u064A\u062A\u0643\u062A\u0628 \u0641\u064A audit \u0648 audit_log \u0628\u0627\u0644\u0642\u062F\u064A\u0645 \u0648\u0627\u0644\u062C\u062F\u064A\u062F", steps: ["members", "audit", "audit_log"].filter(hasP) }
-      ].filter((c) => c.steps.length > 1);
+      const chainsP = gP.chains;
       const wantExport = new URL(req.url).searchParams.get("export") === "1";
       if (wantExport) {
-        const LBLP = { members: "\u0627\u0644\u0623\u0639\u0636\u0627\u0621", sectors: "\u0627\u0644\u0642\u0637\u0627\u0639\u0627\u062A", teams: "\u0627\u0644\u0641\u0631\u0642", users: "\u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645\u0648\u0646", audit: "\u0627\u0644\u0633\u062C\u0644", audit_log: "\u0633\u062C\u0644 \u0627\u0644\u062A\u0639\u062F\u064A\u0644\u0627\u062A", rel_payment: "\u0627\u0644\u062F\u0641\u0639\u0627\u062A", rel_cash: "\u062D\u0631\u0643\u0629 \u0627\u0644\u062E\u0632\u0646\u0629", cash_book: "\u0627\u0644\u062E\u0632\u0646\u0629", rel_camp: "\u0627\u0644\u0645\u0639\u0633\u0643\u0631\u0627\u062A", rel_camp_reg: "\u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u0645\u0639\u0633\u0643\u0631", rel_attendance: "\u0627\u0644\u062D\u0636\u0648\u0631", rel_custody: "\u0627\u0644\u0639\u064F\u0647\u062F\u0629", rel_position: "\u0627\u0644\u0645\u0646\u0627\u0635\u0628", rel_account: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A", lk_fee_cat: "\u0627\u0644\u0641\u0626\u0627\u062A \u0627\u0644\u0633\u0639\u0631\u064A\u0629", lk_fee_price: "\u0623\u0633\u0639\u0627\u0631 \u0627\u0644\u0641\u0626\u0627\u062A", lk_sector: "\u0642\u0637\u0627\u0639\u0627\u062A (\u0642\u0627\u064A\u0645\u0629)", lk_group: "\u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0627\u062A", lk_dept: "\u0627\u0644\u0625\u062F\u0627\u0631\u0627\u062A", lk_item: "\u0627\u0644\u0645\u062E\u0632\u0646", lk_meeting: "\u0627\u0644\u0627\u062C\u062A\u0645\u0627\u0639\u0627\u062A", lk_role: "\u0627\u0644\u0623\u062F\u0648\u0627\u0631", lk_stage: "\u0627\u0644\u0645\u0631\u0627\u062D\u0644", lk_title: "\u0627\u0644\u0645\u0633\u0645\u064A\u0627\u062A", lk_year: "\u0627\u0644\u0633\u0646\u0648\u0627\u062A", rules: "\u0627\u0644\u0642\u0648\u0627\u0639\u062F", sheet_sources: "\u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0634\u064A\u062A\u0627\u062A", meta: "\u0625\u0639\u062F\u0627\u062F\u0627\u062A", sync_changes: "\u062A\u063A\u064A\u064A\u0631\u0627\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629", sync_runs: "\u062A\u0634\u063A\u064A\u0644\u0627\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629" };
+        const LBLP = { members: "\u0627\u0644\u0623\u0639\u0636\u0627\u0621", sectors: "\u0627\u0644\u0642\u0637\u0627\u0639\u0627\u062A", teams: "\u0627\u0644\u0641\u0631\u0642", users: "\u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645\u0648\u0646", audit: "\u0627\u0644\u0633\u062C\u0644", audit_log: "\u0633\u062C\u0644 \u0627\u0644\u062A\u0639\u062F\u064A\u0644\u0627\u062A", rel_payment: "\u0627\u0644\u062F\u0641\u0639\u0627\u062A", rel_cash: "\u062D\u0631\u0643\u0629 \u0627\u0644\u062E\u0632\u0646\u0629", cash_book: "\u0627\u0644\u062E\u0632\u0646\u0629", rel_camp: "\u0627\u0644\u0645\u0639\u0633\u0643\u0631\u0627\u062A", rel_camp_reg: "\u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u0645\u0639\u0633\u0643\u0631", rel_attendance: "\u0627\u0644\u062D\u0636\u0648\u0631", rel_custody: "\u0627\u0644\u0639\u064F\u0647\u062F\u0629", rel_position: "\u0627\u0644\u0645\u0646\u0627\u0635\u0628", rel_account: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A", lk_fee_cat: "\u0627\u0644\u0641\u0626\u0627\u062A \u0627\u0644\u0633\u0639\u0631\u064A\u0629", lk_fee_price: "\u0623\u0633\u0639\u0627\u0631 \u0627\u0644\u0641\u0626\u0627\u062A", lk_sector: "\u0642\u0637\u0627\u0639\u0627\u062A (\u0642\u0627\u064A\u0645\u0629)", lk_group: "\u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0627\u062A", lk_dept: "\u0627\u0644\u0625\u062F\u0627\u0631\u0627\u062A", lk_item: "\u0627\u0644\u0645\u062E\u0632\u0646", lk_meeting: "\u0627\u0644\u0627\u062C\u062A\u0645\u0627\u0639\u0627\u062A", lk_role: "\u0627\u0644\u0623\u062F\u0648\u0627\u0631", lk_stage: "\u0627\u0644\u0645\u0631\u0627\u062D\u0644", sib: "روابط الأخوات", doc_changes: "سجل التغييرات", doc_kv: "نسخة المفاتيح", ledger: "القيود المالية", lk_title: "\u0627\u0644\u0645\u0633\u0645\u064A\u0627\u062A", lk_year: "\u0627\u0644\u0633\u0646\u0648\u0627\u062A", rules: "\u0627\u0644\u0642\u0648\u0627\u0639\u062F", sheet_sources: "\u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0634\u064A\u062A\u0627\u062A", meta: "\u0625\u0639\u062F\u0627\u062F\u0627\u062A", sync_changes: "\u062A\u063A\u064A\u064A\u0631\u0627\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629", sync_runs: "\u062A\u0634\u063A\u064A\u0644\u0627\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629" };
         const svg = exportMapSvg({ nodes: nodesP, edges: edgesP }, LBLP);
         return new Response('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;background:#F7F9FD}svg{display:block}</style></head><body>' + svg + "</body></html>", { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
       }
-      return new Response(publicMapHtml({ nodes: nodesP, edges: edgesP, chains: chainsP }), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=300" } });
+      return new Response(publicMapHtml({ nodes: nodesP, edges: edgesP, chains: chainsP }), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     }
     const sess = await getSession(req, env);
     MIR.actor = String(sess && sess.name || "app");
@@ -1847,19 +1838,12 @@ var index_default = {
       }
       if (p === "/api/graph") {
         const gG = await mapGraph(env);
-        const cntG = await mapCounts(env, gG.nodes.map((n) => n.id));
+        const cntG = gG.counts || {};
         const nodes = gG.nodes.map((n) => ({ id: n.id, n: cntG[n.id] == null ? null : cntG[n.id] }));
         const edges = gG.edges;
+        const chains = gG.chains;
         const tbls = nodes.map((n) => n.id);
-        const has = /* @__PURE__ */ __name((x2) => nodes.some((n22) => n22.id === x2), "has");
-        const chains = [
-          { id: "pay", label: "\u0627\u0644\u062F\u0641\u0639\u0629", note: "\u062F\u0641\u0639\u0629 \u0628\u062A\u062A\u0633\u062C\u0644 \u2192 \u0631\u0635\u064A\u062F \u0627\u0644\u0639\u0636\u0648 \u0627\u0644\u0645\u062F\u0641\u0648\u0639 \u2192 \u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u0637\u0627\u0639 \u2192 \u0627\u0644\u062E\u0632\u0646\u0629 \u2192 \u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0623\u0639\u062F\u0627\u062F", steps: ["rel_payment", "members", "sectors", "rel_cash", "cash_book"].filter(has) },
-          { id: "fee", label: "\u0641\u0626\u0629 \u0627\u0644\u0633\u0639\u0631", note: "\u0641\u0626\u0629 \u0628\u0633\u0639\u0631 \u0644\u0644\u0633\u0646\u0629 \u2192 \u0633\u0639\u0631 \u0627\u0644\u0639\u0636\u0648 \u2192 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u2192 \u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0642\u0637\u0627\u0639", steps: ["lk_fee_cat", "lk_fee_price", "members", "sectors"].filter(has) },
-          { id: "camp", label: "\u0627\u0644\u0645\u0639\u0633\u0643\u0631", note: "\u062A\u0633\u062C\u064A\u0644 \u0641\u064A \u0645\u0639\u0633\u0643\u0631 \u2192 \u0633\u0639\u0631 \u0627\u0644\u0645\u0639\u0633\u0643\u0631 \u2192 \u0627\u0644\u0645\u0637\u0644\u0648\u0628", steps: ["rel_camp", "rel_camp_reg", "members"].filter(has) },
-          { id: "att", label: "\u0627\u0644\u062D\u0636\u0648\u0631", note: "\u062D\u0636\u0648\u0631 \u0627\u062C\u062A\u0645\u0627\u0639 \u2192 \u0646\u0633\u0628\u0629 \u0627\u0644\u0639\u0636\u0648 \u2192 \u0627\u0644\u062A\u0642\u0631\u064A\u0631", steps: ["lk_meeting", "rel_attendance", "members"].filter(has) },
-          { id: "log", label: "\u0627\u0644\u0633\u062C\u0644", note: "\u0623\u064A \u062A\u0639\u062F\u064A\u0644 \u0628\u064A\u062A\u0643\u062A\u0628 \u0641\u064A audit \u0648 audit_log \u0628\u0627\u0644\u0642\u062F\u064A\u0645 \u0648\u0627\u0644\u062C\u062F\u064A\u062F", steps: ["members", "audit", "audit_log"].filter(has) }
-        ].filter((c) => c.steps.length > 1);
-        return json({ nodes, edges, chains, tables: tbls.length, at: (/* @__PURE__ */ new Date()).toISOString(), src: "d1" });
+        return json({ nodes, edges, chains, tables: tbls.length, at: (/* @__PURE__ */ new Date()).toISOString(), src: "doc" });
       }
       if (p === "/api/fees") {
         if (req.method === "GET") {
@@ -3745,14 +3729,14 @@ svg{width:100%;height:auto;display:block;background:#FBFCFE;border-radius:12px;t
 .ctrls button.on{background:#16237C;color:#fff}
 </style></head>
 <body>
-<header><b>\u062E\u0631\u064A\u0637\u0629 \u0627\u0644\u0639\u0644\u0627\u0642\u0627\u062A</b><span>\u0645\u062C\u0645\u0648\u0639\u0629 \u0623\u06A4\u0627 \u0634\u0646\u0648\u062F\u0629 \u0627\u0644\u0643\u0634\u0641\u064A\u0629 \xB7 \u0628\u062A\u062A\u0648\u0644\u062F \u0645\u0646 \u0634\u0643\u0644 \u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u0646\u0641\u0633\u0647\u0627</span></header>
+<header><b>\u062E\u0631\u064A\u0637\u0629 \u0627\u0644\u0639\u0644\u0627\u0642\u0627\u062A</b><span>\u0645\u062C\u0645\u0648\u0639\u0629 \u0623\u06A4\u0627 \u0634\u0646\u0648\u062F\u0629 \u0627\u0644\u0643\u0634\u0641\u064A\u0629 \xB7 \u0628\u062A\u062A\u0648\u0644\u062F \u0645\u0646 \u0634\u0643\u0644 \u0627\u0644\u0646\u0633\u062E\u0629 \u0627\u0644\u0648\u0627\u062D\u062F\u0629 \u0646\u0641\u0633\u0647\u0627</span></header>
 <main>
-<div class="note">\u0627\u0644\u0635\u0641\u062D\u0629 \u062F\u064A \u0628\u062A\u0639\u0631\u0636 \u0623\u0633\u0645\u0627\u0621 \u0627\u0644\u062C\u062F\u0627\u0648\u0644 \u0648\u0627\u0644\u0639\u0644\u0627\u0642\u0627\u062A \u0628\u064A\u0646\u0647\u0627 \u0628\u0633. \u0645\u0641\u064A\u0634 \u0641\u064A\u0647\u0627 \u0623\u064A \u0628\u064A\u0627\u0646\u0627\u062A \u0623\u0639\u0636\u0627\u0621\u060C \u0648\u0644\u0627 \u0623\u0633\u0645\u0627\u0621\u060C \u0648\u0644\u0627 \u0623\u0631\u0642\u0627\u0645 \u062A\u0644\u064A\u0641\u0648\u0646\u0627\u062A\u060C \u0648\u0644\u0627 \u0623\u0639\u062F\u0627\u062F.</div>
+<div class="note">\u0627\u0644\u0635\u0641\u062D\u0629 \u062F\u064A \u0628\u062A\u0639\u0631\u0636 \u0623\u0642\u0633\u0627\u0645 \u0627\u0644\u0646\u0633\u062E\u0629 \u0648\u0627\u0644\u0639\u0644\u0627\u0642\u0627\u062A \u0628\u064A\u0646\u0647\u0627 \u0628\u0633. \u0645\u0641\u064A\u0634 \u0641\u064A\u0647\u0627 \u0623\u064A \u0628\u064A\u0627\u0646\u0627\u062A \u0623\u0639\u0636\u0627\u0621\u060C \u0648\u0644\u0627 \u0623\u0633\u0645\u0627\u0621\u060C \u0648\u0644\u0627 \u0623\u0631\u0642\u0627\u0645 \u062A\u0644\u064A\u0641\u0648\u0646\u0627\u062A\u060C \u0648\u0644\u0627 \u0623\u0639\u062F\u0627\u062F.</div>
 <div id="app"></div>
 </main>
 <script>
 var G = ${data};
-var LBL = {"members": "\u0627\u0644\u0623\u0639\u0636\u0627\u0621", "sectors": "\u0627\u0644\u0642\u0637\u0627\u0639\u0627\u062A", "teams": "\u0627\u0644\u0641\u0631\u0642", "users": "\u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645\u0648\u0646", "audit": "\u0627\u0644\u0633\u062C\u0644", "audit_log": "\u0633\u062C\u0644 \u0627\u0644\u062A\u0639\u062F\u064A\u0644\u0627\u062A", "rel_payment": "\u0627\u0644\u062F\u0641\u0639\u0627\u062A", "rel_cash": "\u062D\u0631\u0643\u0629 \u0627\u0644\u062E\u0632\u0646\u0629", "cash_book": "\u0627\u0644\u062E\u0632\u0646\u0629", "rel_camp": "\u0627\u0644\u0645\u0639\u0633\u0643\u0631\u0627\u062A", "rel_camp_reg": "\u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u0645\u0639\u0633\u0643\u0631", "rel_attendance": "\u0627\u0644\u062D\u0636\u0648\u0631", "rel_custody": "\u0627\u0644\u0639\u064F\u0647\u062F\u0629", "rel_position": "\u0627\u0644\u0645\u0646\u0627\u0635\u0628", "rel_account": "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A", "lk_fee_cat": "\u0627\u0644\u0641\u0626\u0627\u062A \u0627\u0644\u0633\u0639\u0631\u064A\u0629", "lk_fee_price": "\u0623\u0633\u0639\u0627\u0631 \u0627\u0644\u0641\u0626\u0627\u062A", "lk_sector": "\u0642\u0637\u0627\u0639\u0627\u062A (\u0642\u0627\u064A\u0645\u0629)", "lk_group": "\u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0627\u062A", "lk_dept": "\u0627\u0644\u0625\u062F\u0627\u0631\u0627\u062A", "lk_item": "\u0627\u0644\u0645\u062E\u0632\u0646", "lk_meeting": "\u0627\u0644\u0627\u062C\u062A\u0645\u0627\u0639\u0627\u062A", "lk_role": "\u0627\u0644\u0623\u062F\u0648\u0627\u0631", "lk_stage": "\u0627\u0644\u0645\u0631\u0627\u062D\u0644", "lk_title": "\u0627\u0644\u0645\u0633\u0645\u064A\u0627\u062A", "lk_year": "\u0627\u0644\u0633\u0646\u0648\u0627\u062A", "rules": "\u0627\u0644\u0642\u0648\u0627\u0639\u062F", "sheet_sources": "\u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0634\u064A\u062A\u0627\u062A", "meta": "\u0625\u0639\u062F\u0627\u062F\u0627\u062A", "sync_changes": "\u062A\u063A\u064A\u064A\u0631\u0627\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629", "sync_runs": "\u062A\u0634\u063A\u064A\u0644\u0627\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629"};
+var LBL = {"members": "\u0627\u0644\u0623\u0639\u0636\u0627\u0621", "sectors": "\u0627\u0644\u0642\u0637\u0627\u0639\u0627\u062A", "teams": "\u0627\u0644\u0641\u0631\u0642", "users": "\u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645\u0648\u0646", "audit": "\u0627\u0644\u0633\u062C\u0644", "audit_log": "\u0633\u062C\u0644 \u0627\u0644\u062A\u0639\u062F\u064A\u0644\u0627\u062A", "rel_payment": "\u0627\u0644\u062F\u0641\u0639\u0627\u062A", "rel_cash": "\u062D\u0631\u0643\u0629 \u0627\u0644\u062E\u0632\u0646\u0629", "cash_book": "\u0627\u0644\u062E\u0632\u0646\u0629", "rel_camp": "\u0627\u0644\u0645\u0639\u0633\u0643\u0631\u0627\u062A", "rel_camp_reg": "\u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u0645\u0639\u0633\u0643\u0631", "rel_attendance": "\u0627\u0644\u062D\u0636\u0648\u0631", "rel_custody": "\u0627\u0644\u0639\u064F\u0647\u062F\u0629", "rel_position": "\u0627\u0644\u0645\u0646\u0627\u0635\u0628", "rel_account": "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A", "lk_fee_cat": "\u0627\u0644\u0641\u0626\u0627\u062A \u0627\u0644\u0633\u0639\u0631\u064A\u0629", "lk_fee_price": "\u0623\u0633\u0639\u0627\u0631 \u0627\u0644\u0641\u0626\u0627\u062A", "lk_sector": "\u0642\u0637\u0627\u0639\u0627\u062A (\u0642\u0627\u064A\u0645\u0629)", "lk_group": "\u0627\u0644\u0645\u062C\u0645\u0648\u0639\u0627\u062A", "lk_dept": "\u0627\u0644\u0625\u062F\u0627\u0631\u0627\u062A", "lk_item": "\u0627\u0644\u0645\u062E\u0632\u0646", "lk_meeting": "\u0627\u0644\u0627\u062C\u062A\u0645\u0627\u0639\u0627\u062A", "lk_role": "\u0627\u0644\u0623\u062F\u0648\u0627\u0631", "lk_stage": "\u0627\u0644\u0645\u0631\u0627\u062D\u0644", "sib": "روابط الأخوات", "doc_changes": "سجل التغييرات", "doc_kv": "نسخة المفاتيح", "ledger": "القيود المالية", "lk_title": "\u0627\u0644\u0645\u0633\u0645\u064A\u0627\u062A", "lk_year": "\u0627\u0644\u0633\u0646\u0648\u0627\u062A", "rules": "\u0627\u0644\u0642\u0648\u0627\u0639\u062F", "sheet_sources": "\u0645\u0635\u0627\u062F\u0631 \u0627\u0644\u0634\u064A\u062A\u0627\u062A", "meta": "\u0625\u0639\u062F\u0627\u062F\u0627\u062A", "sync_changes": "\u062A\u063A\u064A\u064A\u0631\u0627\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629", "sync_runs": "\u062A\u0634\u063A\u064A\u0644\u0627\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629"};
 function nm(id) { return LBL[id] || id; }
 var SEL = '', CH = '', Q = '', ALL = false;
 var Z = { s: 1, tx: 0, ty: 0 };
@@ -3811,13 +3795,13 @@ function svg() {
       '</g>';
   }).join('');
   var vb = ALL ? '-380 -380 760 760' : '-255 -250 510 500';
-  return '<div class="card"><div class="h">\u0627\u0644\u062E\u0631\u064A\u0637\u0629<em>' + N.length + ' \u062C\u062F\u0648\u0644 \xB7 ' + V.edges.length + ' \u0639\u0644\u0627\u0642\u0629</em></div>' +
+  return '<div class="card"><div class="h">\u0627\u0644\u062E\u0631\u064A\u0637\u0629<em>' + N.length + ' \u0642\u0633\u0645 \xB7 ' + V.edges.length + ' \u0639\u0644\u0627\u0642\u0629</em></div>' +
     '<svg id="msvg" viewBox="' + vb + '" xmlns="http://www.w3.org/2000/svg"><defs>' +
     '<marker id="a" markerWidth="11" markerHeight="11" refX="9" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L9,3.5 L0,7 z" fill="#16237C"/></marker>' +
     '<marker id="ar" markerWidth="12" markerHeight="12" refX="10" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L10,3.5 L0,7 z" fill="#C0392B"/></marker></defs>' +
     '<g id="vp" transform="translate(' + Z.tx + ',' + Z.ty + ') scale(' + Z.s + ')">' + L + C + '</g></svg>' +
-    '<div class="ctrls"><button id="zin">\u062A\u0643\u0628\u064A\u0631 +</button><button id="zout">\u062A\u0635\u063A\u064A\u0631 \u2212</button><button id="zreset">\u0636\u0628\u0637</button><button id="zall" class="' + (ALL ? 'on' : '') + '">' + (ALL ? '\u0643\u0644 \u0627\u0644\u062C\u062F\u0627\u0648\u0644' : '\u0627\u0644\u062C\u062F\u0627\u0648\u0644 \u0627\u0644\u0631\u0626\u064A\u0633\u064A\u0629') + '</button></div>' +
-    '<div class="mut" style="margin-top:8px">\u0627\u0633\u062D\u0628 \u0628\u0625\u0635\u0628\u0639\u0643 \u0644\u0644\u062A\u062D\u0631\u064A\u0643\u060C \u0648\u0642\u0631\u0651\u0628 \u0628\u0625\u0635\u0628\u0639\u064A\u0646 \u0644\u0644\u062A\u0643\u0628\u064A\u0631. \u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0639\u0631\u0628\u064A \u0623\u0633\u0627\u0633\u064A \u0648\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u062F\u0627\u062E\u0644\u064A \u062A\u062D\u062A\u0647 \u0628\u062E\u0637 \u0635\u063A\u064A\u0631. \u0627\u0644\u0633\u0647\u0645 \u0628\u064A\u0634\u0627\u0648\u0631 \u0639\u0644\u0649 \u0627\u0644\u062C\u062F\u0648\u0644 \u0627\u0644\u0645\u0631\u062C\u0639\u064A. \u062E\u0637 \u0645\u062A\u0635\u0644 = \u0645\u0641\u062A\u0627\u062D \u0623\u062C\u0646\u0628\u064A \xB7 \u0645\u062A\u0642\u0637\u0639 = \u0639\u0645\u0648\u062F \u0631\u0627\u0628\u0637 \xB7 \u0623\u062D\u0645\u0631 = \u0633\u0644\u0633\u0644\u0629 \u0645\u062D\u0633\u0648\u0628\u0629.</div></div>';
+    '<div class="ctrls"><button id="zin">\u062A\u0643\u0628\u064A\u0631 +</button><button id="zout">\u062A\u0635\u063A\u064A\u0631 \u2212</button><button id="zreset">\u0636\u0628\u0637</button><button id="zall" class="' + (ALL ? 'on' : '') + '">' + (ALL ? '\u0643\u0644 \u0627\u0644\u0623\u0642\u0633\u0627\u0645' : '\u0627\u0644\u0623\u0642\u0633\u0627\u0645 \u0627\u0644\u0631\u0626\u064A\u0633\u064A\u0629') + '</button></div>' +
+    '<div class="mut" style="margin-top:8px">\u0627\u0633\u062D\u0628 \u0628\u0625\u0635\u0628\u0639\u0643 \u0644\u0644\u062A\u062D\u0631\u064A\u0643\u060C \u0648\u0642\u0631\u0651\u0628 \u0628\u0625\u0635\u0628\u0639\u064A\u0646 \u0644\u0644\u062A\u0643\u0628\u064A\u0631. \u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0639\u0631\u0628\u064A \u0623\u0633\u0627\u0633\u064A \u0648\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u062F\u0627\u062E\u0644\u064A \u062A\u062D\u062A\u0647 \u0628\u062E\u0637 \u0635\u063A\u064A\u0631. \u0627\u0644\u0633\u0647\u0645 \u0628\u064A\u0634\u0627\u0648\u0631 \u0639\u0644\u0649 \u0627\u0644\u0642\u0633\u0645 \u0627\u0644\u0645\u0631\u062C\u0639\u064A. \u062E\u0637 \u0645\u062A\u0635\u0644 = \u0645\u0641\u062A\u0627\u062D \u0623\u062C\u0646\u0628\u064A \xB7 \u0645\u062A\u0642\u0637\u0639 = \u0639\u0645\u0648\u062F \u0631\u0627\u0628\u0637 \xB7 \u0623\u062D\u0645\u0631 = \u0633\u0644\u0633\u0644\u0629 \u0645\u062D\u0633\u0648\u0628\u0629.</div></div>';
 }
 function chains() {
   if (!G.chains.length) return '';
@@ -3847,9 +3831,9 @@ function list() {
       '<div class="d">\u0628\u064A\u0634\u064A\u0631 \u0625\u0644\u064A\u0647: <span>' + (i.length ? esc(i.join('\u060C ')) : '\u0645\u0641\u064A\u0634') + '</span></div>' +
       '<div class="d">\u0628\u064A\u0634\u064A\u0631 \u0625\u0644\u0649: <span>' + (o.length ? esc(o.join('\u060C ')) : '\u0645\u0641\u064A\u0634') + '</span></div></div>';
   }).join('');
-  return '<div class="card"><div class="h">\u0627\u0644\u0639\u0644\u0627\u0642\u0627\u062A \u0641\u064A \u0627\u0644\u0627\u062A\u062C\u0627\u0647\u064A\u0646<em>' + G.nodes.length + ' \u062C\u062F\u0648\u0644</em></div>' +
+  return '<div class="card"><div class="h">\u0627\u0644\u0639\u0644\u0627\u0642\u0627\u062A \u0641\u064A \u0627\u0644\u0627\u062A\u062C\u0627\u0647\u064A\u0646<em>' + G.nodes.length + ' \u0642\u0633\u0645</em></div>' +
     '<input id="mq" placeholder="\u062F\u0648\u0651\u0631 \u0628\u0627\u0644\u0639\u0631\u0628\u064A \u0623\u0648 \u0628\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u062F\u0627\u062E\u0644\u064A (\u0645\u062B\u0627\u0644: \u0627\u0644\u0623\u0639\u0636\u0627\u0621 \u0623\u0648 members)" value="' + esc(Q) + '">' +
-    (rows || '<div class="mut">\u0645\u0641\u064A\u0634 \u062C\u062F\u0648\u0644 \u0628\u0627\u0644\u0627\u0633\u0645 \u062F\u0647</div>') + '</div>';
+    (rows || '<div class="mut">\u0645\u0641\u064A\u0634 \u0642\u0633\u0645 \u0628\u0627\u0644\u0627\u0633\u0645 \u062F\u0647</div>') + '</div>';
 }
 function applyZ() {
   var vp = document.getElementById('vp');
@@ -3970,8 +3954,8 @@ function exportMapSvg(graph, LBL) {
     const fs = isHub ? 30 : 21;
     return '<g><circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="' + r + '" fill="' + (isHub ? "#16237C" : "#E9EDF7") + '" stroke="#16237C" stroke-width="2"/>' + (isHub ? '<text x="' + p[0] + '" y="' + (p[1] + 9) + '" text-anchor="middle" font-size="26" font-weight="700" fill="#fff">' + esc(nm(x2.id)) + "</text>" : '<text x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" text-anchor="' + anchor + '" font-size="' + fs + '" font-weight="700" fill="#16237C" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">' + esc(nm(x2.id)) + '</text><text x="' + lx.toFixed(1) + '" y="' + (ly + 17).toFixed(1) + '" text-anchor="' + anchor + '" font-size="13" fill="#7C86A0">' + esc(x2.id) + "</text>") + "</g>";
   }).join("");
-  const legend = '<g transform="translate(30,' + (H - 140) + ')"><rect x="0" y="0" width="470" height="104" rx="12" fill="#FFFFFF" stroke="#DCE1EE"/><line x1="18" y1="26" x2="76" y2="26" stroke="#16237C" stroke-width="2.6" marker-end="url(#arw)"/><text x="92" y="32" font-size="17" fill="#141A2E">\u0645\u0641\u062A\u0627\u062D \u0623\u062C\u0646\u0628\u064A (\u0627\u0644\u0633\u0647\u0645 \u0646\u0627\u062D\u064A\u0629 \u0627\u0644\u062C\u062F\u0648\u0644 \u0627\u0644\u0645\u0631\u062C\u0639\u064A)</text><line x1="18" y1="56" x2="76" y2="56" stroke="#8E97AE" stroke-width="1.8" stroke-dasharray="8 6" marker-end="url(#arw)"/><text x="92" y="62" font-size="17" fill="#141A2E">\u0639\u0645\u0648\u062F \u0631\u0627\u0628\u0637 \u0628\u064A\u0646 \u062C\u062F\u0648\u0644\u064A\u0646</text><text x="18" y="92" font-size="16" fill="#4A5372">\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0639\u0631\u0628\u064A \u0623\u0633\u0627\u0633\u064A \u0648\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u062F\u0627\u062E\u0644\u064A \u062A\u062D\u062A\u0647 \xB7 ' + N.length + " \u062C\u062F\u0648\u0644 \xB7 " + E.length + " \u0639\u0644\u0627\u0642\u0629</text></g>";
-  const title = '<text x="' + (W - 30) + '" y="52" text-anchor="end" font-size="34" font-weight="700" fill="#16237C">\u062E\u0631\u064A\u0637\u0629 \u0627\u0644\u0639\u0644\u0627\u0642\u0627\u062A \xB7 \u0645\u062C\u0645\u0648\u0639\u0629 \u0623\u06A4\u0627 \u0634\u0646\u0648\u062F\u0629</text><text x="' + (W - 30) + '" y="82" text-anchor="end" font-size="17" fill="#5A6382">\u0628\u062A\u062A\u0648\u0644\u062F \u0645\u0646 \u0634\u0643\u0644 \u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u0646\u0641\u0633\u0647\u0627 \u2014 \u0623\u0633\u0645\u0627\u0621 \u0627\u0644\u062C\u062F\u0627\u0648\u0644 \u0648\u0627\u0644\u0639\u0644\u0627\u0642\u0627\u062A \u0628\u0633\u060C \u0645\u0641\u064A\u0634 \u0623\u064A \u0628\u064A\u0627\u0646\u0627\u062A \u0623\u0639\u0636\u0627\u0621</text>';
+  const legend = '<g transform="translate(30,' + (H - 140) + ')"><rect x="0" y="0" width="470" height="104" rx="12" fill="#FFFFFF" stroke="#DCE1EE"/><line x1="18" y1="26" x2="76" y2="26" stroke="#16237C" stroke-width="2.6" marker-end="url(#arw)"/><text x="92" y="32" font-size="17" fill="#141A2E">\u0645\u0641\u062A\u0627\u062D \u0623\u062C\u0646\u0628\u064A (\u0627\u0644\u0633\u0647\u0645 \u0646\u0627\u062D\u064A\u0629 \u0627\u0644\u0642\u0633\u0645 \u0627\u0644\u0645\u0631\u062C\u0639\u064A)</text><line x1="18" y1="56" x2="76" y2="56" stroke="#8E97AE" stroke-width="1.8" stroke-dasharray="8 6" marker-end="url(#arw)"/><text x="92" y="62" font-size="17" fill="#141A2E">\u0639\u0645\u0648\u062F \u0631\u0627\u0628\u0637 \u0628\u064A\u0646 \u0642\u0633\u0645\u064A\u0646</text><text x="18" y="92" font-size="16" fill="#4A5372">\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u0639\u0631\u0628\u064A \u0623\u0633\u0627\u0633\u064A \u0648\u0627\u0644\u0627\u0633\u0645 \u0627\u0644\u062F\u0627\u062E\u0644\u064A \u062A\u062D\u062A\u0647 \xB7 ' + N.length + " \u0642\u0633\u0645 \xB7 " + E.length + " \u0639\u0644\u0627\u0642\u0629</text></g>";
+  const title = '<text x="' + (W - 30) + '" y="52" text-anchor="end" font-size="34" font-weight="700" fill="#16237C">\u062E\u0631\u064A\u0637\u0629 \u0627\u0644\u0639\u0644\u0627\u0642\u0627\u062A \xB7 \u0645\u062C\u0645\u0648\u0639\u0629 \u0623\u06A4\u0627 \u0634\u0646\u0648\u062F\u0629</text><text x="' + (W - 30) + '" y="82" text-anchor="end" font-size="17" fill="#5A6382">\u0628\u062A\u062A\u0648\u0644\u062F \u0645\u0646 \u0634\u0643\u0644 \u0627\u0644\u0646\u0633\u062E\u0629 \u0627\u0644\u0648\u0627\u062D\u062F\u0629 \u0646\u0641\u0633\u0647\u0627 \u2014 \u0623\u0642\u0633\u0627\u0645 \u0627\u0644\u0646\u0633\u062E\u0629 \u0648\u0627\u0644\u0639\u0644\u0627\u0642\u0627\u062A \u0628\u0633\u060C \u0645\u0641\u064A\u0634 \u0623\u064A \u0628\u064A\u0627\u0646\u0627\u062A \u0623\u0639\u0636\u0627\u0621</text>';
   return '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '" font-family="system-ui,Segoe UI,Tahoma,sans-serif" direction="ltr"><defs><marker id="arw" markerWidth="14" markerHeight="14" refX="12" refY="4.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L12,4.5 L0,9 z" fill="#16237C"/></marker></defs><rect width="' + W + '" height="' + H + '" fill="#F7F9FD"/>' + title + lines + nodes + legend + "</svg>";
 }
 __name(exportMapSvg, "exportMapSvg");
