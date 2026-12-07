@@ -973,40 +973,87 @@ async function docSave(env, doc) {
   doc.updated_at = (/* @__PURE__ */ new Date()).toISOString();
   await env.SCOUT_KV.put(DOC_KEY, JSON.stringify(doc));
 }
-function docPaid(m) {
-  const live = Number(m.p1 || 0) + Number(m.p2 || 0) + Number(m.p3 || 0);
-  return live > 0 ? live : Number(m.sheet_paid || 0);
+// المدفوع = قيمة الشيت (اللي اتستوردت) + أي دفعة اتسجلت من التطبيق.
+// كده الرقم الحالي هو رقم الشيت بالظبط، والدفعات الجديدة بتزيد فوقه، ولما يتدمج سجل D1
+// القديم بيتحط في الدفعات بس من غير ما يتحسب مرتين.
+function docAppPaid(doc, m) {
+  let t = 0;
+  (doc && doc.payments || []).forEach((p) => { if (!p.voided && p.memberId === m.id) t += Number(p.amount || 0); });
+  return t;
 }
-function docLeft(m) { const l = Number(m.req || 0) - docPaid(m); return l > 0 ? l : 0; }
-function docRowOut(m) {
+function docPaid(m, doc) { return Number(m.sheet_paid || 0) + docAppPaid(doc, m); }
+function docLeft(m, doc) { const l = Number(m.req || 0) - docPaid(m, doc); return l > 0 ? l : 0; }
+function docRowOut(m, doc) {
   return { k: m.k, s: m.sector, n: m.roster_no, name: m.name, st: m.stage, ps: m.ps, ph: m.phone1,
     sib: m.sib, sibn: m.sib_name, sibs: m.sib_sector,
-    p1: m.p1, p2: m.p2, p3: m.p3, pd: docPaid(m), lf: m.lf, rq: m.req, h: m.health, nt: m.notes };
+    p1: m.p1, p2: m.p2, p3: m.p3, pd: docPaid(m, doc), lf: m.lf, rq: m.req, h: m.health, nt: m.notes };
 }
-function docMemberOut(m) {
+function docMemberOut(m, doc) {
   return { id: m.id, sector: m.sector, roster_no: m.roster_no, sheet_row: m.sheet_row, name: m.name, stage: m.stage,
-    phone1: m.phone1, p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m), req: m.req, left_amt: docLeft(m), sheet_paid: m.sheet_paid };
+    phone1: m.phone1, p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: m.req, left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid };
 }
-function docSectorAgg(list) {
+function docSectorAgg(list, doc) {
   const by = {};
   list.forEach((m) => {
     const k = m.sector || "";
     by[k] = by[k] || { sector: k, n: 0, paid: 0, req: 0, left_amt: 0, paid_n: 0 };
     const o = by[k];
-    o.n++; o.paid += docPaid(m); o.req += Number(m.req || 0); o.left_amt += docLeft(m);
-    if (docPaid(m) > 0) o.paid_n++;
+    o.n++; o.paid += docPaid(m, doc); o.req += Number(m.req || 0); o.left_amt += docLeft(m, doc);
+    if (docPaid(m, doc) > 0) o.paid_n++;
   });
   return Object.keys(by).map((k) => by[k]);
 }
+// سجل تغييرات ملحق (append-only) جوه المستند نفسه: مين عدّل، الحقل، القيمة قبل وبعد، وامتى.
+// القيمة الأصلية اللي جت من الشيت بتتحفظ في m.orig أول مرة الحقل يتعدل، فمفيش حاجة بتضيع.
+function docLog(doc, entry) {
+  doc.changes = doc.changes || [];
+  doc.changes.push(entry);
+  if (doc.changes.length > 5000) doc.changes = doc.changes.slice(-5000);
+}
+function csvCell(v) {
+  const t = v == null ? "" : String(v);
+  return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+}
+function csvOf(rows, cols) {
+  const head = cols.join(",");
+  const body = rows.map((r) => cols.map((c) => csvCell(r[c])).join(",")).join("\n");
+  return head + "\n" + body + "\n";
+}
 // بيرجع رد أو null لو المسار مش من بتاعه
 async function docRoute(p, req, env, sess, u) {
+  if (p === "/api/export/doc") {
+    const doc = await docLoad(env);
+    return new Response(JSON.stringify(doc, null, 1), { status: 200, headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-disposition": 'attachment; filename="scout-doc-' + doc.updated_at.slice(0, 10) + '.json"',
+      "cache-control": "no-store" } });
+  }
+  if (p === "/api/export/csv") {
+    const doc = await docLoad(env);
+    const t = String(u.searchParams.get("table") || "members");
+    let body = "";
+    if (t === "payments") {
+      body = csvOf(doc.payments || [], ["id", "receipt", "ts", "memberId", "name", "sector", "amount", "way", "actor", "voided"]);
+    } else if (t === "changes") {
+      body = csvOf(doc.changes || [], ["at", "actor", "kind", "memberId", "member", "field", "before", "after", "receipt"]);
+    } else {
+      const rows = (doc.members || []).map((r) => ({ id: r.id, key: r.k, sector: r.sector, roster_no: r.roster_no, name: r.name,
+        stage: r.stage, phone1: r.phone1, sheet_paid: r.sheet_paid, paid: docPaid(r, doc), req: r.req, left: docLeft(r, doc),
+        health: r.health, notes: r.notes }));
+      body = csvOf(rows, ["id", "key", "sector", "roster_no", "name", "stage", "phone1", "sheet_paid", "paid", "req", "left", "health", "notes"]);
+    }
+    return new Response("\uFEFF" + body, { status: 200, headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": 'attachment; filename="scout-' + t + '-' + (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) + '.csv"',
+      "cache-control": "no-store" } });
+  }
   const paid = canSee(sess, "paid");
   const money = canSee(sess, "money");
   const sc = scopeSectorOf(sess);
   const scoped = (list) => (sc ? list.filter((m) => m.sector === sc) : list);
   if (p === "/api/data") {
     const doc = await docLoad(env);
-    let rows = scoped(doc.members).map(docRowOut);
+    let rows = scoped(doc.members).map((m) => docRowOut(m, doc));
     if (!canSee(sess, "nid")) rows = rows.map((r) => Object.assign({}, r, { ph: "" }));
     if (!canSee(sess, "health")) rows = rows.map((r) => Object.assign({}, r, { h: "" }));
     if (!paid) rows = rows.map((r) => Object.assign({}, r, { pd: 0, rq: 0, p1: 0, p2: 0, p3: 0 }));
@@ -1016,13 +1063,13 @@ async function docRoute(p, req, env, sess, u) {
     const doc = await docLoad(env);
     const list = scoped(doc.members);
     const out = { members: list.length, paid_n: 0, req: 0, no_reg: 0, src: "kv-doc", at: doc.updated_at };
-    list.forEach((m) => { if (docPaid(m) > 0) out.paid_n++; out.req += Number(m.req || 0); });
+    list.forEach((m) => { if (docPaid(m, doc) > 0) out.paid_n++; out.req += Number(m.req || 0); });
     if (!paid) { out.paid_n = 0; out.req = 0; }
     return json(out);
   }
   if (p === "/api/summary") {
     const doc = await docLoad(env);
-    const secs = docSectorAgg(scoped(doc.members));
+    const secs = docSectorAgg(scoped(doc.members), doc);
     const tot = { n: 0, paid: 0, req: 0, left_amt: 0 };
     secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; });
     if (!paid) return json({ sectors: secs.map((x) => ({ sector: x.sector, n: x.n })), totals: { n: tot.n }, edits: 0, moneyHidden: true, src: "kv-doc" });
@@ -1037,7 +1084,7 @@ async function docRoute(p, req, env, sess, u) {
     let list = scoped(doc.members);
     if (sec) list = list.filter((m) => m.sector === sec);
     if (q) list = list.filter((m) => (m.name || "").indexOf(q) >= 0 || String(m.phone1 || "").indexOf(q) >= 0);
-    const rows = list.slice(off, off + lim).map(docMemberOut);
+    const rows = list.slice(off, off + lim).map((m) => docMemberOut(m, doc));
     return json({ total: list.length, rows, src: "kv-doc" });
   }
   if (p === "/api/money") {
@@ -1049,9 +1096,9 @@ async function docRoute(p, req, env, sess, u) {
     if (one || byKey) {
       const m = one ? doc.members.find((x) => x.id === one) : doc.members.find((x) => x.k === byKey);
       if (!m) return bad("الفرد مش موجود", 404);
-      return json({ member: Object.assign(docMemberOut(m), { req_sheet: m.req, reg: 0 }), rule, src: "kv-doc" });
+      return json({ member: Object.assign(docMemberOut(m, doc), { req_sheet: m.req, reg: 0 }), rule, src: "kv-doc" });
     }
-    const secs = docSectorAgg(scoped(doc.members));
+    const secs = docSectorAgg(scoped(doc.members), doc);
     const tot = { n: 0, paid: 0, req: 0, left_amt: 0 };
     secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; });
     return json({ sectors: secs, totals: sc ? (secs[0] || {}) : tot, recon: null, rule, src: "kv-doc" });
@@ -1080,11 +1127,13 @@ async function docRoute(p, req, env, sess, u) {
     m["p" + slot + "w"] = way;
     m["p" + slot + "d"] = dateStr;
     const receipt = "R" + String(++doc.seq);
+    docLog(doc, { at: now.toISOString(), actor: String(sess.name || "أدمن"), kind: "payment", memberId: id, member: m.name,
+      field: "p" + slot, before: 0, after: amount, receipt, way, note: "دفعة مسجلة من التطبيق" });
     const pay = { id: ++doc.seq, key: m.k, memberId: id, name: m.name, sector: m.sector, amount, way,
       actor: String(sess.name || "أدمن"), ts: now.toISOString(), receipt, voided: false };
     doc.payments.push(pay);
     await docSave(env, doc);
-    return json({ ok: true, member: docMemberOut(m), receipt, slot, memberId: id, src: "kv-doc" });
+    return json({ ok: true, member: docMemberOut(m, doc), receipt, slot, memberId: id, src: "kv-doc" });
   }
   return null;
 }
