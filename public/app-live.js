@@ -1843,6 +1843,7 @@
         box.id = 'absCard';
         box.innerHTML = C('غياب طويل', (late.length ? late.slice(0, 15).map((x) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(x.m.name) + '<span class="hint" style="display:block">' + esc(x.m.s) + '</span></span><b style="color:#B42318;font-size:12px">غايب ' + n(x.days) + ' يوم</b></div>').join('') : '<div class="hint">مفيش حد عدّى الحد (' + n(th) + ' يوم) على أساس الحضور المسجل</div>') +
           '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="absTh" type="number" value="' + n(th) + '" style="flex:1"><button class="btn sm" id="absGo">حفظ الحد</button></div>', n(late.length) + ' تنبيه');
+        const prevBox = document.getElementById('absCard'); if (prevBox) prevBox.remove();
         const st = root.querySelector('.stats');
         if (st && st.parentNode) st.parentNode.insertBefore(box, st.nextSibling);
         const g = document.getElementById('absGo');

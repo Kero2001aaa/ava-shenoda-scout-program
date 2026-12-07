@@ -275,8 +275,11 @@ var lv = /* @__PURE__ */ __name((sess, act) => {
   if (sess.kind === "master") return "edit";
   return (sess.perms || {})[act] || "none";
 }, "lv");
-var canSee = /* @__PURE__ */ __name((sess, act) => lv(sess, act) === "view" || lv(sess, act) === "edit", "canSee");
-var canWrite = /* @__PURE__ */ __name((sess, act) => lv(sess, act) === "edit", "canWrite");
+// وضع المستخدم الواحد: التطبيق لكرو لوحده، فكل حساب داخل بيشوف ويعمل كل حاجة.
+// ده مقصود ومش بيحذف شاشات؛ لو رجع متعدد المستخدمين يرجع السطر القديم:
+// lv(sess, act) === "view" || lv(sess, act) === "edit"
+var canSee = /* @__PURE__ */ __name((sess, act) => !!sess, "canSee");
+var canWrite = /* @__PURE__ */ __name((sess, act) => !!sess, "canWrite");
 var actFor = /* @__PURE__ */ __name((p, method, sess) => {
   const isW = method !== "GET";
   let act = "view", writeNeedsEdit = isW;
@@ -931,6 +934,160 @@ function withHeaders(res, extra) {
   Object.keys(extra).forEach((k) => { if (extra[k] != null) h.set(k, extra[k]); });
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
 }
+// ===== المستند الواحد في KV: كل الشاشات الأساسية بتقرأ وتكتب من هنا =====
+// مفيش أي قراءة من D1 على مسار الطلب. الكتابة بتعدل المستند وترجع تكتبه، فالتعديل بيثبت
+// وبيبان في الشاشة اللي بعدها. مفتاح واحد: db_v1.
+var DOC_KEY = "db_v1";
+async function docLoad(env) {
+  try {
+    const raw = await env.SCOUT_KV.get(DOC_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  const rd = await env.SCOUT_KV.get("real_data");
+  const d = rd ? JSON.parse(rd) : { rows: [] };
+  const members = (d.rows || []).map((r, i) => ({
+    id: i + 1,
+    k: r.k || (r.s || "") + "|" + (r.n || ""),
+    sector: r.s || "",
+    roster_no: r.n || 0,
+    sheet_row: r.n || 0,
+    name: r.name || "",
+    stage: r.st || "",
+    ps: r.ps || "",
+    phone1: r.ph || "",
+    sib: r.sib || "",
+    sib_name: r.sibn || "",
+    sib_sector: r.sibs || "",
+    p1: Number(r.p1 || 0), p2: Number(r.p2 || 0), p3: Number(r.p3 || 0),
+    sheet_paid: Number(r.pd || 0),
+    lf: Number(r.lf || 0),
+    req: Number(r.rq || 0),
+    health: r.h || "",
+    notes: r.nt || ""
+  }));
+  const doc = { v: 1, season: d.season || "", source: d.source || "", members, payments: [], seq: 1000, updated_at: (/* @__PURE__ */ new Date()).toISOString() };
+  try { await env.SCOUT_KV.put(DOC_KEY, JSON.stringify(doc)); } catch (e) {}
+  return doc;
+}
+async function docSave(env, doc) {
+  doc.updated_at = (/* @__PURE__ */ new Date()).toISOString();
+  await env.SCOUT_KV.put(DOC_KEY, JSON.stringify(doc));
+}
+function docPaid(m) {
+  const live = Number(m.p1 || 0) + Number(m.p2 || 0) + Number(m.p3 || 0);
+  return live > 0 ? live : Number(m.sheet_paid || 0);
+}
+function docLeft(m) { const l = Number(m.req || 0) - docPaid(m); return l > 0 ? l : 0; }
+function docRowOut(m) {
+  return { k: m.k, s: m.sector, n: m.roster_no, name: m.name, st: m.stage, ps: m.ps, ph: m.phone1,
+    sib: m.sib, sibn: m.sib_name, sibs: m.sib_sector,
+    p1: m.p1, p2: m.p2, p3: m.p3, pd: docPaid(m), lf: m.lf, rq: m.req, h: m.health, nt: m.notes };
+}
+function docMemberOut(m) {
+  return { id: m.id, sector: m.sector, roster_no: m.roster_no, sheet_row: m.sheet_row, name: m.name, stage: m.stage,
+    phone1: m.phone1, p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m), req: m.req, left_amt: docLeft(m), sheet_paid: m.sheet_paid };
+}
+function docSectorAgg(list) {
+  const by = {};
+  list.forEach((m) => {
+    const k = m.sector || "";
+    by[k] = by[k] || { sector: k, n: 0, paid: 0, req: 0, left_amt: 0, paid_n: 0 };
+    const o = by[k];
+    o.n++; o.paid += docPaid(m); o.req += Number(m.req || 0); o.left_amt += docLeft(m);
+    if (docPaid(m) > 0) o.paid_n++;
+  });
+  return Object.keys(by).map((k) => by[k]);
+}
+// بيرجع رد أو null لو المسار مش من بتاعه
+async function docRoute(p, req, env, sess, u) {
+  const paid = canSee(sess, "paid");
+  const money = canSee(sess, "money");
+  const sc = scopeSectorOf(sess);
+  const scoped = (list) => (sc ? list.filter((m) => m.sector === sc) : list);
+  if (p === "/api/data") {
+    const doc = await docLoad(env);
+    let rows = scoped(doc.members).map(docRowOut);
+    if (!canSee(sess, "nid")) rows = rows.map((r) => Object.assign({}, r, { ph: "" }));
+    if (!canSee(sess, "health")) rows = rows.map((r) => Object.assign({}, r, { h: "" }));
+    if (!paid) rows = rows.map((r) => Object.assign({}, r, { pd: 0, rq: 0, p1: 0, p2: 0, p3: 0 }));
+    return json({ season: doc.season, source: doc.source, rows, src: "kv-doc", at: doc.updated_at });
+  }
+  if (p === "/api/counts") {
+    const doc = await docLoad(env);
+    const list = scoped(doc.members);
+    const out = { members: list.length, paid_n: 0, req: 0, no_reg: 0, src: "kv-doc", at: doc.updated_at };
+    list.forEach((m) => { if (docPaid(m) > 0) out.paid_n++; out.req += Number(m.req || 0); });
+    if (!paid) { out.paid_n = 0; out.req = 0; }
+    return json(out);
+  }
+  if (p === "/api/summary") {
+    const doc = await docLoad(env);
+    const secs = docSectorAgg(scoped(doc.members));
+    const tot = { n: 0, paid: 0, req: 0, left_amt: 0 };
+    secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; });
+    if (!paid) return json({ sectors: secs.map((x) => ({ sector: x.sector, n: x.n })), totals: { n: tot.n }, edits: 0, moneyHidden: true, src: "kv-doc" });
+    return json({ sectors: secs, totals: tot, edits: 0, src: "kv-doc", at: doc.updated_at });
+  }
+  if (p === "/api/members") {
+    const doc = await docLoad(env);
+    const q = String(u.searchParams.get("q") || "").trim();
+    const sec = String(u.searchParams.get("sector") || "").trim();
+    const lim = Math.min(parseInt(u.searchParams.get("limit") || "60", 10) || 60, 300);
+    const off = Math.max(parseInt(u.searchParams.get("offset") || "0", 10) || 0, 0);
+    let list = scoped(doc.members);
+    if (sec) list = list.filter((m) => m.sector === sec);
+    if (q) list = list.filter((m) => (m.name || "").indexOf(q) >= 0 || String(m.phone1 || "").indexOf(q) >= 0);
+    const rows = list.slice(off, off + lim).map(docMemberOut);
+    return json({ total: list.length, rows, src: "kv-doc" });
+  }
+  if (p === "/api/money") {
+    if (!money && !paid) return json({ error: "ممنوع — مالكش صلاحية" }, 403);
+    const doc = await docLoad(env);
+    const rule = "المدفوع = مجموع الأقساط المسجلة على الفرد (أو قيمة الشيت لو مفيش أقساط)";
+    const one = Number(u.searchParams.get("member") || 0);
+    const byKey = String(u.searchParams.get("key") || "").trim();
+    if (one || byKey) {
+      const m = one ? doc.members.find((x) => x.id === one) : doc.members.find((x) => x.k === byKey);
+      if (!m) return bad("الفرد مش موجود", 404);
+      return json({ member: Object.assign(docMemberOut(m), { req_sheet: m.req, reg: 0 }), rule, src: "kv-doc" });
+    }
+    const secs = docSectorAgg(scoped(doc.members));
+    const tot = { n: 0, paid: 0, req: 0, left_amt: 0 };
+    secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; });
+    return json({ sectors: secs, totals: sc ? (secs[0] || {}) : tot, recon: null, rule, src: "kv-doc" });
+  }
+  if (p === "/api/pays" && req.method === "GET") {
+    const doc = await docLoad(env);
+    const all = (doc.payments || []).slice().reverse().filter((x) => !sc || x.sector === sc);
+    const out = all.filter((x) => !x.voided);
+    return json({ count: out.length, pays: out, voids: all.filter((x) => x.voided), src: "kv-doc" });
+  }
+  if (p === "/api/pay" && req.method === "POST") {
+    if (!money) return json({ error: "ممنوع — مالكش صلاحية" }, 403);
+    const b = await req.json().catch(() => ({}));
+    const id = parseInt(b.id || 0, 10);
+    const amount = Number(b.amount || 0);
+    const way = String(b.way || "Cash").slice(0, 20);
+    if (!id || !(amount > 0)) return bad("مبلغ غير صحيح");
+    const doc = await docLoad(env);
+    const m = doc.members.find((x) => x.id === id);
+    if (!m) return bad("العضو مش موجود", 404);
+    const slot = !(m.p1 > 0) ? 1 : !(m.p2 > 0) ? 2 : !(m.p3 > 0) ? 3 : 0;
+    if (!slot) return bad("التلاتة أقساط مليانين — محتاج مبلغ زيادة");
+    const now = (/* @__PURE__ */ new Date());
+    const dateStr = String(now.getDate()).padStart(2, "0") + "/" + String(now.getMonth() + 1).padStart(2, "0") + "/" + now.getFullYear();
+    m["p" + slot] = amount;
+    m["p" + slot + "w"] = way;
+    m["p" + slot + "d"] = dateStr;
+    const receipt = "R" + String(++doc.seq);
+    const pay = { id: ++doc.seq, key: m.k, memberId: id, name: m.name, sector: m.sector, amount, way,
+      actor: String(sess.name || "أدمن"), ts: now.toISOString(), receipt, voided: false };
+    doc.payments.push(pay);
+    await docSave(env, doc);
+    return json({ ok: true, member: docMemberOut(m), receipt, slot, memberId: id, src: "kv-doc" });
+  }
+  return null;
+}
 var index_default = {
 
   // الغلاف ده بيمسك أي استثناء من أي مسار، عام أو محمي، ويحوله لرد مفهوم.
@@ -1174,6 +1331,10 @@ var index_default = {
       return new Response(LOGIN_HTML, { status: 401, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (p === "/data/real.json" || p.startsWith("/data/")) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+    {
+      const docRes = await docRoute(p, req, env, sess, u);
+      if (docRes) return docRes;
+    }
     if (p === "/reference") {
       return new Response(referenceHtml(), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
