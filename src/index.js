@@ -1018,7 +1018,16 @@ var index_default = {
       if (act && !canSee(sess, act)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \xAB" + act + "\xBB", need: act, code: 403 }, 403);
       if (writeNeedsEdit && !canWrite(sess, act)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u062A\u0639\u062F\u064A\u0644 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0639\u062F\u064A\u0644 \u0639\u0644\u0649 \xAB" + act + "\xBB", need: act, code: 403 }, 403);
     }
-    if (!p.startsWith("/api/")) return env.ASSETS.fetch(req);
+    if (!p.startsWith("/api/")) {
+      // أي مسار مش أصل حقيقي بيرجع 404 حقيقي — قبل كده كان بيرمي استثناء 1101
+      const NF = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مش موجود</title></head><body style="font-family:system-ui;padding:32px;text-align:center"><h2>الصفحة دي مش موجودة</h2><p><a href="/">ارجع للبرنامج</a></p></body></html>';
+      try {
+        const r = await env.ASSETS.fetch(req);
+        if (r && r.status !== 404) return r;
+      } catch (e) {
+      }
+      return new Response(NF, { status: 404, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
     try {
       if (p === "/api/data") {
         const raw = await env.SCOUT_KV.get("real_data");

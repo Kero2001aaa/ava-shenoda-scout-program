@@ -235,7 +235,8 @@
       try { setHash({ sec: APP.filter.sector, stage: APP.filter.stage }); } catch (err) {}
       APP.events.dispatchEvent(new CustomEvent('filter:change', { detail: Object.assign({}, APP.filter) }));
       refreshCurrent();
-    };
+      setTimeout(function () { try { setHash({ sec: APP.filter.sector, stage: APP.filter.stage }); } catch (e) {} }, 260);
+    }
     function onBarClick(e) {
       const t = e.target;
       if (!t || t.id !== 'fClear') return;
@@ -244,6 +245,7 @@
       saveFilter();
       try { setHash({ sec: '', stage: '' }); } catch (err) {}
       refreshCurrent();
+      setTimeout(function () { try { setHash({ sec: '', stage: '' }); } catch (e) {} }, 260);
     }
   }
   window.paintFilterBar = paintFilterBar;
@@ -356,7 +358,13 @@
         const d = await fetch('/api/search?q=' + encodeURIComponent(q), { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; });
         if (!d) { out.innerHTML = '<div class="empty">مش قادر أدوّر دلوقتي</div>'; return; }
         const money = can('paid');
-        let html = '<div class="hint">' + nm(d.total) + ' نتيجة</div>';
+        // الفلتر النشط بيسري على نتائج البحث كمان
+        const fs = APP.filter.sector, ft = APP.filter.stage;
+        if (fs) d.members = (d.members || []).filter(function (m) { return m.sector === fs; });
+        if (fs) d.pays = (d.pays || []).filter(function (p2) { return !p2.sector || p2.sector === fs; });
+        if (ft) d.members = (d.members || []).filter(function (m) { return String(m.stage || '').trim() === ft; });
+        d.total = (d.members || []).length + (d.pays || []).length + (d.camps || []).length + (d.custody || []).length;
+        let html = '<div class="hint">' + nm(d.total) + ' نتيجة' + (fs ? (' · ' + esc(fs)) : '') + '</div>';
         if (d.members && d.members.length) {
           html += '<div class="sec-h"><span class="sec-n">أفراد</span><span class="sec-c">' + d.members.length + '</span></div>' +
             d.members.map(function (m) {
@@ -576,7 +584,12 @@
   /* ---------------- تشغيل: الفلتر + من أنا ---------------- */
   function boot() {
     readFilter();
-    loadMe().then(function () { readFilter(); paintFilterBar(); paintQueueBadge(); });
+    loadMe().then(function () {
+      readFilter();
+      paintFilterBar();
+      paintQueueBadge();
+      setTimeout(function () { try { setHash({ sec: APP.filter.sector, stage: APP.filter.stage }); } catch (e) {} }, 400);
+    });
     window.addEventListener('hashchange', function () {
       const before = JSON.stringify(APP.filter);
       readFilter();
