@@ -92,12 +92,27 @@ function renderTabs() {
 }
 
 const EXTRA_SCREENS = { struct: { name: 'استيراد الهيكل', desc: 'مناصب وأدوار من ملف Excel' } };
+// أعداد الهيدر من السيرفر مش من بيانات البروتوتايب
+var SUB_REAL = null;
+function fillSubReal() {
+  const paint = function () {
+    const el = $('#sub');
+    if (!el || !SUB_REAL) return;
+    el.textContent = SUB_REAL.sectors.toLocaleString('en-US') + ' قطاعات · ' + SUB_REAL.members.toLocaleString('en-US') + ' عضو';
+  };
+  if (SUB_REAL) { paint(); return; }
+  fetch('/api/summary', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    if (!d || !d.totals) return;
+    SUB_REAL = { sectors: (d.sectors || []).length, members: Number(d.totals.n || 0) };
+    paint();
+  }).catch(function () {});
+}
 function headerFor(id) {
   const tab = TABS.find((t) => t.id === id);
   const inner = MORE.find((m) => m.id === id) || EXTRA_SCREENS[id];
   if (tab) {
     $('#title').textContent = 'مجموعة أڤا شنودة';
-    $('#sub').textContent = `${ar(DB.sections.length)} قطاعات · ${ar(DB.members.length)} عضو · موسم ٢٠٢٦/٢٠٢٧`;
+    fillSubReal();
     $('#back').classList.add('hide');
     $('#abLogo').style.display = '';
   } else {
