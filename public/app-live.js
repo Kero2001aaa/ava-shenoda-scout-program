@@ -4596,3 +4596,67 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   setInterval(applyInitSec, 700);
   window.addEventListener('hashchange', function () { setTimeout(applyInitSec, 700); });
 })();
+
+/* ===== خطوة ٤٠: الطبقة ٨ — اختبار القواعد شغال فعلاً وجوه شاشة القواعد ===== */
+(function () {
+  const S = (window.SCREENS = window.SCREENS || {});
+  if (typeof S.rules !== 'function') return;
+  const prevRules = S.rules;
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const COL = { pass: 'paid', fail: 'bad', error: 'bad', pending: 'none' };
+  const AR = { pass: 'نجح', fail: 'فشل', error: 'خطأ', pending: 'مش متاح' };
+
+  S.rules = function (root) {
+    prevRules(root);
+    const ensure = function () {
+      if (!root || document.getElementById('testCard2')) return;
+      const old = document.getElementById('testCard');
+      if (old) old.remove();
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.id = 'testCard2';
+      card.innerHTML = '<div class="sec-h"><span class="sec-n">اختبار القواعد على البيانات الحقيقية</span><span class="sec-c">١١٦ قاعدة</span></div>' +
+        '<div class="hint">بيشغّل كل قاعدة على قاعدة البيانات من غير ما يعدّل حاجة. «مش متاح» معناها إن الحاجة اللي القاعدة بتختبرها لسه مش مبنية، والسبب مكتوب تحت كل قاعدة.</div>' +
+        '<div class="row" style="margin-top:10px"><button class="btn" id="runTests2">شغّل الاختبار</button></div>' +
+        '<div id="testOut2" style="margin-top:10px"></div>';
+      root.appendChild(card);
+      const btn = card.querySelector('#runTests2');
+      const out = card.querySelector('#testOut2');
+      btn.onclick = async function () {
+        btn.disabled = true;
+        out.innerHTML = '<div class="empty">بيشغّل ١١٦ قاعدة…</div>';
+        try {
+          const r = await fetch('/api/selftest', { cache: 'no-store' });
+          const d = await r.json();
+          if (!r.ok || d.error) { out.innerHTML = '<div class="empty">مش قادر أشغّل: ' + esc(d.error || r.status) + '</div>'; btn.disabled = false; return; }
+          const c = d.counts || {};
+          const list = d.results || [];
+          const row = (x) => '<div class="v3"><div class="mhead"><b>#' + x.n + ' · ' + esc(x.t) + '</b>' +
+            '<span class="chip ' + (COL[x.status] || 'none') + '">' + (AR[x.status] || x.status) + '</span></div>' +
+            '<div class="mrow-s">' + esc(x.why || (x.got != null ? ('النتيجة: ' + x.got + (x.want != null ? ' · المتوقع: ' + x.want : '')) : '')) + '</div></div>';
+          const state = { f: (c.fail || c.error) ? 'fail' : (c.pending ? 'pending' : 'pass') };
+          const draw = function () {
+            const chips = ['fail', 'error', 'pending', 'pass'].map(function (k) {
+              return '<button class="chip ' + COL[k] + (state.f === k ? ' on' : '') + '" data-tf3="' + k + '">' + AR[k] + ' ' + (c[k] || 0) + '</button>';
+            }).join(' ');
+            const l2 = list.filter(function (x) { return x.status === state.f; });
+            out.innerHTML = '<div class="row" style="gap:6px;flex-wrap:wrap">' + chips + '</div>' +
+              '<div class="hint">اتشغّل في ' + (d.ms || 0) + ' مللي · اضغط على أي حالة تشوف قواعدها</div>' +
+              (l2.length ? l2.map(row).join('') : '<div class="empty">مفيش قواعد في الحالة دي</div>');
+            out.querySelectorAll('[data-tf3]').forEach(function (b) {
+              b.onclick = function () { state.f = b.dataset.tf3; draw(); };
+            });
+          };
+          draw();
+        } catch (e) {
+          out.innerHTML = '<div class="empty">مش قادر أشغّل الاختبار.</div>';
+        }
+        btn.disabled = false;
+      };
+    };
+    setTimeout(ensure, 200);
+    setTimeout(ensure, 700);
+    setTimeout(ensure, 1400);
+    setTimeout(ensure, 2400);
+  };
+})();
