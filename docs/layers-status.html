@@ -1,0 +1,129 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<title>ملف الحالة — 20 طبقة</title>
+<link rel="stylesheet" href="build/blueprint.css">
+<style>
+.tbl{width:100%;border-collapse:collapse;font-size:8.6pt}
+.tbl th{background:#1c2f6b;color:#fff;padding:5px 4px;font-weight:700}
+.tbl td{border-bottom:1px solid #dbe3f3;padding:5px 4px;vertical-align:top}
+.tbl tr:nth-child(even) td{background:#f7f9fd}
+.c{text-align:center} .sm{font-size:8.2pt;line-height:1.5}
+.pill{display:inline-block;padding:1px 8px;border-radius:20px;font-size:8pt;font-weight:700}
+.pill.ok{background:#0e7a57;color:#fff} .pill.mid{background:#b7791f;color:#fff} .pill.no{background:#b42318;color:#fff}
+.card{border:1px solid #dbe3f3;border-radius:10px;padding:8px 10px;margin:0 0 8px;break-inside:avoid;background:#fff}
+.ch{display:flex;gap:8px;align-items:center;margin-bottom:4px}
+.num{background:#1c2f6b;color:#fff;border-radius:6px;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;font-size:9pt;font-weight:700}
+.cl{font-size:9pt;line-height:1.6} .k{color:#5b6b8c;font-weight:700}
+.map{width:100%;height:auto;background:#F7F9FD;border:1px solid #dbe3f3;border-radius:10px}
+.legend{font-size:9pt;color:#33415c;margin-top:6px}
+.lg{display:inline-block;width:26px;height:0;border-top:3px solid #1c2f6b;vertical-align:middle;margin:0 6px}
+.lg.d{border-top:3px dashed #b42318}
+.note{background:#fff8e6;border:1px solid #f0dca6;border-radius:8px;padding:8px 10px;font-size:9pt}
+</style></head><body>
+
+<div class="cover">
+  <div class="brand">برنامج إدارة مجموعة أڤا شنودة الكشفية</div>
+  <h1 style="font-size:30pt;margin:10px 0">ملف الحالة</h1>
+  <div style="font-size:16pt;color:#1c2f6b">20 طبقة ربط — الوضع الحقيقي النهاردة</div>
+  <div style="margin-top:18px;font-size:11pt;color:#5b6b8c">مبني على الكود المنشور فعليًا: src/index.js و public/app-live.js</div>
+  <div style="margin-top:6px;font-size:11pt;color:#5b6b8c">06/12/2026</div>
+</div>
+
+<section>
+<h2>1 — جدول الحالة</h2>
+<p>الحالة مأخوذة من الكود نفسه، مش من جدول ولا من ملخص. «جزئي» معناها إن فيه جزء شغّال في الكود ودليله مكتوب بالملف والسطر، و«غايب» معناها إن الميزة مش موجودة أصلًا.</p>
+<table class="tbl"><thead><tr><th>#</th><th>الطبقة</th><th>الحالة</th><th>المرحلة</th><th>الأولوية</th><th>الناقص بالضبط</th></tr></thead><tbody>
+<tr><td class='c'>1</td><td>URL-Driven State</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>1</td><td class='c'>عالية</td><td class='sm'>app-live.js:3610-3690 فيه توجيه بالـhash وhashchange، و557-564 بيقرا sector/stage/pay/att من location.search. الناقص: لينك عميق للفرد نفسه (id) وللدفعة/الإيصال.</td></tr>
+<tr><td class='c'>2</td><td>Aggregated Member Card</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>3</td><td class='c'>عالية جدًا</td><td class='sm'>openMember (app-live.js:131) و/api/member (index.js:1019) بيرجّعوا فرد واحد لكل نداء. مفيش /api/member/full ولا قراءة واحدة مجمّعة، فالملف بيعمل نداءات منفصلة.</td></tr>
+<tr><td class='c'>3</td><td>Bidirectional Navigation</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>2</td><td class='c'>عالية جدًا</td><td class='sm'>[data-rk] و[data-open] بيفتحوا الملف (app-live.js:110، 799، 916). الناقص: لينك من أسماء الحضور ومن إيصال الخزنة للملف، ومن الملف للقطاع والدفعات والمعسكرات.</td></tr>
+<tr><td class='c'>4</td><td>Reactive Filter Propagation</td><td class='c'><span class='pill no'>غايب</span></td><td class='c'>4</td><td class='c'>منخفضة</td><td class='sm'>مفيش كائن فلتر عام ولا ناقل أحداث: dispatchEvent صفر في app-live.js. كل شاشة عندها فلترها المحلي (RP في 557).</td></tr>
+<tr><td class='c'>5</td><td>Action Propagation</td><td class='c'><span class='pill no'>غايب</span></td><td class='c'>4</td><td class='c'>منخفضة</td><td class='sm'>مفيش bus ولا afterMutation: كل شاشة بتعيد رسم نفسها بعد الحفظ، والشاشات المفتوحة جنبها مش بتتحدث.</td></tr>
+<tr><td class='c'>6</td><td>Inline Multi-Entity Editing</td><td class='c'><span class='pill no'>غايب</span></td><td class='c'>5</td><td class='c'>منخفضة</td><td class='sm'>contenteditable صفر، ومفيش تعديل متعدد في مكان واحد. التعديل كله من مودال فرد واحد.</td></tr>
+<tr><td class='c'>7</td><td>Alarms as Entry Points</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>2</td><td class='c'>عالية</td><td class='sm'>/api/alarms بيتعرض في الرئيسية (app-live.js:399-406) بالأعداد. الصفوف نصية، مش قابلة للضغط، ومش بتفتح شاشة مفلترة.</td></tr>
+<tr><td class='c'>8</td><td>Rules as Live Validators</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>5</td><td class='c'>متوسطة</td><td class='sm'>116 قاعدة على السيرفر وشاشة قواعد (app-live.js:3448). التحقق وقت الكتابة مش موجود: oninput مستخدم للبحث بس (122، 802، 1932).</td></tr>
+<tr><td class='c'>9</td><td>Audit Timeline</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>3</td><td class='c'>متوسطة</td><td class='sm'>/api/audit وشاشة سجل عامة (app-live.js:265، 2849). مفيش خط زمني لملف الفرد: مسجّل، دفع، حضر، غاب، اتنقل.</td></tr>
+<tr><td class='c'>10</td><td>Sector-Scoped Auto-Context</td><td class='c'><span class='pill no'>غايب</span></td><td class='c'>1</td><td class='c'>عالية</td><td class='sm'>getSession (index.js:169-186) مش بيرجّع قطاع، مع إن الحساب فيه sector (627). مفيش قفل فلتر على قطاع قائد القطاع.</td></tr>
+<tr><td class='c'>11</td><td>Composite Search</td><td class='c'><span class='pill no'>غايب</span></td><td class='c'>6</td><td class='c'>متوسطة</td><td class='sm'>مفيش /api/search في الـWorker (صفر). البحث الحالي محلي بالاسم داخل كل شاشة (R.q في 122).</td></tr>
+<tr><td class='c'>12</td><td>Smart Dropdowns</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>5</td><td class='c'>منخفضة</td><td class='sm'>معاينة الفئة والسعر في مودال الفرد (app-live.js:364-372). مفيش selects مترابطة ولا قيم افتراضية ذكية.</td></tr>
+<tr><td class='c'>13</td><td>Sibling-Family Logic</td><td class='c'><span class='pill no'>غايب</span></td><td class='c'>6</td><td class='c'>منخفضة</td><td class='sm'>كلمة family صفر في الكود. مفيش ربط أخوات ولا دفعة أسرة واحدة.</td></tr>
+<tr><td class='c'>14</td><td>Camp Finance Triangle</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>6</td><td class='c'>متوسطة</td><td class='sm'>/api/camp و/api/money موجودين، لكن مفيش شاشة واحدة تربط معسكر ← تسجيل ← فلوس ← المطلوب.</td></tr>
+<tr><td class='c'>15</td><td>Year Transition Wizard</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>7</td><td class='c'>متوسطة</td><td class='sm'>معاينة وتنفيذ نهاية السنة من 3 أماكن (app-live.js:614-630). مش wizard بخطوات ولا أرشفة تلقائية.</td></tr>
+<tr><td class='c'>16</td><td>Permission-Aware UI Morphing</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>7</td><td class='c'>متوسطة</td><td class='sm'>خريطة NEED (app-live.js:2975) بتخفي تابات كاملة حسب الصلاحية. الناقص: تغيير العناصر جوّه الشاشة نفسها (أزرار وأعمدة).</td></tr>
+<tr><td class='c'>17</td><td>Offline Queue</td><td class='c'><span class='pill no'>غايب</span></td><td class='c'>7</td><td class='c'>منخفضة</td><td class='sm'>offline وqueue وnavigator.onLine كلهم صفر. مفيش طابور محلي ولا كتابة متفائلة.</td></tr>
+<tr><td class='c'>18</td><td>Smart Receipt Generation</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>7</td><td class='c'>متوسطة</td><td class='sm'>أرقام إيصالات في الدفعات والخزنة (app-live.js:146، 166، 359). مفيش توليد مستند أو PDF: pdf صفر في الكود.</td></tr>
+<tr><td class='c'>19</td><td>Position Member Sync</td><td class='c'><span class='pill no'>غايب</span></td><td class='c'>7</td><td class='c'>منخفضة</td><td class='sm'>dragstart وdraggable صفر. المناصب بتتكتب يدويًا، مفيش سحب وإفلات ولا مزامنة مع الملف.</td></tr>
+<tr><td class='c'>20</td><td>Attendance Alert Chain</td><td class='c'><span class='pill mid'>جزئي</span></td><td class='c'>6</td><td class='c'>متوسطة</td><td class='sm'>حضور مسجّل (rel_attendance) وتنبيهات موجودة، لكن مفيش سلسلة غياب ← تنبيه ← إجراء بيفتح الشاشة المفلترة.</td></tr>
+</tbody></table>
+<p class="legend" style="margin-top:10px">الحصيلة: <b>موجود 0</b> · <b>جزئي 11</b> · <b>غايب 9</b>. يعني الربط الحقيقي بين الشاشات لسه في أوله، والأساس الموجود فعلًا (الصلاحيات، الدفعات، الحضور، السجل) هو اللي هتتبني عليه الطبقات.</p>
+</section>
+
+<section>
+<h2>2 — كارت لكل طبقة</h2>
+<div class='card'><div class='ch'><span class='num'>1</span><b>URL-Driven State</b></div><div class='cl'><span class='k'>بيدّي:</span> تفتح نفس الشاشة بنفس الفلتر من لينك</div><div class='cl'><span class='k'>بيلمس:</span> router، location.hash، location.search</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> لينك للفرد والدفعة، ومزامنة الفلتر مع العنوان</div></div>
+<div class='card'><div class='ch'><span class='num'>2</span><b>Aggregated Member Card</b></div><div class='cl'><span class='k'>بيدّي:</span> ملف الفرد كله في شاشة واحدة</div><div class='cl'><span class='k'>بيلمس:</span> members، pays، att، camp_reg، badges، structure، audit</div><div class='cl'><span class='k'>قراءات:</span> 7 قراءات مجمّعة + KV</div><div class='cl'><span class='k'>الباقي:</span> endpoint واحد مجمّع + كاش</div></div>
+<div class='card'><div class='ch'><span class='num'>3</span><b>Bidirectional Navigation</b></div><div class='cl'><span class='k'>بيدّي:</span> أي اسم بيوديك لصاحبه ومن صاحبه لأي مكان</div><div class='cl'><span class='k'>بيلمس:</span> كل الشاشات اللي فيها اسم</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> ربط الحضور والخزنة والقطاع بالملف</div></div>
+<div class='card'><div class='ch'><span class='num'>4</span><b>Reactive Filter Propagation</b></div><div class='cl'><span class='k'>بيدّي:</span> فلتر واحد يسري على كل الشاشات</div><div class='cl'><span class='k'>بيلمس:</span> members، pays، att</div><div class='cl'><span class='k'>قراءات:</span> 1-2 إعادة تحميل</div><div class='cl'><span class='k'>الباقي:</span> كائن فلتر عام وبث</div></div>
+<div class='card'><div class='ch'><span class='num'>5</span><b>Action Propagation</b></div><div class='cl'><span class='k'>بيدّي:</span> شاشة تتحدث لما شاشة تانية تحفظ</div><div class='cl'><span class='k'>بيلمس:</span> كل الشاشات</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> ناقل أحداث وإعادة رسم انتقائية</div></div>
+<div class='card'><div class='ch'><span class='num'>6</span><b>Inline Multi-Entity Editing</b></div><div class='cl'><span class='k'>بيدّي:</span> تعديل أعمدة كاملة من الجدول</div><div class='cl'><span class='k'>بيلمس:</span> members، pays، store</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> شبكة قابلة للتعديل وحفظ دفعي</div></div>
+<div class='card'><div class='ch'><span class='num'>7</span><b>Alarms as Entry Points</b></div><div class='cl'><span class='k'>بيدّي:</span> التنبيه يفتح الشاشة اللي فيها المشكلة</div><div class='cl'><span class='k'>بيلمس:</span> alarms، pays، att</div><div class='cl'><span class='k'>قراءات:</span> 3 عند فتح الشاشة</div><div class='cl'><span class='k'>الباقي:</span> صفوف قابلة للضغط وفلتر جاهز</div></div>
+<div class='card'><div class='ch'><span class='num'>8</span><b>Rules as Live Validators</b></div><div class='cl'><span class='k'>بيدّي:</span> القاعدة ترفض الغلط وقت الكتابة</div><div class='cl'><span class='k'>بيلمس:</span> members، rules</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> validator في الواجهة ونفس القاعدة على السيرفر</div></div>
+<div class='card'><div class='ch'><span class='num'>9</span><b>Audit Timeline</b></div><div class='cl'><span class='k'>بيدّي:</span> تاريخ الفرد في خط زمني واحد</div><div class='cl'><span class='k'>بيلمس:</span> audit، pays، att، structure</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> استعلام خط زمني وعرض</div></div>
+<div class='card'><div class='ch'><span class='num'>10</span><b>Sector-Scoped Auto-Context</b></div><div class='cl'><span class='k'>بيدّي:</span> قائد القطاع يشوف قطاعه بس تلقائيًا</div><div class='cl'><span class='k'>بيلمس:</span> accounts، كل الشاشات</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> قطاع في الجلسة وقفل الفلتر</div></div>
+<div class='card'><div class='ch'><span class='num'>11</span><b>Composite Search</b></div><div class='cl'><span class='k'>بيدّي:</span> بحث واحد بالاسم والتليفون والرقم القومي</div><div class='cl'><span class='k'>بيلمس:</span> members، nid، pays</div><div class='cl'><span class='k'>قراءات:</span> 3 مجمّعة</div><div class='cl'><span class='k'>الباقي:</span> /api/search وشاشة نتائج</div></div>
+<div class='card'><div class='ch'><span class='num'>12</span><b>Smart Dropdowns</b></div><div class='cl'><span class='k'>بيدّي:</span> قوايم مترابطة وقيم افتراضية</div><div class='cl'><span class='k'>بيلمس:</span> fees، camp، structure</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> selects مترابطة ومعاينة سعر</div></div>
+<div class='card'><div class='ch'><span class='num'>13</span><b>Sibling-Family Logic</b></div><div class='cl'><span class='k'>بيدّي:</span> أخوات وأسرة ودفعة واحدة</div><div class='cl'><span class='k'>بيلمس:</span> members، pays</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> حقل أسرة وعرض الأسرة ودفع جماعي</div></div>
+<div class='card'><div class='ch'><span class='num'>14</span><b>Camp Finance Triangle</b></div><div class='cl'><span class='k'>بيدّي:</span> المعسكر ← التسجيل ← الفلوس ← المطلوب</div><div class='cl'><span class='k'>بيلمس:</span> camp، camp_reg، pays</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> شاشة معسكر متكاملة</div></div>
+<div class='card'><div class='ch'><span class='num'>15</span><b>Year Transition Wizard</b></div><div class='cl'><span class='k'>بيدّي:</span> نقل السنة بخطوات وأرشفة</div><div class='cl'><span class='k'>بيلمس:</span> members، years، audit</div><div class='cl'><span class='k'>قراءات:</span> 4 مع كاش</div><div class='cl'><span class='k'>الباقي:</span> wizard وأرشفة</div></div>
+<div class='card'><div class='ch'><span class='num'>16</span><b>Permission-Aware UI Morphing</b></div><div class='cl'><span class='k'>بيدّي:</span> الواجهة تتشكل حسب الصلاحية</div><div class='cl'><span class='k'>بيلمس:</span> كل الشاشات، perms</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> إخفاء وتعطيل العناصر جوّه الشاشة</div></div>
+<div class='card'><div class='ch'><span class='num'>17</span><b>Offline Queue</b></div><div class='cl'><span class='k'>بيدّي:</span> شغل بدون نت للحضور والملاحظات</div><div class='cl'><span class='k'>بيلمس:</span> att، notes</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> طابور محلي ومزامنة</div></div>
+<div class='card'><div class='ch'><span class='num'>18</span><b>Smart Receipt Generation</b></div><div class='cl'><span class='k'>بيدّي:</span> إيصال ومستند جاهز للطبع</div><div class='cl'><span class='k'>بيلمس:</span> pays، cash</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> توليد PDF أو صورة</div></div>
+<div class='card'><div class='ch'><span class='num'>19</span><b>Position Member Sync</b></div><div class='cl'><span class='k'>بيدّي:</span> المنصب والملف مربوطين بالسحب</div><div class='cl'><span class='k'>بيلمس:</span> structure، members</div><div class='cl'><span class='k'>قراءات:</span> لا يوجد</div><div class='cl'><span class='k'>الباقي:</span> سحب وإفلات ومزامنة</div></div>
+<div class='card'><div class='ch'><span class='num'>20</span><b>Attendance Alert Chain</b></div><div class='cl'><span class='k'>بيدّي:</span> غياب ← تنبيه ← إجراء</div><div class='cl'><span class='k'>بيلمس:</span> att، alarms، pays</div><div class='cl'><span class='k'>قراءات:</span> 3</div><div class='cl'><span class='k'>الباقي:</span> سلسلة كاملة بضغطة</div></div>
+</section>
+
+<section>
+<h2>3 — خريطة الوصلات</h2>
+<p>كل شاشة عقدة، والخط المتصل معناه إن الانتقال شغّال فعلًا في الكود، والخط المتقطع معناه وصلة مفقودة (dead end). المركز هو ملف الفرد، لأن الطبقات كلها بتتجه له.</p>
+<svg viewBox='0 0 980 620' xmlns='http://www.w3.org/2000/svg' class='map'>
+<line x1='490' y1='300' x2='490' y2='124' stroke='#1c2f6b' stroke-width='3' opacity='0.75'/>
+<line x1='490' y1='300' x2='602' y2='148' stroke='#1c2f6b' stroke-width='3' opacity='0.75'/>
+<line x1='490' y1='300' x2='685' y2='212' stroke='#b42318' stroke-width='2' stroke-dasharray='7 6' opacity='0.75'/>
+<line x1='490' y1='300' x2='715' y2='300' stroke='#1c2f6b' stroke-width='3' opacity='0.75'/>
+<line x1='490' y1='300' x2='685' y2='388' stroke='#b42318' stroke-width='2' stroke-dasharray='7 6' opacity='0.75'/>
+<line x1='490' y1='300' x2='602' y2='452' stroke='#b42318' stroke-width='2' stroke-dasharray='7 6' opacity='0.75'/>
+<line x1='490' y1='300' x2='490' y2='476' stroke='#b42318' stroke-width='2' stroke-dasharray='7 6' opacity='0.75'/>
+<line x1='490' y1='300' x2='378' y2='452' stroke='#b42318' stroke-width='2' stroke-dasharray='7 6' opacity='0.75'/>
+<line x1='490' y1='300' x2='295' y2='388' stroke='#b42318' stroke-width='2' stroke-dasharray='7 6' opacity='0.75'/>
+<line x1='490' y1='300' x2='265' y2='300' stroke='#1c2f6b' stroke-width='3' opacity='0.75'/>
+<line x1='490' y1='300' x2='295' y2='212' stroke='#1c2f6b' stroke-width='3' opacity='0.75'/>
+<line x1='490' y1='300' x2='377' y2='148' stroke='#1c2f6b' stroke-width='3' opacity='0.75'/>
+<line x1='265' y1='300' x2='295' y2='212' stroke='#1c2f6b' stroke-width='2.5' opacity='0.6'/>
+<line x1='685' y1='212' x2='715' y2='300' stroke='#1c2f6b' stroke-width='2.5' opacity='0.6'/>
+<line x1='685' y1='388' x2='685' y2='212' stroke='#b42318' stroke-width='1.8' stroke-dasharray='7 6' opacity='0.6'/>
+<line x1='602' y1='452' x2='295' y2='212' stroke='#b42318' stroke-width='1.8' stroke-dasharray='7 6' opacity='0.6'/>
+<line x1='602' y1='148' x2='490' y2='124' stroke='#1c2f6b' stroke-width='2.5' opacity='0.6'/>
+<line x1='377' y1='148' x2='295' y2='388' stroke='#1c2f6b' stroke-width='2.5' opacity='0.6'/>
+<g><rect x='432' y='106' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='490' y='130' text-anchor='middle' font-size='14' fill='#12203f'>الأفراد</text></g>
+<g><rect x='544' y='130' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='602' y='153' text-anchor='middle' font-size='14' fill='#12203f'>القطاعات</text></g>
+<g><rect x='627' y='194' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='685' y='217' text-anchor='middle' font-size='14' fill='#12203f'>الفلوس</text></g>
+<g><rect x='657' y='282' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='715' y='305' text-anchor='middle' font-size='14' fill='#12203f'>الخزنة</text></g>
+<g><rect x='627' y='370' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='685' y='393' text-anchor='middle' font-size='14' fill='#12203f'>المعسكرات</text></g>
+<g><rect x='544' y='434' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='602' y='457' text-anchor='middle' font-size='14' fill='#12203f'>الحضور</text></g>
+<g><rect x='432' y='458' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='490' y='480' text-anchor='middle' font-size='14' fill='#12203f'>الشارات</text></g>
+<g><rect x='320' y='434' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='378' y='457' text-anchor='middle' font-size='14' fill='#12203f'>الهيكل</text></g>
+<g><rect x='237' y='370' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='295' y='393' text-anchor='middle' font-size='14' fill='#12203f'>السجل</text></g>
+<g><rect x='207' y='282' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='265' y='305' text-anchor='middle' font-size='14' fill='#12203f'>الرئيسية</text></g>
+<g><rect x='237' y='194' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='295' y='217' text-anchor='middle' font-size='14' fill='#12203f'>التنبيهات</text></g>
+<g><rect x='319' y='130' width='116' height='36' rx='10' fill='#ffffff' stroke='#1c2f6b' stroke-width='1.6'/><text x='377' y='153' text-anchor='middle' font-size='14' fill='#12203f'>التقارير</text></g>
+<g><circle cx='490' cy='300' r='66' fill='#1c2f6b'/><text x='490' y='296' text-anchor='middle' font-size='17' fill='#fff' font-weight='700'>ملف الفرد</text><text x='490' y='318' text-anchor='middle' font-size='11' fill='#cfe0ff'>المركز اللي كل حاجة لازم توصل له</text></g>
+</svg>
+<p class="legend"><span class="lg"></span> وصلة شغّالة<span class="lg d"></span> وصلة ناقصة</p>
+<p>الوصلات الشغّالة النهاردة: الأفراد ← ملف الفرد (app-live.js:110)، القطاعات ← ملف الفرد (916)، الرئيسية ← التنبيهات، الفلوس ← الخزنة، القطاعات ← الأفراد، التقارير ← السجل. الناقصة: من الحضور وإيصال الخزنة لملف الفرد، ومن الملف للقطاع والدفعات والمعسكرات والسجل والهيكل، ومن المعسكر للفلوس، ومن التنبيه للشاشة المفلترة.</p>
+</section>
+
+<section>
+<h2>4 — النهاردة</h2>
+<div class="note"><b>شغّال ومتأكد من الكود:</b> البرنامج منشور على Cloudflare Workers، الصلاحيات متطبقة على السيرفر (جلسة، بوابة لكل مسار، فحص لكل حقل حساس)، 48 مسار API، 27 جدول، 116 قاعدة، والدفعات والخزنة والحضور والسجل شغالين.</div>
+<p style="margin-top:10px"><b>موقوف مؤقتًا:</b> أي قراءة من D1 متوقفة لحد إعادة تعيين الحصة الساعة 2:00 صباحًا. يعني قياس القراءات الفعلي وأي تحقق حي من الشاشات مؤجّل، واللي في الملف ده مبني على الكود مش على تجربة حية النهاردة.</p>
+<p><b>هبدأ بيه:</b> إصلاح نسبة السجل (اسم الفاعل من الجلسة بدل اللي جاي في الطلب)، وبعده المرحلة الأولى: state.js و router.js و cache.js مع الطبقة 1 والطبقة 10، وبعدها المرحلة التانية: الطبقة 3 والطبقة 7، وكل واحدة بتسكرين شوت قبل الانتقال للي بعدها.</p>
+</section>
+</body></html>

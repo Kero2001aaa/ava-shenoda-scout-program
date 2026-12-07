@@ -65,12 +65,14 @@ await send('Page.navigate', { url }, sessionId);
 await Promise.race([loaded, new Promise((r) => setTimeout(r, 20000))]);
 await new Promise((r) => setTimeout(r, 1500));
 
+const footerText = process.env.PDF_FOOTER || 'برنامج مجموعة أڤا شنودة الكشفية — الدليل الكامل';
+const headerText = process.env.PDF_HEADER || 'docs/blueprint.html — نسخة مولّدة من المستودع';
 const footer = `<div style="width:100%;padding:0 12mm;direction:rtl;font-family:'Noto Sans Arabic','Noto Sans',sans-serif;font-size:8.5px;color:#5a6480;display:flex;justify-content:space-between;align-items:center">
-  <span>برنامج مجموعة أڤا شنودة الكشفية — الدليل الكامل</span>
+  <span>${footerText}</span>
   <span><span class="pageNumber"></span> / <span class="totalPages"></span></span>
 </div>`;
 const header = `<div style="width:100%;padding:0 12mm;direction:rtl;font-family:'Noto Sans Arabic','Noto Sans',sans-serif;font-size:7.5px;color:#9aa3b8;text-align:center">
-  docs/blueprint.html — نسخة مولّدة من المستودع
+  ${headerText}
 </div>`;
 
 const pdf = await send('Page.printToPDF', {
