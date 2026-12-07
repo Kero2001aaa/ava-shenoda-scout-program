@@ -226,6 +226,16 @@ const server = http.createServer(async (req, res) => {
       res.setHeader(k, v);
     });
     if (cookies.length) res.setHeader('set-cookie', cookies);
+    /* Render puts a cache in front of the service and it kept serving an older
+       JSON body for the same /api/ URL after a write. Every API answer is
+       marked uncacheable in each header the edge and the browser understand. */
+    if ((req.url || '').startsWith('/api/')) {
+      res.setHeader('cache-control', 'no-store, no-cache, must-revalidate, max-age=0');
+      res.setHeader('cdn-cache-control', 'no-store');
+      res.setHeader('surrogate-control', 'no-store');
+      res.setHeader('pragma', 'no-cache');
+      res.setHeader('expires', '0');
+    }
     res.end(Buffer.from(await response.arrayBuffer()));
   } catch (e) {
     res.statusCode = 500;
