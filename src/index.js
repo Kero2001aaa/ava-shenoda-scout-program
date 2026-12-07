@@ -97,6 +97,7 @@ var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
     }
   } catch (e) {
   }
+  await cardDrop(env, mem ? mem.id : null);
   return { ok: true, receipt, seq, memberId: mem ? mem.id : null, name: who, amount, way, actor, ts, pay };
 }, "recordPayment");
 var voidPayment = /* @__PURE__ */ __name(async (env, receipt, actor) => {
@@ -112,6 +113,7 @@ var voidPayment = /* @__PURE__ */ __name(async (env, receipt, actor) => {
   const reflected = !!(p0.member_id && p0.reflected);
   if (reflected) stmts.push(env.DB.prepare("UPDATE members SET paid = MAX(paid - ?, 0), left_amt = CASE WHEN req > 0 THEN MAX(req - MAX(paid - ?, 0), 0) ELSE 0 END, updated_at = ? WHERE id = ?").bind(p0.amount, p0.amount, ts, p0.member_id));
   await env.DB.batch(stmts);
+  await cardDrop(env, p0.member_id);
   try {
     const led = await kvJson(env, "ledger", []);
     const pay = led.find((x2) => x2.receipt === receipt);
@@ -157,6 +159,7 @@ var purgeVoid = /* @__PURE__ */ __name(async (env, receipt0, actor) => {
   const who = String(actor || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
   const ts1 = (/* @__PURE__ */ new Date()).toISOString();
   await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(ts1, who, "\u0645\u0633\u062D \u062D\u0631\u0643\u0629 \u0645\u0644\u063A\u064A\u0629", p0.member_id || null, `\u0625\u064A\u0635\u0627\u0644 ${receipt} \xB7 ${p0.amount} \u062C.\u0645 \xB7 \u0627\u062A\u0634\u0627\u0644 ${cn ? cn.n : 0} \u0642\u064A\u062F \u062E\u0632\u0646\u0629`).run();
+  await cardDrop(env, p0.member_id);
   await logEdit(env, { who, what: "\u0645\u0633\u062D \u062D\u0631\u0643\u0629 \u0645\u0644\u063A\u064A\u0629", target: receipt, field: "\u0627\u0644\u0645\u0628\u0644\u063A", before: String(p0.amount), after: "\u0627\u062A\u0645\u0633\u062D\u062A \u0646\u0647\u0627\u0626\u064A\u064B\u0627" });
   return { ok: true, receipt, id: p0.id, amount: p0.amount, cash_removed: cn ? cn.n : 0 };
 }, "purgeVoid");
@@ -168,6 +171,14 @@ var kvJson = /* @__PURE__ */ __name(async (env, k, dflt2) => {
     return dflt2;
   }
 }, "kvJson");
+var cardDrop = /* @__PURE__ */ __name(async (env, id) => {
+  const k = Number(id || 0);
+  if (!k) return;
+  try {
+    await env.SCOUT_KV.delete("card:v1:" + k);
+  } catch (e) {
+  }
+}, "cardDrop");
 var getSession = /* @__PURE__ */ __name(async (req, env) => {
   const want = await authCookie(env);
   const got = readCookie(req, "scout_auth");
@@ -300,6 +311,7 @@ var applyMemberEdit = /* @__PURE__ */ __name(async (env, sess, ids, patch, actor
       await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(ts, who, "\u062A\u0639\u062F\u064A\u0644 \u0641\u0631\u062F", id, c.field + ": " + (c.before || "\u0641\u0627\u0636\u064A") + " \u2192 " + (c.after || "\u0641\u0627\u0636\u064A")).run();
       await logEdit(env, { who, what: "\u062A\u0639\u062F\u064A\u0644 \u0641\u0631\u062F", target: String(id), field: c.field, before: c.before, after: c.after });
     }
+    await cardDrop(env, id);
   }
   return out;
 }, "applyMemberEdit");
@@ -2111,6 +2123,7 @@ var index_default = {
             mk = { id: ins.meta && ins.meta.last_row_id || 0 };
           }
           const stmts = [];
+          const mids = [];
           const unresolved = [];
           for (const k of keys) {
             const sec = String(k).split("|")[0];
@@ -2120,9 +2133,11 @@ var index_default = {
               unresolved.push(String(k));
               continue;
             }
+            mids.push(mem.id);
             stmts.push(env.DB.prepare("INSERT INTO rel_attendance(member_id, meeting_date, status, meeting_id, recorded_by) VALUES(?,?,?,?,?) ON CONFLICT(member_id, meeting_date) DO UPDATE SET status = excluded.status, meeting_id = excluded.meeting_id, recorded_by = excluded.recorded_by").bind(mem.id, date, "present", mk.id, who));
           }
           if (stmts.length) await env.DB.batch(stmts);
+          for (const mid of mids) await cardDrop(env, mid);
           await logEdit(env, { who, what: "\u062A\u0633\u062C\u064A\u0644 \u062D\u0636\u0648\u0631", target: ev + " \xB7 " + date, field: "\u0639\u062F\u062F", before: "", after: String(stmts.length) });
           return json({ ok: true, marked: stmts.length, unresolved, meetingId: mk.id, att: (await readAtt()).slice(0, 20), src: "d1" });
         }
