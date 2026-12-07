@@ -206,8 +206,15 @@ var getSession = /* @__PURE__ */ __name(async (req, env) => {
   const st = await kvJson(env, "settings", {});
   const role = (st.roles || []).find((r) => r.id === acc.roleId) || { name: "\u0628\u062F\u0648\u0646 \u062F\u0648\u0631", perms: {} };
   const byName = (st.perms || {})[role.name] || {};
-  return { kind: "account", uid: acc.id, name: acc.name, user: acc.user, role: role.name, perms: Object.assign({}, byName, role.perms || {}, acc.perms || {}) };
+  return { kind: "account", uid: acc.id, name: acc.name, user: acc.user, role: role.name, roleId: acc.roleId || "", sector: acc.sector || "", perms: Object.assign({}, byName, role.perms || {}, acc.perms || {}) };
 }, "getSession");
+// ===== Layer 10: نطاق قائد القطاع — السياق بيتقفل على قطاعه على السيرفر =====
+var scopeSectorOf = /* @__PURE__ */ __name((sess) => {
+  if (!sess || sess.kind !== "account") return "";
+  const r = String(sess.role || "");
+  const isSectorLeader = r.indexOf("قائد قطاع") >= 0;
+  return isSectorLeader && sess.sector ? String(sess.sector) : "";
+}, "scopeSectorOf");
 var lv = /* @__PURE__ */ __name((sess, act) => {
   if (!sess) return "none";
   if (sess.kind === "master") return "edit";
@@ -783,7 +790,160 @@ var index_default = {
       return new Response(LOGIN_HTML, { status: 401, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (p === "/data/real.json" || p.startsWith("/data/")) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
-    if (p === "/api/me") return json({ user: sess.user, name: sess.name, role: sess.role, kind: sess.kind, perms: sess.perms });
+    if (p === "/api/me") return json({ user: sess.user, name: sess.name, role: sess.role, kind: sess.kind, perms: sess.perms, sector: sess.sector || "", roleId: sess.roleId || "", scope: scopeSectorOf(sess) });
+
+      // ===== Layer 11: البحث المركّب (فرد + إيصال + معسكر + عهدة في ضربة واحدة) =====
+      if (p === "/api/search") {
+        const q = String(u.searchParams.get("q") || "").trim();
+        const sc = scopeSectorOf(sess);
+        const out = { q, members: [], pays: [], camps: [], custody: [], total: 0, scope: sc };
+        if (q.length >= 2) {
+          const like = "%" + q + "%";
+          const mq = `SELECT m.id, m.name, m.sector, m.roster_no, m.stage, m.phone1, ${MONEY_EXPR("m")} AS paid, ${REQ_EXPR("m")} AS req, ${MONEY_LEFT("m")} AS left_amt FROM members m WHERE (m.name LIKE ? OR CAST(m.roster_no AS TEXT) = ? OR m.phone1 LIKE ?) ORDER BY m.name LIMIT 25`;
+          const mem = await env.DB.prepare(mq).bind(like, q, like).all();
+          out.members = (mem.results || []).filter((r) => !sc || r.sector === sc);
+          const pays = await env.DB.prepare("SELECT p.id, p.receipt, p.amount, p.ts, p.member_id, m.name, m.sector FROM rel_payment p LEFT JOIN members m ON m.id = p.member_id WHERE p.voided = 0 AND (p.receipt LIKE ? OR m.name LIKE ?) ORDER BY p.id DESC LIMIT 15").bind(like, like).all();
+          out.pays = (pays.results || []).filter((r) => !sc || r.sector === sc);
+          const camps = await env.DB.prepare("SELECT id, name, price, days FROM rel_camp WHERE name LIKE ? LIMIT 10").bind(like).all();
+          out.camps = camps.results || [];
+          const cus = await env.DB.prepare("SELECT c.id, c.item, c.qty, c.direction, c.ts, m.name, m.sector FROM rel_custody c LEFT JOIN members m ON m.id = c.member_id WHERE c.item LIKE ? OR m.name LIKE ? ORDER BY c.id DESC LIMIT 10").bind(like, like).all();
+          out.custody = (cus.results || []).filter((r) => !sc || !r.sector || r.sector === sc);
+          out.total = out.members.length + out.pays.length + out.camps.length + out.custody.length;
+        }
+        return json(out);
+      }
+
+      // ===== Layer 13: شاشة الأسرة (نفس sib_name) =====
+      if (p === "/api/family") {
+        const mid = parseInt(u.searchParams.get("member") || "0", 10);
+        if (!mid) return bad("محتاج رقم الفرد", 400);
+        const m = await env.DB.prepare("SELECT id, name, sector, sib_name FROM members WHERE id = ?").bind(mid).first();
+        if (!m) return bad("مش موجود", 404);
+        const sc = scopeSectorOf(sess);
+        if (sc && m.sector !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);
+        const key = String(m.sib_name || "").trim();
+        let rows = [];
+        if (key) {
+          const r = await env.DB.prepare(`SELECT m.id, m.name, m.sector, m.roster_no, m.stage, m.sib_name, ${MONEY_EXPR("m")} AS paid, ${REQ_EXPR("m")} AS req, ${MONEY_LEFT("m")} AS left_amt FROM members m WHERE (m.sib_name = ? OR m.name = ? OR m.id = ?) ORDER BY m.id`).bind(key, key, mid).all();
+          rows = (r.results || []).filter((x) => !sc || x.sector === sc);
+        }
+        if (!rows.length) rows = [{ id: m.id, name: m.name, sector: m.sector, sib_name: key, paid: 0, req: 0, left_amt: 0 }];
+        const tot = rows.reduce((a, x) => ({ n: a.n + 1, req: a.req + Number(x.req || 0), paid: a.paid + Number(x.paid || 0), left: a.left + Number(x.left_amt || 0) }), { n: 0, req: 0, paid: 0, left: 0 });
+        return json({ family_key: key, rows, totals: tot, note: key ? "" : "الفرد ده مش مسجّل عليه أخ في الشيت — سجّل اسم الأخ عشان الأسرة تتجمّع" });
+      }
+
+      // ===== Layer 14: مثلث المعسكر (تسجيل ↔ سعر ↔ دفعات) =====
+      if (p === "/api/campfin") {
+        const rows = await env.DB.prepare(`SELECT c.id, c.name, c.price, c.days, c.year_id, (SELECT COUNT(*) FROM rel_camp_reg r WHERE r.camp_id = c.id) AS regs, (SELECT COALESCE(SUM(p.amount),0) FROM rel_payment p WHERE p.camp_id = c.id AND p.voided = 0) AS paid_direct, (SELECT COALESCE(SUM(p2.amount),0) FROM rel_payment p2 JOIN rel_camp_reg rr ON rr.member_id = p2.member_id AND rr.camp_id = c.id WHERE p2.voided = 0) AS paid_reg FROM rel_camp c ORDER BY c.id`).all();
+        const camps = (rows.results || []).map((r) => {
+          const expected = Number(r.regs || 0) * Number(r.price || 0);
+          const paid = Number(r.paid_reg || 0);
+          return { id: r.id, name: r.name, price: Number(r.price || 0), days: Number(r.days || 0), year_id: r.year_id, regs: Number(r.regs || 0), expected, paid, left: Math.max(expected - paid, 0), paid_direct: Number(r.paid_direct || 0) };
+        });
+        const totals = camps.reduce((a, c) => ({ regs: a.regs + c.regs, expected: a.expected + c.expected, paid: a.paid + c.paid, left: a.left + c.left }), { regs: 0, expected: 0, paid: 0, left: 0 });
+        const orphans = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM rel_payment WHERE voided = 0 AND camp_id IS NULL").first();
+        return json({ camps, totals, general_payments: { n: orphans ? orphans.n : 0, total: orphans ? orphans.total : 0 } });
+      }
+
+      // ===== Layer 15: معالج انتقال السنة (معاينة الأول، والتطبيق بأمر صريح) =====
+      if (p === "/api/years/plan") {
+        const stages = (await env.DB.prepare("SELECT name, sort FROM lk_stage ORDER BY sort, id").all()).results || [];
+        const order = stages.map((x) => x.name);
+        const nextOf = (st) => {
+          const i = order.indexOf(st);
+          if (i < 0) return null;
+          return i + 1 < order.length ? order[i + 1] : "خريج";
+        };
+        const rows = (await env.DB.prepare("SELECT sector, stage, COUNT(*) AS n FROM members GROUP BY sector, stage ORDER BY sector, stage").all()).results || [];
+        const plan = rows.map((r) => ({ sector: r.sector, stage: r.stage, n: r.n, next: nextOf(r.stage) }));
+        if (req.method === "GET") return json({ plan, stages: order, applied: false });
+        const b = await req.json().catch(() => ({}));
+        if (String(b.op || "") !== "apply") return bad("عملية غير معروفة", 400);
+        if (String(b.confirm || "") !== "APPLY") return bad("التطبيق محتاج تأكيد صريح: اكتب APPLY", 400);
+        if (!(sess.kind === "master" || lv(sess, "edit") === "edit")) return bad("ممنوع", 403);
+        const stmts = [];
+        let changed = 0;
+        for (const r of plan) {
+          if (!r.next) continue;
+          stmts.push(env.DB.prepare("UPDATE members SET stage = ?, updated_at = datetime('now') WHERE sector = ? AND stage = ?").bind(r.next, r.sector, r.stage));
+          changed += Number(r.n || 0);
+        }
+        if (stmts.length) await env.DB.batch(stmts);
+        await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(datetime('now'), ?, 'year_transition', NULL, ?)").bind(sess.name || sess.user || "?", JSON.stringify(plan)).run();
+        return json({ ok: true, applied: true, moved: changed, plan });
+      }
+
+      // ===== Layer 19: المناصب ↔ الأفراد =====
+      if (p === "/api/positions") {
+        const sc = scopeSectorOf(sess);
+        if (req.method === "GET") {
+          const pos = (await env.DB.prepare("SELECT p.id, p.label, p.title_id, p.dept_id, p.parent_id, p.member_id, t.name AS title, d.name AS dept, m.name AS member, m.sector FROM rel_position p LEFT JOIN lk_title t ON t.id = p.title_id LEFT JOIN lk_dept d ON d.id = p.dept_id LEFT JOIN members m ON m.id = p.member_id ORDER BY p.id").all()).results || [];
+          const rows = pos.filter((x) => !sc || !x.sector || x.sector === sc);
+          const unassigned = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_position WHERE member_id IS NULL").first();
+          return json({ positions: rows, empty: unassigned ? unassigned.n : 0 });
+        }
+        const b = await req.json().catch(() => ({}));
+        if (!(sess.kind === "master" || lv(sess, "edit") === "edit")) return bad("ممنوع", 403);
+        const op = String(b.op || "");
+        if (op === "assign") {
+          const pid = parseInt(b.position_id || "0", 10);
+          const mid = parseInt(b.member_id || "0", 10);
+          if (!pid) return bad("محتاج المنصب", 400);
+          const before = await env.DB.prepare("SELECT member_id FROM rel_position WHERE id = ?").bind(pid).first();
+          if (mid) {
+            const mm = await env.DB.prepare("SELECT id, name, sector FROM members WHERE id = ?").bind(mid).first();
+            if (!mm) return bad("الفرد مش موجود", 404);
+            if (sc && mm.sector !== sc) return bad("ممنوع — الفرد بره قطاعك", 403);
+          }
+          await env.DB.prepare("UPDATE rel_position SET member_id = ? WHERE id = ?").bind(mid || null, pid).run();
+          await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(datetime('now'), ?, ?, ?, ?)").bind(sess.name || "?", mid ? "position_assign" : "position_clear", mid || null, JSON.stringify({ position_id: pid, before: before ? before.member_id : null })).run();
+          return json({ ok: true, position_id: pid, member_id: mid || null });
+        }
+        return bad("عملية غير معروفة", 400);
+      }
+
+      // ===== Layer 20: سلسلة الحضور → التنبيه → الإجراء =====
+      if (p === "/api/att/chain") {
+        const limit = Number(await ruleVal(env, "absence_limit", 4)) || 4;
+        if (req.method === "POST") {
+          const b = await req.json().catch(() => ({}));
+          const mid = parseInt(b.member_id || "0", 10);
+          if (!mid) return bad("محتاج الفرد", 400);
+          if (!(sess.kind === "master" || lv(sess, "edit") === "edit")) return bad("ممنوع", 403);
+          await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(datetime('now'), ?, 'att_contact', ?, ?)").bind(sess.name || "?", mid, String(b.note || "تم التواصل")).run();
+          return json({ ok: true, member_id: mid });
+        }
+        const meetings = (await env.DB.prepare("SELECT DISTINCT meeting_date FROM rel_attendance ORDER BY meeting_date DESC LIMIT 12").all()).results || [];
+        const dates = meetings.map((m) => m.meeting_date);
+        const att = (await env.DB.prepare("SELECT member_id, meeting_date, status FROM rel_attendance ORDER BY meeting_date DESC").all()).results || [];
+        const byM = {};
+        att.forEach((a) => { (byM[a.member_id] = byM[a.member_id] || []).push(a); });
+        const contacts = (await env.DB.prepare("SELECT member_id, MAX(ts) AS last FROM audit WHERE action = 'att_contact' GROUP BY member_id").all()).results || [];
+        const cMap = {};
+        contacts.forEach((c) => { cMap[c.member_id] = c.last; });
+        const streak = [];
+        Object.keys(byM).forEach((k) => {
+          const list = byM[k];
+          let run = 0;
+          for (const a of list) {
+            const absent = String(a.status) !== "present" && String(a.status) !== "حضر" && String(a.status) !== "P";
+            if (absent) run++; else break;
+          }
+          if (run > 0) streak.push({ member_id: Number(k), run, last: list[0] ? list[0].meeting_date : "" });
+        });
+        const flagged = streak.filter((x) => x.run >= limit);
+        const ids = flagged.slice(0, 40).map((x) => x.member_id);
+        let people = [];
+        if (ids.length) {
+          const qs = ids.map(() => "?").join(",");
+          people = (await env.DB.prepare(`SELECT id, name, sector, roster_no FROM members WHERE id IN (${qs})`).bind(...ids).all()).results || [];
+        }
+        const pMap = {};
+        people.forEach((p) => { pMap[p.id] = p; });
+        const rows = flagged.slice(0, 40).map((x) => Object.assign({}, x, pMap[x.member_id] || {}, { contacted: cMap[x.member_id] || "" }));
+        return json({ limit, meetings: dates, flagged: rows, streaks: streak.length, attendance_rows: att.length });
+      }
+
     if (p === "/api/accounts") {
       if (!canAccounts(sess)) return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
       const accounts = await kvJson(env, "accounts", []);
@@ -868,7 +1028,8 @@ var index_default = {
         const ph = canSee(sess, "nid");
         const hl = canSee(sess, "health");
         const pd = canSee(sess, "paid");
-        d.rows = (d.rows || []).map((r) => stripRow(sess, r));
+        const dsc = scopeSectorOf(sess);
+        d.rows = (d.rows || []).map((r) => stripRow(sess, r)).filter((r) => !dsc || String(r.s || r.sector || "") === dsc);
         d.filtered = { phones: !ph, health: !hl, paid: !pd };
         return json(d);
       }
@@ -1080,8 +1241,8 @@ var index_default = {
         const byKey = (u2.searchParams.get("key") || "").trim();
         const rule = "\u0627\u0644\u0645\u062F\u0641\u0648\u0639 = \u0645\u062C\u0645\u0648\u0639 \u0627\u0644\u062F\u0641\u0639\u0627\u062A \u0627\u0644\u0633\u0627\u0631\u064A\u0629 (\u0645\u0635\u062F\u0631 \u0648\u0627\u062D\u062F) \u00B7 \u0642\u064A\u0645\u0629 \u0627\u0644\u0634\u064A\u062A \u062C\u0646\u0628\u0647 \u0644\u0644\u0645\u0642\u0627\u0631\u0646\u0629 \u00B7 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 = \u0645\u0637\u0644\u0648\u0628 \u0627\u0644\u0641\u0631\u062F + \u0633\u0639\u0631 \u0627\u0644\u0645\u0639\u0633\u0643\u0631\u0627\u062A \u0627\u0644\u0645\u0633\u062C\u0644\u0629 \u00B7 \u0627\u0644\u0628\u0627\u0642\u064A = \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u2212 \u0627\u0644\u0645\u062F\u0641\u0648\u0639";
         if (u2.searchParams.get("all")) {
-          const rows = await env.DB.prepare(`SELECT m.id, m.sector, m.sheet_row, m.roster_no, m.name, ${CAMP_REQ("m")} AS req, m.req AS req_sheet, ${CAMP_REG("m")} AS reg, ${MONEY_EXPR("m")} AS paid, ${MONEY_LEFT("m")} AS left_amt, (SELECT COUNT(*) FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0) AS pays_n FROM members m`).all();
-          return json({ rows: (rows.results || []).map((r) => ({ id: r.id, key: r.sector + "|" + (r.roster_no == null ? r.sheet_row : r.roster_no), nk: r.sector + "|" + r.name, name: r.name, sector: r.sector, paid: r.paid, left: r.left_amt, req: r.req, pays: r.pays_n, reg: r.reg, req: r.req, req_sheet: r.req_sheet })), rule, src: "d1" });
+          const rows = await env.DB.prepare(`SELECT m.id, m.sector, m.sheet_row, m.roster_no, m.name, m.stage, ${CAMP_REQ("m")} AS req, m.req AS req_sheet, ${CAMP_REG("m")} AS reg, ${MONEY_EXPR("m")} AS paid, ${MONEY_LEFT("m")} AS left_amt, (SELECT COUNT(*) FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0) AS pays_n FROM members m`).all();
+          return json({ rows: (rows.results || []).map((r) => ({ id: r.id, key: r.sector + "|" + (r.roster_no == null ? r.sheet_row : r.roster_no), nk: r.sector + "|" + r.name, name: r.name, sector: r.sector, stage: r.stage || "", paid: r.paid, left: r.left_amt, req: r.req, pays: r.pays_n, reg: r.reg, req: r.req, req_sheet: r.req_sheet })).filter((r) => !sc || r.sector === sc), rule, src: "d1" });
         }
         const MEMQ = `SELECT m.id, m.sector, m.name, ${CAMP_REQ("m")} AS req, m.req AS req_sheet, ${CAMP_REG("m")} AS reg, m.paid AS sheet_paid, ${MONEY_EXPR("m")} AS paid, ${MONEY_LEFT("m")} AS left_amt, (SELECT COUNT(*) FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0) AS pays_n FROM members m`;
         if (one) {
@@ -1106,7 +1267,9 @@ var index_default = {
           const sheetOnly = await env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(m.paid),0) AS total FROM members m WHERE m.paid > 0 AND NOT EXISTS (SELECT 1 FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0)`).first();
           recon = { both_sources: both ? both.n : 0, orphan_payments: orphanPay ? orphanPay.n : 0, orphan_total: orphanPay ? orphanPay.total : 0, sheet_only_people: sheetOnly ? sheetOnly.n : 0, sheet_only_total: sheetOnly ? sheetOnly.total : 0 };
         }
-        return json({ sectors: secs.results || [], totals: tot || {}, recon, rule, src: "d1" });
+        const sl = (secs.results || []).filter((x) => !sc || x.sector === sc);
+        const tt = sc ? (sl[0] || {}) : (tot || {});
+        return json({ sectors: sl, totals: tt, recon, rule, src: "d1" });
       }
       if (p === "/api/alarms") {
         if (!canSee(sess, "money") && !canSee(sess, "paid")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \u0627\u0644\u0641\u0644\u0648\u0633", need: "money", code: 403 }, 403);
@@ -1137,6 +1300,7 @@ var index_default = {
         return json({ ok: bad2 === 0, count: bad2, alarms, rules: { custody_days: days }, checked_at: (/* @__PURE__ */ new Date()).toISOString(), src: "d1" });
       }
       if (p === "/api/members") {
+        const sc = scopeSectorOf(sess);
         const q = (u.searchParams.get("q") || "").trim();
         const sec = (u.searchParams.get("sector") || "").trim();
         const lim = Math.min(parseInt(u.searchParams.get("limit") || "60", 10) || 60, 300);
@@ -1219,6 +1383,8 @@ var index_default = {
           } catch (e) {
           }
         }
+        const csc = scopeSectorOf(sess);
+        if (csc && card && card.member && String(card.member.sector || "") !== csc) return bad("ممنوع — الفرد ده بره قطاعك", 403);
         const out = JSON.parse(JSON.stringify(card));
         if (!canSee(sess, "paid")) delete out.member.paid;
         if (!canSee(sess, "nid")) delete out.member.nid;
