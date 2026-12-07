@@ -546,8 +546,85 @@ var signupSectorList = /* @__PURE__ */ __name(async (env) => {
   } catch (e) {}
   return out;
 }, "signupSectorList");
+// ===== تحقق واحد للتسجيل وتعديل الفرد: نفس القواعد على السيرفر =====
+var NID_GOVS = { "01": 1, "02": 1, "03": 1, "04": 1, "11": 1, "12": 1, "13": 1, "14": 1, "15": 1, "16": 1, "17": 1, "18": 1, "19": 1, "21": 1, "22": 1, "23": 1, "24": 1, "25": 1, "26": 1, "27": 1, "28": 1, "29": 1, "31": 1, "32": 1, "33": 1, "34": 1, "35": 1, "88": 1 };
+var nidDigits = /* @__PURE__ */ __name((v) => normDigits(v).replace(/\D/g, ""), "nidDigits");
+var nidCheck = /* @__PURE__ */ __name((v) => {
+  const s = nidDigits(v);
+  if (s.length !== 14) return "الرقم القومي لازم ١٤ رقم بالظبط";
+  const c = s[0];
+  if (c !== "2" && c !== "3") return "الرقم القومي مش صحيح: خانة القرن لازم ٢ أو ٣";
+  const yy = Number(s.slice(1, 3)), mm = Number(s.slice(3, 5)), dd = Number(s.slice(5, 7));
+  if (mm < 1 || mm > 12) return "الرقم القومي مش صحيح: الشهر غلط";
+  const year = (c === "2" ? 1900 : 2000) + yy;
+  const dt = new Date(Date.UTC(year, mm - 1, dd));
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== mm - 1 || dt.getUTCDate() !== dd) return "الرقم القومي مش صحيح: التاريخ اللي جواه مش موجود";
+  if (!NID_GOVS[s.slice(7, 9)]) return "الرقم القومي مش صحيح: كود المحافظة غلط";
+  return "";
+}, "nidCheck");
+var nidBirth = /* @__PURE__ */ __name((v) => {
+  const s = nidDigits(v);
+  if (s.length !== 14) return "";
+  const year = (s[0] === "2" ? 1900 : 2000) + Number(s.slice(1, 3));
+  return String(year) + "-" + s.slice(3, 5) + "-" + s.slice(5, 7);
+}, "nidBirth");
+var dateOk = /* @__PURE__ */ __name((v) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || ""));
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}, "dateOk");
+var nameCheck = /* @__PURE__ */ __name((v) => {
+  const s = String(v || "").trim();
+  if (s.split(/\s+/).filter(Boolean).length < 3) return "اكتب الاسم ثلاثي على الأقل";
+  if (/\d/.test(s)) return "الاسم مش فيه أرقام";
+  return "";
+}, "nameCheck");
+var phoneCheck = /* @__PURE__ */ __name((v) => {
+  const s = nidDigits(v);
+  if (!/^01\d{9}$/.test(s)) return "التليفون لازم ١١ رقم ويبدأ بـ ٠١";
+  return "";
+}, "phoneCheck");
+var stageAllowed = /* @__PURE__ */ __name((sec, stg) => {
+  if (!stg) return false;
+  if (stg === "خريج") return true;
+  const list = STAGE_BY_SECTOR[sec] || [];
+  if (!list.length) return true;
+  return list.indexOf(stg) >= 0;
+}, "stageAllowed");
+var signupCheck = /* @__PURE__ */ __name(async (env, d) => {
+  const errs = {};
+  const eName = nameCheck(d.name);
+  if (eName) errs.name = eName;
+  const eNid = nidCheck(d.nid);
+  if (eNid) errs.nid = eNid;
+  const ePhone = phoneCheck(d.phone);
+  if (ePhone) errs.phone = ePhone;
+  if (!dateOk(d.birth)) errs.birth = "اختار تاريخ الميلاد كامل: يوم وشهر وسنة";
+  else if (!eNid && nidBirth(d.nid) !== d.birth) errs.birth = "تاريخ الميلاد مش مطابق للرقم القومي";
+  const secs = await signupSectorList(env);
+  if (!d.sector) errs.sector = "اختار القطاع";
+  else if (secs.indexOf(d.sector) < 0) errs.sector = "القطاع مش من القايمة";
+  else if (!d.stage) errs.stage = "اختار المرحلة";
+  else if (!stageAllowed(d.sector, d.stage)) errs.stage = "المرحلة دي مش من قطاع " + d.sector;
+  return errs;
+}, "signupCheck");
+var memberPatchCheck = /* @__PURE__ */ __name((patch) => {
+  const errs = {};
+  if (patch.name != null) { const e = nameCheck(patch.name); if (e) errs.name = e; }
+  ["phone1", "phone2", "phone3"].forEach((k) => {
+    if (patch[k] != null && String(patch[k]).trim()) { const e = phoneCheck(patch[k]); if (e) errs[k] = e; }
+  });
+  if (patch.stage != null) {
+    const stg = String(patch.stage || "").trim();
+    if (!stg) errs.stage = "المرحلة مطلوبة";
+    else if (!Object.keys(STAGE_BY_SECTOR).some((s) => stageAllowed(s, stg))) errs.stage = "المرحلة دي مش من مراحل المجموعة";
+  }
+  return errs;
+}, "memberPatchCheck");
 var MEMBER_FIELDS = {
-  name: { max: 60, check: /* @__PURE__ */ __name((v) => String(v || "").trim().split(/\s+/).filter(Boolean).length >= 2 ? "" : "\u0627\u0644\u0627\u0633\u0645 \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0643\u0644\u0645\u062A\u064A\u0646 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644", "check") },
+  name: { max: 60, check: /* @__PURE__ */ __name((v) => nameCheck(v) ? nameCheck(v) : "\u0627\u0644\u0627\u0633\u0645 \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0643\u0644\u0645\u062A\u064A\u0646 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644", "check") },
   stage: { max: 20, check: /* @__PURE__ */ __name((v) => String(v || "").trim() ? "" : "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0645\u0637\u0644\u0648\u0628\u0629", "check") },
   phone1: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
   phone2: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
@@ -1374,6 +1451,64 @@ async function docRoute(p, req, env, sess, u) {
     const rows = list.slice(off, off + lim).map((m) => docMemberOut(m, doc));
     return json({ total: list.length, rows, src: "kv-doc" });
   }
+  if (p === "/api/member/edit" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const patch = b.patch && typeof b.patch === "object" ? b.patch : {};
+    const keysE = Object.keys(patch);
+    if (!keysE.length) return bad("مفيش حقل اتعدل");
+    const errsE = {};
+    for (const k of keysE) {
+      const f = MEMBER_FIELDS[k];
+      if (!f) return bad("حقل مش مسموح: " + k);
+      if (f.perm && !canWrite(sess, f.perm)) return json({ error: "ممنوع — تعديل «" + k + "» محتاج صلاحية" }, 403);
+      const v = patch[k];
+      if (v != null && String(v).length > (f.max || 200)) errsE[k] = "القيمة طويلة أوي في «" + k + "»";
+      else if (f.check) {
+        const e = f.check(v);
+        if (e) errsE[k] = e;
+      }
+    }
+    const more = memberPatchCheck(patch);
+    Object.keys(more).forEach((k) => { if (!errsE[k]) errsE[k] = more[k]; });
+    if (Object.keys(errsE).length) {
+      const firstE = Object.keys(errsE)[0];
+      return json({ error: errsE[firstE], field: firstE, errors: errsE }, 400);
+    }
+    const doc = await docLoad(env);
+    let idsE = Array.isArray(b.ids) ? b.ids.slice(0, 200) : b.id ? [b.id] : [];
+    const keysIn = Array.isArray(b.keys) ? b.keys.slice(0, 200) : b.key ? [b.key] : [];
+    for (const kk of keysIn) {
+      const hit = doc.members.find((x) => x.k === String(kk));
+      if (hit) idsE.push(hit.id);
+    }
+    idsE = idsE.map(Number).filter(Boolean);
+    if (!idsE.length) return bad("محتاج تحدد فرد واحد على الأقل");
+    if (idsE.length > 200) return bad("التعديل الجماعي أقصى ٢٠٠ فرد");
+    const whoE = String(sess.name || "الادمن").slice(0, 40);
+    const nowE = (/* @__PURE__ */ new Date()).toISOString();
+    const outE = { ok: true, updated: 0, scanned: 0, changed: [], src: "kv-doc" };
+    for (const id of idsE) {
+      const m = doc.members.find((x) => x.id === id);
+      outE.scanned++;
+      if (!m) { outE.changed.push({ id, skip: "الفرد مش موجود" }); continue; }
+      const ch = [];
+      for (const k of keysE) {
+        const before = m[k] == null ? "" : String(m[k]);
+        const after = k === "req" ? String(Number(patch[k] || 0)) : patch[k] == null ? "" : String(patch[k]);
+        if (before === after) continue;
+        m[k] = k === "req" ? Number(patch[k] || 0) : patch[k];
+        ch.push({ field: k, before, after });
+      }
+      if (!ch.length) continue;
+      outE.updated++;
+      outE.changed.push({ id, fields: ch });
+      for (const c of ch) {
+        docLog(doc, { at: nowE, actor: whoE, kind: "edit", memberId: id, member: m.name, field: c.field, before: c.before, after: c.after, note: "تعديل من التطبيق" });
+      }
+    }
+    if (outE.updated) await docSave(env, doc);
+    return json(outE);
+  }
   if (p === "/api/money") {
     if (!money && !paid) return json({ error: "ممنوع — مالكش صلاحية" }, 403);
     const doc = await docLoad(env);
@@ -1589,10 +1724,11 @@ var index_default = {
       const sector = String(b.sector || "").trim().slice(0, 40);
       const stage = String(b.stage || "").trim().slice(0, 40);
       const note = String(b.note || "").trim().slice(0, 200);
-      if (!name || name.split(/\s+/).length < 2) return bad("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645\u0643 \u0628\u0627\u0644\u0643\u0627\u0645\u0644");
-      if (nid.length !== 14) return bad("\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A \u0644\u0627\u0632\u0645 \u0661\u0664 \u0631\u0642\u0645");
-      if (phone.length < 10) return bad("\u0631\u0642\u0645 \u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0645\u0634 \u0645\u0638\u0628\u0648\u0637");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(birth)) return bad("\u0627\u062E\u062A\u0627\u0631 \u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0645\u064A\u0644\u0627\u062F \u0645\u0646 \u0627\u0644\u0642\u0648\u0627\u0626\u0645");
+      const errsSignup = await signupCheck(env, { name, nid, phone, birth, sector, stage });
+      if (Object.keys(errsSignup).length) {
+        const firstF = Object.keys(errsSignup)[0];
+        return json({ error: errsSignup[firstF], field: firstF, errors: errsSignup }, 400);
+      }
       const accounts = await kvJson(env, "accounts", []);
       if (accounts.some((a) => a.nid && a.nid === nid)) return bad("\u0641\u064A\u0647 \u062D\u0633\u0627\u0628 \u0645\u0642\u062F\u0645 \u0628\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A \u062F\u0647 \u0628\u0627\u0644\u0641\u0639\u0644");
       const st = await kvJson(env, "settings", {});
