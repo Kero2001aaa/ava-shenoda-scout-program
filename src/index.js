@@ -775,18 +775,18 @@ input,select,textarea{width:100%;padding:12px;border:1px solid #d5dae6;border-ra
 .row3 select{padding:12px 6px}
 button{width:100%;margin-top:14px;padding:13px;border:0;border-radius:12px;background:#1c2f6b;color:#fff;font-size:15px;font-weight:600}
 .err{color:#b42318;font-size:12.5px;margin-top:10px;min-height:16px}
-.ok{background:#0E7A57;border-radius:12px;padding:14px;margin-top:12px;color:#fff;font-size:14px}
+.ok{background:#0E7A57;border-radius:12px;padding:14px;margin-top:12px;color:#fff;font-size:14px}.ferr{color:#b42318;font-size:12px;margin:5px 0 0;line-height:1.5}.bad{border-color:#b42318 !important;background:#fff6f5 !important}
 code{display:block;background:#f3f5fa;color:#12203f;border-radius:10px;padding:10px;margin:6px 0;font-size:18px;letter-spacing:1px;text-align:center;font-weight:700}
 a{color:#1c2f6b;font-size:13px}</style></head>
 <body><div class="box" id="box">
 <h1>حساب جديد</h1><p>اكتب بياناتك، وهنطلعلك اسم مستخدم وكلمة سر. الحساب بيشتغل بعد موافقة الأدمن.</p>
-<label>الاسم بالكامل</label><input id="name" autocomplete="name" placeholder="الاسم الرباعي">
-<label>الرقم القومي</label><input id="nid" inputmode="numeric" maxlength="14" placeholder="١٤ رقم">
-<label>التليفون</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">
+<label>الاسم بالكامل</label><input id="name" autocomplete="name" placeholder="الاسم الرباعي"><div class="ferr" id="e_name"></div>
+<label>الرقم القومي</label><input id="nid" inputmode="numeric" maxlength="14" placeholder="١٤ رقم"><div class="ferr" id="e_nid"></div>
+<label>التليفون</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx"><div class="ferr" id="e_phone"></div>
 <label>تاريخ الميلاد</label>
-<div class="row3"><select id="bd"></select><select id="bm"></select><select id="by"></select></div>
-<label>القطاع</label><select id="sector"><option value="">اختار القطاع</option>{{SECTOR_OPTIONS}}</select>
-<label id="stageLbl">{{STAGELABEL}}</label><select id="stage" disabled><option value="">اختار القطاع الأول</option></select>
+<div class="row3"><select id="bd"></select><select id="bm"></select><select id="by"></select></div><div class="ferr" id="e_birth"></div>
+<label>القطاع</label><select id="sector"><option value="">اختار القطاع</option>{{SECTOR_OPTIONS}}</select><div class="ferr" id="e_sector"></div>
+<label id="stageLbl">{{STAGELABEL}}</label><select id="stage" disabled><option value="">اختار القطاع الأول</option></select><div class="ferr" id="e_stage"></div>
 <label>ملاحظات (اختياري)</label><textarea id="note" rows="2" placeholder="أي حاجة تحب تقولها"></textarea>
 <button id="go">سجّل</button><div class="err" id="e"></div>
 <div style="margin-top:12px;text-align:center"><a href="/login">عندك حساب؟ ادخل</a></div>
@@ -839,7 +839,21 @@ document.getElementById('go').onclick=async function(){
          stage:stageEl.value,note:document.getElementById('note').value};
   var r=await fetch('/api/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
   var j={}; try{j=await r.json();}catch(x){}
-  if(!r.ok){e.textContent=j.error||'مش قادر أسجّل';return;}
+  if(!r.ok){
+    var FIELDS=['name','nid','phone','birth','sector','stage'];
+    FIELDS.forEach(function(k){var el=document.getElementById('e_'+k);if(el)el.textContent='';});
+    ['name','nid','phone','bd','bm','by','sector','stage'].forEach(function(k){var inp=document.getElementById(k);if(inp)inp.classList.remove('bad');});
+    var errs=j.errors||{},first=null;
+    Object.keys(errs).forEach(function(k){
+      var el=document.getElementById('e_'+k);
+      if(el){el.textContent=errs[k];if(!first)first=el;}
+      if(k==='birth'){['bd','bm','by'].forEach(function(x){var q=document.getElementById(x);if(q)q.classList.add('bad');});}
+      else{var inp=document.getElementById(k);if(inp)inp.classList.add('bad');}
+    });
+    e.textContent=first?'':' '+(j.error||'مش قادر أسجّل');
+    if(first&&first.scrollIntoView)first.scrollIntoView({block:'center'});
+    return;
+  }
   document.getElementById('box').innerHTML='<h1>حسابك اتعمل</h1>'+
     (j.pending?'<p>حسابك مستني موافقة الأدمن. احفظ البيانات دي، وهتستخدمها للدخول بعد ما يتفعّل.</p>':'<p>حسابك شغال. احفظ البيانات دي للدخول.</p>')+
     '<label>اسم المستخدم</label><code>'+j.user+'</code><label>كلمة السر</label><code>'+j.pass+'</code>'+
