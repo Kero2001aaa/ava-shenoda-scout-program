@@ -719,7 +719,10 @@
   // زر في الأفراد جوه القطاع
   const prevMembers = S.members;
   S.members = function (root) {
-    prevMembers(root);
+    const urlSec = (function () { try { return (window.Route && Route.get('sec')) || window.__INIT_SEC || ''; } catch (e) { return ''; } })();
+    if (urlSec) window.__INIT_SEC = '';
+    if (urlSec && R.sector !== urlSec) { R.sector = urlSec; prevMembers(root); }
+    else prevMembers(root);
     if (!R.ready) return;
     const bar = document.querySelector('#page .card.tight');
     if (!bar) return;
@@ -912,7 +915,12 @@
   const openRegs = (key) => (ACT.list || []).filter((a) => !a.closed && (a.regs || []).indexOf(key) >= 0);
 
   // ===== فتح قطاع =====
-  window.openSector = function (sec) { R.sector = sec || ''; R.q = ''; go('members'); };
+  window.__INIT_SEC = (function () {
+    try { const m = String(location.hash || '').match(/[?&]sec=([^&]*)/); return m ? decodeURIComponent(m[1]) : ''; } catch (e) { return ''; }
+  })();
+  window.openSector = function (sec) { R.sector = sec || ''; R.q = ''; go('members');
+    try { if (window.Route) Route.set({ sec: sec || '' }); } catch (e) {}
+  };
 
   // شاشة الأفراد: تفتح على القطاع اللي اتضغط، والكل موجود
   const prevMembers = S.members;
@@ -4559,4 +4567,26 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       root.innerHTML = '<div class="card"><div class="empty">حصل خطأ في تحميل السجل</div></div>';
     });
   };
+})();
+
+/* ===== خطوة ٣٩: الطبقة ١ — الفلتر بيفضل في اللينك بعد الريفريش ===== */
+(function () {
+  const applyInitSec = function () {
+    const sec = window.__INIT_SEC;
+    if (!sec) return;
+    const f = document.getElementById('mflt');
+    if (!f) return;
+    window.__INIT_SEC = '';
+    f.click();
+    setTimeout(function () {
+      const chip = Array.prototype.slice.call(document.querySelectorAll('#mask [data-fs]')).filter(function (x) {
+        return String(x.dataset.fs || '') === sec;
+      })[0];
+      if (!chip) { if (typeof closeModal === 'function') closeModal(); return; }
+      chip.click();
+      setTimeout(function () { if (typeof closeModal === 'function') closeModal(); }, 500);
+    }, 600);
+  };
+  setInterval(applyInitSec, 700);
+  window.addEventListener('hashchange', function () { setTimeout(applyInitSec, 700); });
 })();
