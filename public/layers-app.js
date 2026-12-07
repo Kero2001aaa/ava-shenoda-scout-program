@@ -628,6 +628,52 @@
       }).observe(page, { childList: true });
     }
   }
+  /* ---------------- مسؤولو الموافقات: قطاع + مرحلة ---------------- */
+  const prevSet2 = S.settings;
+  S.settings = function (root) {
+    if (typeof prevSet2 === 'function') prevSet2(root);
+    setTimeout(async function () {
+      const page = document.getElementById('page');
+      if (!page || document.getElementById('apprCard')) return;
+      let d = null;
+      try { d = await fetch('/api/approvers', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }); } catch (e) { d = null; }
+      if (!d || !d.approvers) return;
+      let secs = [];
+      try { const p2 = await fetch('/api/sectors-public').then(function (r) { return r.json(); }); secs = (p2.sectors || []); } catch (e) {}
+      const wrap = document.createElement('div');
+      wrap.id = 'apprCard';
+      wrap.innerHTML = card('مسؤول الموافقات', 'مين بيراجع طلبات كل قطاع',
+        '<div class="hint">اكتب اسم المسؤول لكل قطاع. لو سبت المرحلة فاضية بيغطي القطاع كله، واللي مالوش مسؤول بيروح للإدارة.</div>' +
+        d.approvers.map(function (a) {
+          return '<div class="v3"><div class="mhead"><b>' + esc(a.name) + '</b><span class="chip">' + esc(a.sector) + (a.stage ? ' · ' + esc(a.stage) : '') + '</span></div>' +
+            '<button class="btn ghost" data-apdel="' + esc(a.id) + '" style="margin-top:6px">شيل</button></div>';
+        }).join('') +
+        '<div class="v3"><div class="row" style="gap:6px;flex-wrap:wrap">' +
+        '<select class="in" id="apSec">' + secs.map(function (x) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('') + '</select>' +
+        '<input class="in" id="apStage" placeholder="المرحلة (اختياري)">' +
+        '<input class="in" id="apName" placeholder="اسم المسؤول">' +
+        '<button class="btn" id="apAdd">ضيف</button></div></div>');
+      page.appendChild(wrap);
+      const postA = function (body) {
+        return fetch('/api/approvers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+          .then(function (r) { return r.json(); });
+      };
+      const addBtn = document.getElementById('apAdd');
+      if (addBtn) addBtn.onclick = async function () {
+        const gv = function (id) { const el = document.getElementById(id); return el ? el.value : ''; };
+        const j = await postA({ op: 'add', sector: gv('apSec'), stage: gv('apStage'), name: gv('apName') });
+        if (window.toast) window.toast(j && j.ok ? 'اتحفظ' : ('مش قادر: ' + ((j && j.error) || '')), j && j.ok ? 'ok' : 'bad');
+        if (j && j.ok) { wrap.remove(); S.settings(root); }
+      };
+      wrap.querySelectorAll('[data-apdel]').forEach(function (b) {
+        b.onclick = async function () {
+          const j = await postA({ op: 'del', id: b.dataset.apdel });
+          if (j && j.ok) { wrap.remove(); S.settings(root); }
+        };
+      });
+    }, 400);
+  };
+
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();

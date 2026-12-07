@@ -173,6 +173,70 @@ var accEffective = /* @__PURE__ */ __name(async (env, acc) => {
   if (String(acc.status || "active") === "active" && acc.active !== false) return "active";
   return acc.active === false ? "off" : String(acc.status || "active");
 }, "accEffective");
+// ===== اسم المستخدم: الصيغة في مكان واحد =====
+// USERNAME_STYLE = "ar"    →  الاسم.العائلة   (عربي)
+// USERNAME_STYLE = "latin" →  name.family     (حروف لاتينية)
+// USERNAME_SEP هو الفاصل بين الاسم واسم العائلة.
+var USERNAME_STYLE = "ar";
+var USERNAME_SEP = ".";
+var AR2LAT = { "ا": "a", "أ": "a", "إ": "a", "آ": "a", "ب": "b", "ت": "t", "ث": "th", "ج": "j", "ح": "h", "خ": "kh", "د": "d", "ذ": "dh", "ر": "r", "ز": "z", "س": "s", "ش": "sh", "ص": "s", "ض": "d", "ط": "t", "ظ": "z", "ع": "a", "غ": "gh", "ف": "f", "ق": "q", "ك": "k", "ل": "l", "م": "m", "ن": "n", "ه": "h", "و": "w", "ي": "y", "ى": "y", "ة": "h", "ء": "", "ئ": "y", "ؤ": "w" };
+function userNorm(u) {
+  return String(u || "").trim().toLowerCase()
+    .replace(/[\u064B-\u0652\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
+    .replace(/\s+/g, "");
+}
+function userLatin(t) {
+  var out = "";
+  for (var i = 0; i < t.length; i++) {
+    var ch = t.charAt(i);
+    out += AR2LAT[ch] !== void 0 ? AR2LAT[ch] : ch;
+  }
+  return out;
+}
+function userNameBase(name) {
+  var words = String(name || "").replace(/[\u064B-\u0652\u0640]/g, "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  if (!words.length) return "";
+  var first = words[0];
+  var last = words.length > 1 ? words[words.length - 1] : "";
+  var base = first + (last ? USERNAME_SEP + last : "");
+  if (USERNAME_STYLE === "latin") base = userLatin(base);
+  return userNorm(base).replace(/[^a-z0-9\u0600-\u06FF._-]/g, "");
+}
+function makeUsername(accounts, name) {
+  var base = userNameBase(name);
+  if (!base) base = "user" + String(Math.floor(1e4 + Math.random() * 9e4));
+  var taken = {};
+  (accounts || []).forEach((a) => { taken[userNorm(a.user)] = 1; });
+  if (!taken[userNorm(base)]) return base;
+  for (var i = 2; i < 2000; i++) { var c = base + i; if (!taken[userNorm(c)]) return c; }
+  return base + String(Date.now()).slice(-4);
+}
+// ===== مسؤول الموافقات لكل قطاع/مرحلة =====
+async function approverFor(env, sector, stage) {
+  var list = [];
+  try { list = await kvJson(env, "approvers", []); } catch (e) { list = []; }
+  var sec = String(sector || "").trim();
+  var stg = String(stage || "").trim();
+  var exact = list.find((x) => String(x.sector || "").trim() === sec && String(x.stage || "").trim() === stg && String(x.name || "").trim());
+  if (exact) return { name: String(exact.name).trim().slice(0, 60), scope: "sector_stage", sector: sec, stage: stg };
+  var bySec = list.find((x) => String(x.sector || "").trim() === sec && !String(x.stage || "").trim() && String(x.name || "").trim());
+  if (bySec) return { name: String(bySec.name).trim().slice(0, 60), scope: "sector", sector: sec, stage: "" };
+  return { name: "الإدارة", scope: "fallback", sector: sec, stage: stg };
+}
+function authPage(title, inner) {
+  return '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><title>' + title + '</title>' +
+    '<style>body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#0f1b3d;color:#fff;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}' +
+    '.box{width:100%;max-width:360px;padding:22px;background:#fff;color:#12203f;border-radius:18px;box-sizing:border-box}' +
+    'h1{font-size:18px;margin:0 0 6px}p{font-size:13px;color:#5a6480;margin:0 0 14px}' +
+    'label{display:block;font-size:12.5px;color:#5a6480;margin:10px 0 4px}' +
+    'input{width:100%;padding:12px;border:1px solid #d5dae6;border-radius:12px;font-size:15px;box-sizing:border-box;font-family:inherit}' +
+    'button{width:100%;margin-top:14px;padding:13px;border:0;border-radius:12px;background:#1c2f6b;color:#fff;font-size:15px;font-weight:600}' +
+    '.err{color:#b42318;font-size:12.5px;margin-top:10px;min-height:16px}' +
+    '.ok{background:#0E7A57;border-radius:12px;padding:12px;margin-top:12px;color:#fff;font-size:13.5px;line-height:1.6}' +
+    'a{color:#1c2f6b;font-size:13px}</style></head><body><div class="box">' + inner + '</div></body></html>';
+}
 // ===== صفحة المرجع (نفس محتوى ملف المرجع) =====
 var REF_DATA = {"sections": [{"label": "القطاعات والمراحل", "heading": true, "intro": "قايمة القطاعات وقايمة المراحل لكل قطاع بتيجي من السيرفر، وصفحة التسجيل وشاشة تعديل الفرد بيقروا نفس القايمة.", "rows": [{"name": "SECTOR_ORDER", "detail": "القطاعات العشرة بترتيب ثابت: براعم، أشبال، زهرات، كشافة، مرشدات، متقدم، رائدات، جوالة، مساعدين قادة، قادة. أي قطاع تاني موجود في البيانات بيتحط بعدهم بالترتيب الأبجدي، فمينفعش يختفي من القايمة.", "value": "src/index.js"}, {"name": "STAGE_BY_SECTOR", "detail": "مراحل كل قطاع، مكتوبة بالاسم مش بمجال من سلم عام. براعم: ثالثة ابتدائي، رابعة ابتدائي.", "value": "src/index.js"}, {"name": "أشبال", "detail": "خامسة ابتدائي، سادسة ابتدائي.", "value": "قايمة ثابتة"}, {"name": "زهرات", "detail": "خامسة ابتدائي، سادسة ابتدائي.", "value": "قايمة ثابتة"}, {"name": "كشافة", "detail": "أولى اعدادي، ثانية اعدادي، ثالثة اعدادي.", "value": "قايمة ثابتة"}, {"name": "مرشدات", "detail": "أولى اعدادي، ثانية اعدادي، ثالثة اعدادي.", "value": "قايمة ثابتة"}, {"name": "متقدم", "detail": "أولى ثانوي، ثانية ثانوي.", "value": "قايمة ثابتة"}, {"name": "رائدات", "detail": "أولى ثانوي، ثانية ثانوي.", "value": "قايمة ثابتة"}, {"name": "جوالة", "detail": "ثالثة ثانوي، أولى جامعي.", "value": "قايمة ثابتة"}, {"name": "مساعدين قادة", "detail": "ثانية جامعي، ثالثة جامعي، رابعة جامعي، خامسة جامعي.", "value": "قايمة ثابتة"}, {"name": "قادة", "detail": "رابعة جامعي، خامسة جامعي، خريج. كلمة خريج موجودة في القايمة دي بس، ومش بتتضاف لوحدها على الباقي.", "value": "قايمة ثابتة"}, {"name": "stageLadderFor", "detail": "الدالة اللي بترجع القايمة لقطاع معين. لو القطاع مش من العشرة، بترجع سلم موحّد فيه ١٦ مرحلة. القرار: القايمة الموحّدة دي احتياطي عشان التسجيل ميقفش على قطاع غريب.", "value": "قرار"}, {"name": "مخزون المراحل في البيانات", "detail": "القوايم دي للاختيار بس. القيم القديمة اللي في السجلات زي ٣ ثانوي وأولى جامعة بتفضل زي ما هي، ومفيش أي كتابة عليها. في شاشة تعديل الفرد، لو مرحلة الفرد مش في القايمة بتظهر أول اختيار عشان الحفظ مغيرش مرحلة حد بالغلط.", "value": "layers-app.js"}, {"name": "فلتر المرحلة", "detail": "فلتر الشاشة الرئيسية بيعرض المراحل اللي موجودة فعلاً في البيانات، مش قايمة السلم، عشان مايدّيش نتايج فاضية. القرار: سِبناه على البيانات لحد ما يتقرر غير كده.", "value": "قرار"}]}, {"label": "عنوان المرحلة والسنة", "heading": true, "rows": [{"name": "stageLabel", "detail": "العنوان اللي فوق حقل المرحلة: «المرحلة الدراسية (المنتهية 2026)». السيرفر بيبعته مع قايمة القطاعات، وصفحة التسجيل بتستقبله جاهز ومفيش سنة مكتوبة فيها.", "value": "sectors-public"}, {"name": "مصدر السنة", "detail": "أول ٤ أرقام في اسم السنة المفتوحة. السنة 2026/2027 بتدي 2026، ولما السنة تتحول لـ 2027/2028 بتدي 2027 لوحدها من غير أي تعديل في الكود. مش من تاريخ النهارده ومش رقم ثابت.", "value": "stageLabelFromYear"}, {"name": "السنة المفتوحة", "detail": "صف lk_year اللي closed_at بتاعه فاضي، وآخر واحد بالـ id لو فيه أكتر من واحد. القرار: مفيش عمود «السنة الحالية» في الجدول، فاعتبرنا السنة المفتوحة هي الشغّالة.", "value": "قرار"}, {"name": "لو مفيش سنة مفتوحة", "detail": "العنوان بيرجع «المرحلة الدراسية (المنتهية)» من غير سنة، بدل ما يعرض سنة غلط.", "value": "احتياطي"}, {"name": "السنة وقت تعطل قاعدة البيانات", "detail": "صف السنة المفتوحة بيتحفظ في KV تحت year_open أول ما يتقرأ بنجاح، ولو القراءة فشلت بيتقرأ منه. ولو مفيش نسخة محفوظة، بياخد بداية السنة من الإعدادات (settings.yearStart) اللي في KV أصلاً. عشان كده العنوان فضل «المنتهية 2026» وقاعدة البيانات واقفة.", "value": "yearRowCached"}, {"name": "meta.season", "detail": "مفتاح في جدول meta قيمته 2027 دلوقتي. مش هو مصدر العنوان، ومسجل هنا عشان يبان الفرق بينه وبين السنة المفتوحة في lk_year.", "value": "D1: meta"}]}, {"label": "المال", "heading": true, "intro": "أربع أرقام بتتحسب في مكان واحد في السيرفر وبتظهر في كل الشاشات: المدفوع، المطلوب، الباقي، والفرق.", "rows": [{"name": "PAID_MODE", "detail": "المفتاح الوحيد اللي بيغيّر طريقة حساب المدفوع. قيمته دلوقتي payments. القرار: اخترناها عشان الدفعات المسجلة هي المصدر الحقيقي، وقيمة الشيت بتتعرض جنبها للمقارنة.", "value": "قرار"}, {"name": "PAY_SUM", "detail": "مجموع الدفعات السارية للفرد من rel_payment، يعني اللي voided بتاعها صفر. أي دفعة ملغية بتخرج من الحساب.", "value": "MONEY_EXPR"}, {"name": "SHEET_PAID", "detail": "قيمة عمود paid في جدول members، يعني اللي كان مكتوب في الشيت. بتتعرض لوحدها ومش بتتحسب في المدفوع في وضع payments.", "value": "members.paid"}, {"name": "المدفوع", "detail": "في وضع payments: مجموع الدفعات السارية. في وضع hybrid: قيمة الشيت زائد الدفعات اللي لسه مش منعكسة على الشيت، يعني اللي reflected بتاعها صفر.", "value": "MONEY_EXPR"}, {"name": "CAMP_REQ", "detail": "مجموع أسعار المعسكرات اللي الفرد مسجل فيها، من rel_camp_reg مربوط بـ rel_camp. لو مش مسجل في ولا معسكر، الرقم صفر.", "value": "CAMP_REQ"}, {"name": "المطلوب", "detail": "مبلغ الاشتراك المسجل على الفرد (members.req) زائد CAMP_REQ. فرد من غير فئة سعرية بيفضل مطلوبه صفر، والحالة دي بتطلع في تنبيه لو دفع.", "value": "REQ_EXPR"}, {"name": "الباقي", "detail": "المطلوب ناقص المدفوع، ولو الناتج سالب بيتحول لصفر. يعني مفيش باقي بالسالب في الشاشات.", "value": "MONEY_LEFT"}, {"name": "الفرق", "detail": "المدفوع ناقص قيمة الشيت. بيتبعت مع كارت الفرد عشان يبان لو الشيت والدفعات مش متساويين.", "value": "card.diff"}, {"name": "مين يشوف الأرقام", "detail": "أرقام الفلوس في كارت الفرد وكشف الأفراد بتظهر بس للي عنده صلاحية paid. غير كده الشاشة بتشتغل من غير مبالغ.", "value": "صلاحية paid"}]}, {"label": "الأدوار والصلاحيات", "heading": true, "intro": "الصلاحيات بيانات في الإعدادات مش كود، وكل تغيير فيها بيتسجل في السجل.", "rows": [{"name": "أسماء الصلاحيات", "detail": "عشرة: view، edit، add، del، money، nid، health، paid، export، accounts. كل واحدة بتاخد مستوى: none أو view أو edit.", "value": "FULL_PERMS"}, {"name": "أدمن", "detail": "كل الصلاحيات العشرة edit. بيشوف كل القطاعات وكل الشاشات.", "value": "r1 · الإعدادات"}, {"name": "قائد قطاع", "detail": "view و edit و add و money و health و paid بـ edit، و del و nid و export و accounts بـ none. بيشوف قطاعه بس، والسيرفر بيقفل كل الاستعلامات على القطاع ده.", "value": "r2 · الإعدادات"}, {"name": "قائد مجموعة", "detail": "view بس على مستوى view، والباقي كله none. يعني بيقرأ ومش بيعدل ولا بيشوف فلوس.", "value": "r3 · الإعدادات"}, {"name": "حساب الأدمن الرئيسي", "detail": "دخول بكلمة سر الأدمن (SCOUT_PASS) بيدي جلسة نوعها master بكل الصلاحيات، ومن غير صف في جدول الحسابات.", "value": "getSession"}, {"name": "ترتيب دمج الصلاحيات", "detail": "الصلاحية الفعلية = صلاحيات الدور بالاسم من settings.perms، بعدها صلاحيات الدور نفسه، وأخيراً صلاحيات الحساب. صلاحيات الحساب هي اللي بتكسب لو حصل خلاف.", "value": "getSession"}, {"name": "نطاق قائد القطاع", "detail": "لو اسم الدور فيه «قائد قطاع» والحساب عليه قطاع، السيرفر بيرجّع نطاق القطاع وبيستخدمه في قفل نتايج البحث والأفراد والدفعات والكروت. حساب من غير قطاع مابيتقفلش.", "value": "scopeSectorOf"}, {"name": "البيانات الحساسة", "detail": "الرقم القومي والتليفونات محتاجين صلاحية nid، والبيانات الصحية محتاجة health. التقارير بتطلع أعداد من غير أسماء ولا أرقام.", "value": "MEMBER_FIELDS"}, {"name": "الحساب الجديد من التسجيل", "detail": "بيتولد باسم مستخدم زي s123456 وكلمة سر بتتعرض مرة واحدة، والحساب بيقف على pending لحد موافقة الأدمن، إلا لو قاعدة signup_auto مساوية ١، أو الإعداد signupApproval متساوي مع auto.", "value": "/api/signup"}]}, {"label": "التنبيهات", "heading": true, "intro": "سبع حالات بيحسبها /api/alarms، وكل واحدة ليها وجهة بتفتحها. كلها بتقرأ صفر دلوقتي.", "rows": [{"name": "pay_no_cash", "detail": "دفعة سارية من غير حركة خزنة مربوطة بيها. الوجهة: الفلوس.", "value": "money"}, {"name": "cash_mismatch", "detail": "مجموع حركات الخزنة المربوطة بالدفعات مش مساوي لمجموع الدفعات السارية. الوجهة: الفلوس.", "value": "money"}, {"name": "voided_with_cash", "detail": "دفعة ملغية ولسه ليها قيد خزنة قديم. الوجهة: الفلوس.", "value": "money"}, {"name": "pay_no_member", "detail": "دفعة سارية مش مربوطة بفرد، يعني الاسم مش مطابق لأي حد. الوجهة: الفلوس.", "value": "money"}, {"name": "overpaid", "detail": "فرد مسجل في معسكر ودفع أكتر من قيمة المعسكرات. الوجهة: كارت الفرد.", "value": "card"}, {"name": "pay_no_req", "detail": "مدفوع موجود ومطلوب صفر، يعني إما المطلوب ناقص أو الدفعة مش مربوطة بحق. الوجهة: كارت الفرد.", "value": "card"}, {"name": "custody_old", "detail": "عهدة مفتوحة أقدم من عدد أيام قاعدة custody_days، والافتراضي ١٤ يوم. الوجهة: المخزن.", "value": "store"}]}, {"label": "السنة الدراسية", "heading": true, "rows": [{"name": "lk_year", "detail": "الأعمدة: id، label، price، starts، ends، closed_at، closed_by، people. السنة المفتوحة هي اللي closed_at فاضي، والسنة المقفولة بتتحفظ بتاريخ ومين قفلها وعدد الأفراد وقت القفل.", "value": "D1"}, {"name": "/api/years/plan", "detail": "معاينة خطة الانتقال من غير أي كتابة. التنفيذ بيحتاج طلب تاني فيه op بـ apply و confirm بـ APPLY، وساعتها بيتحرك كل الأفراد ويتقفل القديم ويتفتح الجديد.", "value": "wizard"}, {"name": "year_moves", "detail": "سجل بكل حركة في الانتقال السنوي، بيتحفظ في KV عشان يبان مين اتحرك فين.", "value": "KV"}, {"name": "الحالة دلوقتي", "detail": "سنة واحدة مفتوحة، 2026/2027، ومفيش انتقال اتنفذ. الانتقال بيحرك ٢١٧٦ فرد، فهو قراره لوحده.", "value": "D1"}]}, {"label": "التسجيل والدخول", "heading": true, "rows": [{"name": "name", "detail": "الاسم بالكامل، لازم كلمتين على الأقل، وبينزل لحد ٨٠ حرف.", "value": "التسجيل"}, {"name": "nid", "detail": "الرقم القومي، ١٤ رقم بالظبط، ومينفعش يتكرر على حساب تاني.", "value": "التسجيل"}, {"name": "phone", "detail": "التليفون، ١٠ أرقام على الأقل بعد تنظيف أي رموز.", "value": "التسجيل"}, {"name": "birth", "detail": "تاريخ الميلاد من تلات قوايم (يوم، شهر، سنة) وبيتبعت بصيغة سنة-شهر-يوم، ولو مش مظبوط بيرجع خطأ.", "value": "التسجيل"}, {"name": "sector", "detail": "القطاع من القايمة العشرة بترتيبها. أي قطاع زيادة في البيانات بيظهر بعدهم.", "value": "التسجيل"}, {"name": "stage", "detail": "المرحلة من قايمة القطاع اللي اتختار. قبل اختيار القطاع الحقل مقفول ومكتوب فيه اختار القطاع الأول.", "value": "التسجيل"}, {"name": "note", "detail": "ملاحظات اختيارية، أقصى ٢٠٠ حرف.", "value": "التسجيل"}, {"name": "الدخول", "detail": "اسم المستخدم وكلمة السر، والنجاح بيرجع كوكي scout_sid مخزن HttpOnly و Secure ومدته ٣٠ يوم، والجلسات بتتحفظ في KV تحت sessions.", "value": "/api/login"}, {"name": "الأرقام العربية", "detail": "الرقم القومي والتليفون بيتقبلوا بالأرقام العربية (٠-٩) والفارسية (۰-۹) زي الإنجليزي بالظبط. التطبيق بيحوّلهم قبل التحقق، فمفيش رفض بسبب شكل الرقم.", "value": "normDigits"}, {"name": "حالة الحساب فوراً", "detail": "لما الأدمن يوافق أو يوقف أو يحذف حساب، الحالة بتتكتب في قاعدة البيانات (meta) وبتتقرأ قبل KV، فالموافقة بتبان في نفس اللحظة من غير ما يستنى دقيقة. لو الحساب لسه مستني، رسالة الدخول بتقول له يستنى لحظة ويجرب تاني.", "value": "accEffective"}, {"name": "صفحة التسجيل من غير طلبات", "detail": "قايمة القطاعات وسلّم المراحل وعنوان المرحلة بالسنة كلهم مرسومين جوه HTML الصفحة من السيرفر. الصفحة بتشتغل حتى لو طلب sectors-public مارجعش، والطلب بيفضل موجود لتحديث القوايم في الشاشات جوه التطبيق.", "value": "/signup"}, {"name": "الخروج", "detail": "بيمسح الجلسة من KV وبيفضي الكوكي.", "value": "/api/logout"}]}, {"label": "مفتاح الفرد", "heading": true, "rows": [{"name": "key", "detail": "شكل المفتاح: القطاع، وبعده خط رأسي، وبعده رقم العضو في الكشف. لو رقم العضو فاضي بيستخدم رقم الصف في الشيت. مثال: قطاع أشبال ورقم العضو 17.", "value": "members"}, {"name": "nk", "detail": "القطاع، وخط رأسي، والاسم. بيتستخدم للمطابقة لما مفيش رقم عضو، وبيبان في كشف الأفراد.", "value": "members"}, {"name": "id", "detail": "رقم الصف في قاعدة البيانات، وهو اللي بتمشي عليه الروابط زي كارت الفرد والدفعات والتعديل.", "value": "members.id"}, {"name": "مفتاح التعديل", "detail": "التعديل من الشاشة بيمشي على id، والدفعة اللي بتتسجل من الكارت بتمشي على المفتاح النصي (القطاع ورقم الصف)، فلو اتنين ليهم نفس الاسم مبيتلخبطوش.", "value": "recordPayment"}]}, {"label": "الصفحة المرجعية", "heading": true, "intro": "نفس المرجع ده موجود جوه التطبيق على /reference، وبيحتاج تسجيل الدخول زي باقي الشاشات.", "rows": [{"name": "/reference", "detail": "صفحة جوه التطبيق فيها نفس محتوى الملف المرجعي، بنفس التقسيم والجداول والقرارات. بتفتح بعد تسجيل الدخول بس، عشان مايبقاش المرجع متاح لأي حد بيلاقي اللينك.", "value": "referenceHtml"}, {"name": "المصدر", "detail": "بيانات الصفحة نسخة جوه الـ worker (REF_DATA)، وبتتحدث مع الملف المرجعي في نفس الوقت عشان النسختين مايفترقوش.", "value": "REF_DATA"}, {"name": "الملف المرجعي", "detail": "المرجع الرسمي هو صفحة /reference جوه التطبيق، وليها تنزيل من نفس الدومين على /api/export/reference. مفيش لينكات مرجعية بره التطبيق.", "value": "/reference"}]}, {"label": "لما قاعدة البيانات ترفض", "heading": true, "intro": "لو قاعدة البيانات ردّت بخطأ، التطبيق بيقول الحقيقة بدل ما يعرض أرقام تجريبية.", "rows": [{"name": "حد القراءة اليومي", "detail": "الخطة المجانية ليها حد لعدد الصفوف المقروءة في اليوم. لما يتعدى، كل استعلام بيرجع خطأ لحد منتصف الليل UTC (٢ بالليل بتوقيت القاهرة).", "value": "D1"}, {"name": "البانر", "detail": "أول ما أي طلب يرجّع الخطأ ده، بيظهر شريط أحمر فوق الصفحة بيقول إن البيانات مش هتظهر لحد منتصف الليل، وإن أي أرقام ظاهرة مش حقيقية. الشريط بيظهر مرة واحدة ومش بيغطي الشاشة.", "value": "public/index.html"}, {"name": "ماسك واحد لكل المسارات", "detail": "كل طلب، عام أو محمي، بيمر على ماسك واحد. أي استثناء بيتحول لرد مفهوم: صفحة عربية فيها السبب ووقت الرجوع (503)، أو JSON فيه error و dbLimit لو الطلب على /api. ده اللي خلّى /map يبطل يرمي 1101.", "value": "dbFailResponse"}, {"name": "آخر نسخة سليمة", "detail": "كل رد JSON ناجح بيتحفظ نسخة دايمة (30 يوم) تحت last:<sig>:<path> مع وقت الحفظ. لو قاعدة البيانات رفضت القراءة، النسخة دي بتتقدم بدل الخطأ، والرد بيبقى 200 وفيه هيدرين: x-data-stale: 1 و x-data-saved-at بوقت الحفظ.", "value": "lastGoodGet"}, {"name": "الشريط الأصفر", "detail": "أول ما أي رد ييجي وهو نسخة محفوظة، الصفحة بتعرض شريط كهرماني فوق: «البيانات المعروضة دي آخر نسخة محفوظة من الوقت ده — القراءة الحية بترجع بعد 2 بالليل، وأي تعديل دلوقتي مش هيتحفظ». مفيش رقم قديم بيتعرض من غير الشريط ده.", "value": "public/index.html"}, {"name": "شاشة ملهاش نسخة", "detail": "لو مفيش نسخة محفوظة، الرد بيبقى 503 بصفحة عربية بتقول إن الشاشة دي ملهاش نسخة محفوظة والبيانات بترجع بعد 2 بالليل. مفيش أرقام مخترعة.", "value": "dbFailResponse"}, {"name": "الفلوس والحضور مستثنيين", "detail": "القرار: شاشات الفلوس والحضور (summary، counts، alarms، pays، cash، money، att، badges، members، card، report) مابتعرضش نسخة محفوظة خالص، وبتقف برسالة صريحة. السبب إن الكتابة على الجداول الموجودة لسه بتشتغل وقت العطل، فالنسخة المحفوظة ممكن تكون أقدم من تعديل حقيقي، ومينفعش حد يبني قرار على رقم مالي قديم.", "value": "STALE_BLOCKED"}, {"name": "الكتابة وقت العطل", "detail": "أي تعديل بيحتاج قراءة بيفشل، والرد بيبقى 503 برسالة: مش قادر أحفظ التعديل … التعديل ده ماتسجلش خالص … بترجع بعد 2 بالليل. مفيش طابور صامت ومفيش ادعاء إن التعديل اتسجل.", "value": "dbFailResponse"}, {"name": "اللي بيفضل شغال", "detail": "الدخول والخروج وصفحة المرجع مابيقرأوش البيانات. كمان الشاشات اللي بتقرأ من KV مباشرة (قايمة الأفراد والقطاعات من real_data) والإعدادات وسجل الدخول والأنشطة والفعاليات والتجميد والسنة، بترجع من نسخها المحفوظة بالشريط الأصفر.", "value": "KV"}]}, {"label": "المستند الواحد في KV", "heading": true, "intro": "الشاشات الأساسية بتقرأ وتكتب مستند واحد في KV اسمه db_v1، ومفيش أي قراءة من قاعدة البيانات على مسار الطلب.", "rows": [{"name": "db_v1", "detail": "مفتاح واحد فيه members (٢١٧٦ فرد بكل حقولهم وأقساطهم) و payments (الدفعات المسجلة من التطبيق) و seq (عدّاد الإيصالات) و season و source و updated_at. أول تحميل بيتبني تلقائياً من real_data اللي اتزامن من الشيت.", "value": "KV: db_v1"}, {"name": "القراءة", "detail": "data و counts و summary و members و money و pays كلهم بيتحسبوا من المستند في السيرفر، من غير أي استعلام على D1.", "value": "docRoute"}, {"name": "الكتابة", "detail": "تسجيل دفعة بيعدّل قسط الفرد في المستند ويضيف سطر في payments ويكتب المستند تاني. التعديل بيبان في الشاشة اللي بعدها على طول، واتأكدت منه: فرد اتسجل له ١٠٠، الرقم اتغير من ٠ لـ ١٠٠، والدفعة ظهرت في القايمة بإيصال R1001.", "value": "/api/pay"}, {"name": "الفلوس", "detail": "المدفوع = قيمة الشيت المحفوظة مع الفرد (sheet_paid) + مجموع الدفعات اللي اتسجلت من التطبيق. قيمة الشيت مبتتكتبش فوقها أبداً؛ بتفضل أساس، والدفعة الجديدة بتزيد فوقها، وسجل التغييرات بيسجل قبل وبعد.", "value": "docPaid"}, {"name": "مستخدم واحد", "detail": "التطبيق لكرو لوحده، فكل حساب داخل بيشوف ويعمل كل حاجة (canSee و canWrite بيرجعوا true لأي جلسة). السطر القديم متسجل في الكومنت لو رجع متعدد المستخدمين. مفيش شاشات اتشالت.", "value": "قرار"}, {"name": "ميزانية KV", "detail": "الخطة المجانية: ١٠٠٠ كتابة و١٠٠ ألف قراءة في اليوم. كل تعديل = كتابة واحدة للمستند كله، وكل شاشة = قراءة واحدة. الاستخدام العادي بعيد جداً عن الحدين؛ الخطر بس لو حد عمل أكتر من ١٠٠٠ تعديل في اليوم.", "value": "حساب"}, {"name": "اللي لسه على D1", "detail": "الحضور والمخزن والقواعد والمناصب لسه بيقروا من قاعدة البيانات، وبيتحولوا بعد رجوعها. الخزنة بقت من المستند، والتقارير والتنبيهات والخريطة هتتحسب من المستند.", "value": "الباقي"}, {"name": "مرآة KV", "detail": "أي كتابة على أي مفتاح في KV بتتحفظ كمان جوه المستند تحت kv، ومعاها سطر في سجل التغييرات. المستثنى: الجلسات، الكاش المؤقت، نسخ آخر رد سليم، وreal_data لأنه أصل المستند نفسه.", "value": "kvMirrorEnv"}, {"name": "سجل التغييرات", "detail": "doc.changes قايمة ملحقة مش بتتمسح: at، actor، kind، memberId، member، field، before، after، receipt. القيم الصغيرة بتتسجل بنصها، والكبيرة (أكتر من ٤٠٠ حرف) بحجمها وأول ١٦٠ حرف، عشان المستند ميكبرش بلا داعي.", "value": "docLog"}]}, {"label": "كاش القراءة", "heading": true, "intro": "نسخة من نتيجة كل قراءة تقيلة بتتحفظ في KV قدام قاعدة البيانات، ومفتاحها فيه رقم نسخة بيتغير مع كل كتابة.", "rows": [{"name": "شكل المفتاح", "detail": "c:<ver>:<sig>:<path>?<query>. ver هو رقم النسخة، sig بصمة قصيرة من كوكي الجلسة (أول ٦ بايت من SHA-256)، والباقي المسار والاستعلام. يعني كل جلسة ليها نسختها حسب صلاحياتها، ومفيش خلط بين حسابين.", "value": "cacheGet"}, {"name": "مدة الصلاحية", "detail": "ساعة (3600 ثانية). المدة مش هي اللي بتحمي من القِدم؛ رقم النسخة هو اللي بيحمي، والمدة بس بتنضف المفاتيح القديمة.", "value": "CACHE_TTL"}, {"name": "cache_stamp", "detail": "جدول صف واحد (family = all، ver). بيتقرأ قبل أي قراءة مخزنة — صف واحد بس — وبيتزوّد قبل وبعد كل طلب كتابة. أي تعديل بيلغي الكاش كله في نفس اللحظة، فمستحيل تتقدم نسخة قديمة على كتابة حصلت.", "value": "D1: cache_stamp"}, {"name": "اللي بيتخزن", "detail": "ردود JSON بس، بكود 200، وأقل من ٣٠٠ كيلوبايت، من المسارات التقيلة: summary، counts، alarms، pays، cash، money، att، badges، members، card، family، positions، structure، graph، report، store، settings، rules، year، years، camp، events، freeze، act، logins.", "value": "CACHE_PATHS"}, {"name": "nocache=1", "detail": "أي مسار من دول لو جاله nocache=1 بيتخطى الكاش ويروح لقاعدة البيانات على طول. ده اللي بنقيس بيه الفرق قبل وبعد على نفس النسخة.", "value": "قياس"}, {"name": "لو قاعدة البيانات رفضت", "detail": "لو قراءة رقم النسخة نفسها فشلت، الكاش بيتقفل للطلب ده تماماً، فمفيش نسخة قديمة بتتقدم وقت العطل، والرد بيبقى صفحة الحد اليومي.", "value": "stampVer"}, {"name": "عدّاد الصفوف", "detail": "كل رد فيه هيدر x-d1-rows بعدد الصفوف اللي اتقرأت من D1 في الطلب، وهيدر x-cache بقيمة hit أو miss أو off. ده أساس أي رقم بنقوله عن التكلفة.", "value": "instrumentDb"}, {"name": "الفلوس والحضور", "detail": "بيتخزنوا زيهم زي أي حاجة، بس رقم النسخة بيتقرأ من D1 قبل كل قراءة وبيتزوّد قبل وبعد كل كتابة، فالنسخة اللي بتتعرض عمرها ما بتكون أقدم من آخر تعديل.", "value": "قرار"}]}, {"label": "الجداول", "heading": true, "intro": "الجداول اللي الشغّال بيقرأ ويكتب فيها فعلاً، من غير الجداول القديمة اللي فضلت في قاعدة البيانات.", "rows": [{"name": "members", "detail": "الفرد وكل حقوله: القطاع، رقم العضو، رقم الصف في الشيت، الاسم، المرحلة، التليفونات التلاتة، الأخ، مبلغ الاشتراك، المدفوع من الشيت، الحالة الصحية، الملاحظات، وروابط القطاع والمرحلة والمجموعة والمنصب والحساب والفئة السعرية.", "value": "93 استعلام"}, {"name": "rel_payment", "detail": "الدفعات: الفرد، السنة، المعسكر لو فيه، المبلغ، النوع، رقم الإيصال، مين سجلها، وقتها، الإلغاء (voided و voided_by و voided_ts)، والانعكاس على الشيت (reflected).", "value": "62 استعلام"}, {"name": "rel_cash", "detail": "حركات الخزنة: الدفتر، التاريخ، الاتجاه، المبلغ، ملاحظة، الدفعة المربوطة، الحساب، ومين سجلها.", "value": "30 استعلام"}, {"name": "rel_camp و rel_camp_reg", "detail": "المعسكرات (الاسم، السنة، السعر، الأيام، التواريخ، الإقفال، الإعدادات) وتسجيلات الأفراد فيها.", "value": "34 استعلام"}, {"name": "rel_custody", "detail": "العهد: الصنف، الفرد، الاتجاه، الكمية، الحالة، تاريخ الرجوع، ومين سجلها.", "value": "16 استعلام"}, {"name": "rel_attendance و lk_meeting", "detail": "حضور الاجتماعات: الاجتماع وتاريخه وحالته، وحضور كل فرد فيه ومين سجله.", "value": "19 استعلام"}, {"name": "rel_position و lk_title و lk_dept", "detail": "الهيكل والمناصب: المسمى، الإدارة، الرئيس في الهيكل، والفرد اللي شايل المنصب.", "value": "17 استعلام"}, {"name": "rules", "detail": "القواعد القابلة للتغيير: المفتاح، القيمة، النوع، الوصف، التفعيل، ومين عدّلها وامتى. منها absence_limit و custody_days و signup_auto.", "value": "12 استعلام"}, {"name": "lk_year", "detail": "السنوات: الاسم، السعر، البداية والنهاية، الإقفال، وعدد الأفراد.", "value": "12 استعلام"}, {"name": "lk_item و cash_book", "detail": "المخزن (الصنف والكمية والنوع) ودفاتر الخزنة.", "value": "20 استعلام"}, {"name": "lk_fee_cat و lk_fee_price", "detail": "الفئات السعرية وأسعارها لكل سنة.", "value": "10 استعلامات"}, {"name": "audit", "detail": "سجل التعديلات: الوقت، الفاعل، نوع الحركة، الفرد، والتفاصيل.", "value": "20 استعلام"}]}, {"label": "الواجهات", "heading": true, "intro": "الواجهات اللي الشغّال بيرد عليها، مجمعة بالشغل اللي بتعمله. كلها تحت نفس الدومين.", "rows": [{"name": "الصحة والبيانات", "detail": "/api/health، /api/counts، /api/data، /api/summary، /api/export، /api/export/members، /api/backup.", "value": "7"}, {"name": "الأفراد", "detail": "/api/member، /api/members، /api/member/edit، /api/card، /api/search، /api/family، /api/positions، /api/graph، /api/structure، /api/struct/parse.", "value": "10"}, {"name": "المال", "detail": "/api/pay، /api/pay2، /api/pays، /api/money، /api/cash، /api/fees، /api/camp، /api/campfin، /api/alarms، /api/accounts.", "value": "10"}, {"name": "السنة", "detail": "/api/year، /api/years، /api/years/plan.", "value": "3"}, {"name": "الإعدادات والصلاحيات", "detail": "/api/settings، /api/rules، /api/me، /api/audit، /api/act، /api/visit، /api/tpl، /api/import، /api/migrate21.", "value": "9"}, {"name": "التسجيل والدخول", "detail": "/api/signup، /api/login، /api/logout، /api/logins، /api/sectors-public.", "value": "5"}, {"name": "التقارير والفحص", "detail": "/api/report، /api/selftest، /api/sub، /api/subs، /api/badges، /api/events، /api/att، /api/att/chain، /api/store، /api/freeze.", "value": "10"}, {"name": "الصفحات", "detail": "/login، /signup، /map، /reference، /data/real.json. الصفحة الرئيسية بتعرض البرنامج كله.", "value": "5"}]}, {"label": "مفاتيح KV", "heading": true, "intro": "التخزين المؤقت للقراءة السريعة. أي مفتاح ناقص بيرجع بقيمة افتراضية فاضية بدل ما يوقف الشاشة.", "rows": [{"name": "settings", "detail": "الإعدادات: الأدوار، الصلاحيات، أسعار الاشتراك، بداية السنة ونهايتها، المخزن، التقرير، وعدد أيام الغياب."}, {"name": "accounts", "detail": "حسابات المستخدمين: اسم المستخدم، الدور، الصلاحيات الخاصة، القطاع، الحالة، والرقم القومي."}, {"name": "sessions", "detail": "الجلسات الشغالة، مربوط كل واحدة بمفتاحها وتاريخ انتهائها."}, {"name": "logins", "detail": "طلبات التسجيل اللي مستنية موافقة."}, {"name": "real_data", "detail": "نسخة من صفوف الشيتات اللي اتزامنت، منها بتتقرأ قايمة القطاعات والمراحل الموجودة فعلاً."}, {"name": "years", "detail": "نسخة من السنوات وتاريخها."}, {"name": "year_open", "detail": "صف السنة المفتوحة اللي اتقرأ آخر مرة (label و starts)، عشان عنوان المرحلة يفضل فيه السنة لو قاعدة البيانات رفضت."}, {"name": "year_moves", "detail": "سجل حركات الانتقال السنوي."}, {"name": "seq", "detail": "عدّاد أرقام الإيصالات."}, {"name": "ledger", "detail": "قيود مالية مساعدة مرتبطة بالدفعات."}, {"name": "cash", "detail": "نسخة دفاتر الخزنة."}, {"name": "subs", "detail": "الاشتراكات."}, {"name": "freezes", "detail": "تجميد الأفراد، يعني وقفة مؤقتة للعضوية."}, {"name": "backups", "detail": "نسخ احتياطية بتتحفظ وتترجع منها."}, {"name": "audit_log", "detail": "سجل التعديلات في KV، جنب جدول audit."}, {"name": "events", "detail": "الفعاليات."}, {"name": "camp", "detail": "بيانات المعسكرات المساعدة."}, {"name": "badges", "detail": "الشارات والاجتياز."}, {"name": "acts", "detail": "سجل الأنشطة."}, {"name": "tpl_meta", "detail": "بيانات قوالب الاستيراد."}, {"name": "structure", "detail": "الهيكل التنظيمي."}, {"name": "imports", "detail": "سجل عمليات الاستيراد."}, {"name": "store", "detail": "المخزن: الأصناف والكميات والعهد."}, {"name": "att", "detail": "بيانات حضور مساعدة بتتقرأ مع الشارات."}]}, {"label": "الكاش", "heading": true, "rows": [{"name": "cache-control", "detail": "كل ردود الواجهات والصفحات بتتبعت بـ no-store، يعني المتصفح مبيحفظش نسخة قديمة."}, {"name": "أرقام النسخ", "detail": "ملفات الواجهة بتتحمل برقم نسخة في آخر اللينك، زي layers-app.js?v=13، وده اللي بيخلي التعديل يوصل للمستخدم من غير ما يفضي كاش بنفسه."}, {"name": "real_data", "detail": "القراءة السريعة للقطاعات والمراحل بتيجي من نسخة KV، مش من الشيت مباشرة، فالتغيير في الشيت بيظهر بعد المزامنة."}, {"name": "النسخ الاحتياطية", "detail": "قبل أي عملية كبيرة زي الاستيراد أو الانتقال السنوي بيتاخد نسخة في backups وبتترجع منها لو حصل خطأ."}]}, {"label": "التصدير والنسخة الكاملة", "heading": true, "intro": "كل حاجة في المستند بتطلع في ملف من نفس الدومين، ومحتاجة تسجيل دخول زي باقي الشاشات.", "rows": [{"name": "/api/export/doc", "detail": "المستند كله في ملف JSON واحد: الأفراد والدفعات وسجل التغييرات وكل مفاتيح KV المنسوخة.", "value": "تنزيل"}, {"name": "/api/export/csv", "detail": "جدول واحد بصيغة CSV: table=members أو payments أو changes.", "value": "تنزيل"}, {"name": "/api/export/full", "detail": "نسخة كاملة: المستند + كل مفاتيح KV الحالية، عشان مفيش حاجة تفضل بره التصدير.", "value": "تنزيل"}, {"name": "/api/export/reference", "detail": "المرجع ده نفسه كملف: HTML افتراضياً، و?format=md نسخة ماركداون. ده المرجع الرسمي بدل أي لينك بره التطبيق.", "value": "تنزيل"}, {"name": "/api/doc/seed", "detail": "طلب POST بيملا مرآة المستند من كل مفاتيح KV الموجودة مرة واحدة، وبيسجل سطر في السجل. اتنفذ مرة والمستند بقى فيه ٣٨ مفتاح.", "value": "seed"}]}], "decisions": [{"name": "PAID_MODE = payments", "detail": "المدفوع بيتحسب من الدفعات المسجلة، وقيمة الشيت بتتعرض جنبها. القرار ده اللي خلّى قواعد المال تعدي، والرجوع لـ hybrid بيتغير من مكان واحد."}, {"name": "السنة المفتوحة = السنة الشغالة", "detail": "مفيش عمود بيقول السنة الحالية، فاعتبرنا الصف اللي closed_at فاضي هو الشغّال، وهو اللي بيحدد سنة عنوان المرحلة."}, {"name": "خريج في قادة بس", "detail": "كلمة خريج اتشالت من باقي القطاعات بناءً على طلبه، ومكانتش بتتضاف لوحدها."}, {"name": "سلم احتياطي لقطاع غريب", "detail": "قطاع مش من العشرة بياخد السلم الموحّد بدل قايمة فاضية، عشان التسجيل ميقفش."}, {"name": "فلتر المرحلة من البيانات", "detail": "الفلتر بيعرض المراحل اللي في السجلات فعلاً، مش قايمة السلم، عشان مايدّيش نتايج فاضية."}, {"name": "المدفوع = الشيت + الدفعات", "detail": "قيمة الشيت هي الأساس، وأي دفعة من التطبيق بتزيد فوقها، وكل تعديل بيتسجل بقيمته قبل وبعد. الرقم ده هو اللي بيقرأه المستخدم."}, {"name": "مرجع واحد جوه التطبيق", "detail": "صفحة /reference هي المرجع، ولها تنزيل من نفس الدومين. مفيش لينكات مرجعية بره التطبيق."}]};
 var escH = /* @__PURE__ */ __name((v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"), "escH");
@@ -855,7 +919,7 @@ document.getElementById('go').onclick=async function(){
     return;
   }
   document.getElementById('box').innerHTML='<h1>حسابك اتعمل</h1>'+
-    (j.pending?'<p>حسابك مستني موافقة الأدمن. احفظ البيانات دي، وهتستخدمها للدخول بعد ما يتفعّل.</p>':'<p>حسابك شغال. احفظ البيانات دي للدخول.</p>')+
+    (j.pending?'<p>طلبك وصل وهو في انتظار موافقة '+(j.approver||'الإدارة')+'. احفظ البيانات دي، وهتستخدمها للدخول بعد ما يتفعّل.</p>':'<p>حسابك شغال. احفظ البيانات دي للدخول.</p>')+
     '<label>اسم المستخدم</label><code>'+j.user+'</code><label>كلمة السر</label><code>'+j.pass+'</code>'+
     '<div class="ok">صوّر الشاشة دي أو اكتبهم في مكان آمن — مش هتظهر تاني.</div>'+
     '<div style="margin-top:14px;text-align:center"><a href="/login">روح لشاشة الدخول</a></div>';
@@ -872,7 +936,7 @@ button{width:100%;margin-top:12px;padding:13px;border:0;border-radius:12px;backg
 <body><div class="box"><h1>\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u062C\u0645\u0648\u0639\u0629 \u0623\u06A4\u0627 \u0634\u0646\u0648\u062F\u0629</h1><p>\u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u0642\u0641\u0648\u0644 \u2014 \u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645 \u0648\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631.</p>
 <input id="u" type="text" placeholder="\u0627\u0633\u0645 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645 (\u0633\u064A\u0628\u0647 \u0641\u0627\u0636\u064A \u0644\u0644\u0623\u062F\u0645\u0646)" autocomplete="username" style="margin-bottom:8px">
 <input id="p" type="password" placeholder="\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631" autocomplete="current-password">
-<button id="b">\u062F\u062E\u0648\u0644</button><div class="err" id="e"></div><div style="margin-top:12px;text-align:center"><a href="/signup" style="color:#1c2f6b;font-size:13px">\u0645\u0639\u0646\u062F\u0643\u0634 \u062D\u0633\u0627\u0628\u061F \u0633\u062C\u0651\u0644 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F</a></div></div>
+<button id="b">\u062F\u062E\u0648\u0644</button><div class="err" id="e"></div><div style="margin-top:12px;text-align:center"><a href="/signup" style="color:#1c2f6b;font-size:13px">\u0645\u0639\u0646\u062F\u0643\u0634 \u062D\u0633\u0627\u0628\u061F \u0633\u062C\u0651\u0644 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F</a> \u00B7 <a href="/forgot" style="color:#1c2f6b;font-size:13px">\u0646\u0633\u064A\u062A \u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631</a></div></div>
 <script>
 document.getElementById('b').onclick=async function(){
   var v=document.getElementById('p').value;
@@ -2092,7 +2156,7 @@ var index_default = {
       const user = String(b.user || "").trim();
       if (user) {
         const accounts = await kvJson(env, "accounts", []);
-        const acc = accounts.find((a) => a.user === user);
+        const acc = accounts.find((a) => a.user === user) || accounts.find((a) => userNorm(a.user) === userNorm(user));
         if (!acc) return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }, 401);
         const eff = await accEffective(env, acc);
         if (eff === "pending") return json({ error: "\u062D\u0633\u0627\u0628\u0643 \u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646 \u2014 \u0644\u0648 \u0627\u0644\u0623\u062F\u0645\u0646 \u0641\u0639\u0651\u0644\u0643 \u0644\u0633\u0647\u060C \u0627\u0633\u062A\u0646\u0649 \u0644\u062D\u0638\u0629 \u0648\u062C\u0631\u0651\u0628 \u062A\u0627\u0646\u064A" }, 403);
@@ -2128,6 +2192,159 @@ var index_default = {
       h.append("set-cookie", "scout_auth=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
       h.append("set-cookie", "scout_sid=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: h });
+    }
+    if (p === "/forgot" && req.method === "GET") {
+      const innerF = '<h1>نسيت كلمة السر</h1><p>اكتب اسم المستخدم، والطلب يوصل للإدارة. مش بنقول إذا كان الحساب موجود ولا لأ.</p>' +
+        '<label>اسم المستخدم</label><input id="u" placeholder="اسم المستخدم" autocomplete="username">' +
+        '<button id="b">ابعت الطلب</button><div class="err" id="e"></div><div class="ok" id="ok" style="display:none"></div>' +
+        '<div style="margin-top:12px;text-align:center"><a href="/login">رجوع للدخول</a></div>' +
+        '<script>document.getElementById("b").onclick=async function(){var e=document.getElementById("e");e.textContent="";' +
+        'var u=document.getElementById("u").value.trim();if(!u){e.textContent="اكتب اسم المستخدم";return;}' +
+        'var r=await fetch("/api/forgot",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:u})});' +
+        'var j={};try{j=await r.json();}catch(x){}' +
+        'var ok=document.getElementById("ok");ok.style.display="block";ok.textContent=j.message||"لو الحساب موجود عندنا، الطلب وصل للإدارة.";};<\/script>';
+      return new Response(authPage("نسيت كلمة السر", innerF), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+    if (p === "/api/forgot" && req.method === "POST") {
+      const bF = await req.json().catch(() => ({}));
+      const uF = String(bF.user || "").trim().slice(0, 60);
+      const generic = { ok: true, message: "لو الحساب موجود عندنا، الطلب وصل للإدارة وهيتواصلوا معاك." };
+      if (!uF) return json(generic);
+      const accsF = await kvJson(env, "accounts", []);
+      const accF = accsF.find((a) => a.user === uF) || accsF.find((a) => userNorm(a.user) === userNorm(uF));
+      if (accF) {
+        const reqsF = await kvJson(env, "pass_requests", []);
+        if (!reqsF.some((r) => r.user === accF.user && !r.done)) {
+          reqsF.push({ id: "p" + Date.now(), user: accF.user, name: accF.name || "", sector: accF.sector || "", stage: accF.stage || "", ts: (new Date()).toISOString(), done: false });
+          if (reqsF.length > 500) reqsF.splice(0, reqsF.length - 500);
+          await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsF));
+          await logEdit(env, { who: accF.name || accF.user, what: "طلب استرجاع كلمة سر", target: accF.user, field: "الحالة", before: "", after: "مفتوح" });
+        }
+      }
+      return json(generic);
+    }
+    if (p === "/account" && req.method === "GET") {
+      const sessAcc0 = await getSession(req, env);
+      if (!sessAcc0 || sessAcc0.kind !== "account") return Response.redirect(u.origin + "/login", 302);
+      const innerA = '<h1>حسابي</h1><p>' + escH(sessAcc0.name || sessAcc0.user || "") + ' — غيّر كلمة السر.</p>' +
+        '<label>كلمة السر الحالية</label><input id="o" type="password" autocomplete="current-password">' +
+        '<label>كلمة السر الجديدة (٨ حروف على الأقل)</label><input id="n" type="password" autocomplete="new-password">' +
+        '<label>تأكيد الجديدة</label><input id="n2" type="password" autocomplete="new-password">' +
+        '<button id="b">احفظ</button><div class="err" id="e"></div><div class="ok" id="ok" style="display:none"></div>' +
+        '<div style="margin-top:12px;text-align:center"><a href="/">رجوع للبرنامج</a></div>' +
+        '<script>document.getElementById("b").onclick=async function(){var e=document.getElementById("e");e.textContent="";' +
+        'var o=document.getElementById("o").value,n=document.getElementById("n").value,n2=document.getElementById("n2").value;' +
+        'if(n.length<8){e.textContent="كلمة السر الجديدة لازم ٨ حروف على الأقل";return;}' +
+        'if(n!==n2){e.textContent="كلمتين السر مش زي بعض";return;}' +
+        'var r=await fetch("/api/account/pass",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({old:o,new:n})});' +
+        'var j={};try{j=await r.json();}catch(x){}' +
+        'if(!r.ok){e.textContent=j.error||"مش قادر أغيّر";return;}' +
+        'var ok=document.getElementById("ok");ok.style.display="block";ok.textContent="كلمة السر اتغيرت. استخدمها في الدخول من دلوقتي.";};<\/script>';
+      return new Response(authPage("حسابي", innerA), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+    if (p === "/api/account/pass" && req.method === "POST") {
+      const sessA = await getSession(req, env);
+      if (!sessA || sessA.kind !== "account") return json({ error: "محتاج تسجيل دخول بحساب" }, 401);
+      const bA = await req.json().catch(() => ({}));
+      const oldA = String(bA.old || "");
+      const newA = String(bA.new || "");
+      if (newA.length < 8) return json({ error: "كلمة السر الجديدة لازم ٨ حروف على الأقل", field: "new" }, 400);
+      const accsA = await kvJson(env, "accounts", []);
+      const accA = accsA.find((a) => a.id === sessA.uid);
+      if (!accA) return json({ error: "الحساب مش موجود" }, 404);
+      const effA = await accEffective(env, accA);
+      if (effA === "pending") return json({ error: "الحساب لسه مستني موافقة" }, 403);
+      const hA = await hashPass(oldA, accA.salt || "");
+      if (hA !== accA.hash) return json({ error: "كلمة السر الحالية غلط", field: "old" }, 401);
+      accA.salt = randHex(16);
+      accA.hash = await hashPass(newA, accA.salt);
+      accA.pass_changed = (new Date()).toISOString();
+      await env.SCOUT_KV.put("accounts", JSON.stringify(accsA));
+      const reqsA = await kvJson(env, "pass_requests", []);
+      let closedA = 0;
+      reqsA.forEach((r) => { if (r.user === accA.user && !r.done) { r.done = true; r.done_at = (new Date()).toISOString(); closedA++; } });
+      if (closedA) await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsA));
+      await logEdit(env, { who: accA.name || accA.user, what: "تغيير كلمة السر", target: accA.user, field: "كلمة السر", before: "", after: "اتغيرت" });
+      return json({ ok: true });
+    }
+    if (p === "/api/approvers") {
+      const sessV = await getSession(req, env);
+      if (!sessV) return json({ error: "محتاج تسجيل دخول" }, 401);
+      const listV = await kvJson(env, "approvers", []);
+      if (req.method === "GET") return json({ approvers: listV.map((x) => ({ id: x.id, sector: x.sector || "", stage: x.stage || "", name: x.name || "", note: x.note || "" })), src: "kv-doc" });
+      const canV = sessV.kind === "master" || (sessV.perms || {}).edit === "edit";
+      if (!canV) return json({ error: "ممنوع — المسؤولين بيتعدلوا من الأدمن" }, 403);
+      const bV = await req.json().catch(() => ({}));
+      const opV = String(bV.op || "");
+      if (opV === "add") {
+        const secV = String(bV.sector || "").trim().slice(0, 40);
+        const stgV = String(bV.stage || "").trim().slice(0, 40);
+        const nmV = String(bV.name || "").trim().slice(0, 60);
+        if (!secV || !nmV) return bad("محتاج القطاع واسم المسؤول", 400);
+        const exV = listV.find((x) => String(x.sector || "") === secV && String(x.stage || "") === stgV);
+        const beforeV = exV ? exV.name : "";
+        if (exV) { exV.name = nmV; exV.note = String(bV.note || "").slice(0, 120); }
+        else listV.push({ id: "a" + Date.now(), sector: secV, stage: stgV, name: nmV, note: String(bV.note || "").slice(0, 120) });
+        await env.SCOUT_KV.put("approvers", JSON.stringify(listV));
+        await logEdit(env, { who: sessV.name || sessV.user || "", what: "مسؤول موافقات", target: secV + (stgV ? " · " + stgV : ""), field: "الاسم", before: beforeV, after: nmV });
+        return json({ ok: true, approvers: listV });
+      }
+      if (opV === "del") {
+        const iV = listV.findIndex((x) => x.id === String(bV.id || ""));
+        if (iV < 0) return bad("المسؤول مش موجود", 404);
+        listV.splice(iV, 1);
+        await env.SCOUT_KV.put("approvers", JSON.stringify(listV));
+        return json({ ok: true, approvers: listV });
+      }
+      return bad("عملية غير معروفة", 400);
+    }
+    if (p === "/api/approvals") {
+      const sessP = await getSession(req, env);
+      if (!sessP) return json({ error: "محتاج تسجيل دخول" }, 401);
+      const accsP = await kvJson(env, "accounts", []);
+      const listP = await kvJson(env, "approvers", []);
+      const masterP = sessP.kind === "master";
+      const mineP = listP.filter((x) => String(x.name || "").trim() && (x.name === sessP.name || x.name === sessP.user));
+      const coversP = (acc) => {
+        if (masterP) return true;
+        return mineP.some((x) => String(x.sector || "") === String(acc.sector || "") && (!String(x.stage || "") || String(x.stage || "") === String(acc.stage || "")));
+      };
+      const pendP = accsP.filter((a) => String(a.status || "") === "pending" && coversP(a));
+      const reqsP = (await kvJson(env, "pass_requests", [])).filter((r) => !r.done && (masterP || mineP.some((x) => String(x.sector || "") === String(r.sector || ""))));
+      if (req.method === "GET") {
+        return json({
+          pending: pendP.map((a) => ({ id: a.id, name: a.name || "", sector: a.sector || "", stage: a.stage || "", user: a.user || "", created: a.created || "", note: a.note || "", approver: a.approver || "" })),
+          resets: reqsP.map((r) => ({ id: r.id, user: r.user, name: r.name || "", sector: r.sector || "", ts: r.ts })),
+          me: { name: sessP.name || sessP.user || "", master: masterP, scope: masterP ? "الكل" : mineP.map((x) => String(x.sector || "") + (x.stage ? " · " + x.stage : "")).join(" ، ") }
+        });
+      }
+      const bP = await req.json().catch(() => ({}));
+      const opP = String(bP.op || "");
+      if (opP === "approve" || opP === "reject") {
+        const accP = accsP.find((a) => a.id === String(bP.id || ""));
+        if (!accP) return bad("الطلب مش موجود", 404);
+        if (!coversP(accP)) return json({ error: "ممنوع — الطلب ده بره نطاقك" }, 403);
+        if (String(accP.status || "") !== "pending") return bad("الطلب ده اتحسم خلاص", 400);
+        accP.status = opP === "approve" ? "active" : "rejected";
+        accP.active = opP === "approve";
+        accP.decided_by = sessP.name || sessP.user || "";
+        accP.decided_at = (new Date()).toISOString();
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accsP));
+        try { await accSetOverride(env, accP.user, accP.status); } catch (e) {}
+        await logEdit(env, { who: sessP.name || sessP.user || "", what: opP === "approve" ? "موافقة على حساب" : "رفض حساب", target: accP.user, field: "الحالة", before: "pending", after: accP.status });
+        return json({ ok: true, id: accP.id, status: accP.status });
+      }
+      if (opP === "passdone") {
+        const allP = await kvJson(env, "pass_requests", []);
+        const tP = allP.find((x) => x.id === String(bP.id || ""));
+        if (!tP) return bad("الطلب مش موجود", 404);
+        if (!masterP && !mineP.some((x) => String(x.sector || "") === String(tP.sector || ""))) return json({ error: "ممنوع" }, 403);
+        tP.done = true;
+        tP.done_at = (new Date()).toISOString();
+        await env.SCOUT_KV.put("pass_requests", JSON.stringify(allP));
+        return json({ ok: true });
+      }
+      return bad("عملية غير معروفة", 400);
     }
     if (p === "/signup") {
       const yRowSignup = await yearRowCached(env);
@@ -2193,14 +2410,8 @@ var index_default = {
       if (accounts.some((a) => a.nid && a.nid === nid)) return bad("\u0641\u064A\u0647 \u062D\u0633\u0627\u0628 \u0645\u0642\u062F\u0645 \u0628\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A \u062F\u0647 \u0628\u0627\u0644\u0641\u0639\u0644");
       const st = await kvJson(env, "settings", {});
       const autoActive = String(await ruleVal(env, "signup_auto", "0")) === "1" || String(st.signupApproval || "pending") === "auto";
-      let user = "";
-      for (let i2 = 0; i2 < 6; i2++) {
-        const cand = "s" + String(Math.floor(1e5 + Math.random() * 9e5));
-        if (!accounts.some((a) => a.user === cand)) {
-          user = cand;
-          break;
-        }
-      }
+      const user = makeUsername(accounts, name);
+      const appr = await approverFor(env, sector, stage);
       if (!user) return bad("\u0645\u0634 \u0642\u0627\u062F\u0631 \u0623\u0648\u0644\u0651\u062F \u0627\u0633\u0645 \u0645\u0633\u062A\u062E\u062F\u0645 \u2014 \u062C\u0631\u0628 \u062A\u0627\u0646\u064A", 500);
       const chars = "abcdefghjkmnpqrstuvwxyz23456789";
       let pass = "";
@@ -2224,13 +2435,15 @@ var index_default = {
         sector,
         stage,
         note,
+        approver: appr.name,
+        approver_scope: appr.scope,
         created: (/* @__PURE__ */ new Date()).toISOString(),
         source: "signup"
       };
       accounts.push(acc);
       await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
       await logEdit(env, { who: name, what: "\u0637\u0644\u0628 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F", target: user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "", after: acc.status });
-      return json({ ok: true, user, pass, status: acc.status, pending: !autoActive });
+      return json({ ok: true, user, pass, status: acc.status, pending: !autoActive, approver: appr.name, approver_scope: appr.scope });
     }
     if (p === "/map" && req.method === "GET") {
       const gP = await mapGraph(env);
