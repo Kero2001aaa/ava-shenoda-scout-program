@@ -2203,6 +2203,12 @@ var index_default = {
   async __fetch(req, env) {
     const u = new URL(req.url);
     const p = u.pathname;
+    // التصدير الكامل وملفات CSV مش مفتوحين للقراءة العامة: محتاجين تسجيل دخول
+    if (p.startsWith("/api/export")) {
+      const sExp = await getSession(req, env);
+      if (!sExp || sExp.kind === "public") return json({ error: "\u0645\u062d\u062a\u0627\u062c \u062a\u0633\u062c\u064a\u0644 \u062f\u062e\u0648\u0644" }, 401);
+      if ((sExp.perms || {}).export === "none") return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u062a\u0635\u062f\u064a\u0631 \u0645\u0634 \u0645\u0633\u0645\u0648\u062d \u0644\u062f\u0648\u0631\u0643" }, 403);
+    }
     if (p === "/api/export/reference") return referenceDownload(u);
     if (p === "/api/login" && req.method === "POST") {
       const b = await req.json().catch(() => ({}));
