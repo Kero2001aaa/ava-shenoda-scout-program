@@ -1523,6 +1523,65 @@ async function docRoute(p, req, env, sess, u) {
     if (outE.updated) await docSave(env, doc);
     return json(outE);
   }
+  if (p === "/api/att") {
+    const doc = await docLoad(env);
+    if (!Array.isArray(doc.att)) doc.att = [];
+    if (!Array.isArray(doc.meetings)) doc.meetings = [];
+    const attOut = () => doc.att.slice().sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")) || (b.id - a.id)).map((a) => ({ id: a.id, key: a.key, event: a.event || "اجتماع", ts: a.ts || "", who: a.by || "", status: a.status || "present", member: a.member || "" }));
+    if (req.method === "GET") return json({ att: attOut(), src: "kv-doc" });
+    const b = await req.json().catch(() => ({}));
+    const whoA = String(sess.name || "النظام").slice(0, 40);
+    const opA = String(b.op || "");
+    const meetFor = (ev, date) => {
+      let m = doc.meetings.find((x) => x.name === ev && x.date === date);
+      if (!m) {
+        m = { id: ++doc.seq, name: ev, date, by: whoA, ts: (/* @__PURE__ */ new Date()).toISOString() };
+        doc.meetings.push(m);
+      }
+      return m;
+    };
+    if (opA === "mark") {
+      const keysA = Array.isArray(b.keys) ? b.keys.slice(0, 3000) : [];
+      const ev = String(b.event || "اجتماع").slice(0, 60);
+      const date = String(b.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)).slice(0, 20);
+      const mk = meetFor(ev, date);
+      const unresolved = [];
+      let marked = 0;
+      for (const kk of keysA) {
+        const m = doc.members.find((x) => x.k === String(kk));
+        if (!m) { unresolved.push(String(kk)); continue; }
+        const ex = doc.att.find((a) => a.key === m.k && a.ts === date);
+        if (ex) { ex.status = "present"; ex.event = ev; ex.by = whoA; }
+        else doc.att.push({ id: ++doc.seq, key: m.k, member: m.name, event: ev, ts: date, status: "present", by: whoA });
+        marked++;
+      }
+      docLog(doc, { at: (/* @__PURE__ */ new Date()).toISOString(), actor: whoA, kind: "att", field: "حضور", before: "", after: ev + " · " + date, note: "تسجيل حضور " + marked });
+      await docSave(env, doc);
+      return json({ ok: true, marked, unresolved, meetingId: mk.id, att: attOut().slice(0, 20), src: "kv-doc" });
+    }
+    if (opA === "del") {
+      const keyD = String(b.key || "");
+      const dateD = String(b.date || "").slice(0, 20);
+      const beforeN = doc.att.length;
+      doc.att = doc.att.filter((a) => !(a.key === keyD && (!dateD || a.ts === dateD)));
+      if (doc.att.length === beforeN) return bad("مفيش حضور مسجل بالاسم ده", 404);
+      docLog(doc, { at: (/* @__PURE__ */ new Date()).toISOString(), actor: whoA, kind: "att", field: "حضور", before: keyD + (dateD ? " · " + dateD : ""), after: "محذوف", note: "حذف حضور" });
+      await docSave(env, doc);
+      return json({ ok: true, att: attOut().slice(0, 20), src: "kv-doc" });
+    }
+    if (opA === "meeting.add") {
+      const ev = String(b.event || b.name || "اجتماع").slice(0, 60);
+      const date = String(b.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)).slice(0, 20);
+      const mk = meetFor(ev, date);
+      await docSave(env, doc);
+      return json({ ok: true, meetingId: mk.id, src: "kv-doc" });
+    }
+    if (opA === "meetings") {
+      const ms = doc.meetings.slice().sort((a, b2) => String(b2.date || "").localeCompare(String(a.date || ""))).map((m) => ({ id: m.id, name: m.name, meeting_date: m.date, n: doc.att.filter((a) => a.event === m.name && a.ts === m.date).length }));
+      return json({ meetings: ms, src: "kv-doc" });
+    }
+    return bad("عملية غير معروفة");
+  }
   if (p === "/api/money") {
     if (!money && !paid) return json({ error: "ممنوع — مالكش صلاحية" }, 403);
     const doc = await docLoad(env);
@@ -2953,7 +3012,14 @@ var index_default = {
           });
           return c2;
         }, "readCamp");
-        const row = await ensureCamp();
+        let row = { id: 1, price: 1800, days: 5, config: "" };
+        try {
+          const rawCamp = await env.SCOUT_KV.get("camp");
+          if (rawCamp) {
+            const cv = JSON.parse(rawCamp);
+            row = { id: 1, price: Number(cv.price || 1800), days: Number(cv.days || 5), config: JSON.stringify(cv) };
+          }
+        } catch (e) {}
         const c0 = readCamp(row);
         if (req.method === "GET") return json({ camp: c0, campId: row.id, src: "d1" });
         const b = await req.json().catch(() => ({}));
@@ -2976,7 +3042,7 @@ var index_default = {
         const cfg = Object.assign({}, c);
         delete cfg.price;
         delete cfg.days;
-        await env.DB.prepare("UPDATE rel_camp SET price = ?, days = ?, config = ? WHERE id = ?").bind(Number(c.price || 0), Number(c.days || 5), JSON.stringify(cfg), row.id).run();
+        /* المعسكر بيتحفظ في مفتاح KV اسمه camp — مفيش جدول تاني */
         await env.SCOUT_KV.put("camp", JSON.stringify(c));
         return json({ ok: true, camp: c, campId: row.id, src: "d1" });
       }
