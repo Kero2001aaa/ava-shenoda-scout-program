@@ -290,6 +290,20 @@ var stageLadderFor = /* @__PURE__ */ __name((sec) => {
   const l = STAGE_BY_SECTOR[String(sec || "").trim()];
   return l ? l.slice() : STAGE_LADDER.slice();
 }, "stageLadderFor");
+// السنة الدراسية الجارية: صف lk_year المفتوح (closed_at فاضي) — مش من تاريخ النهارده ولا ثابت
+var currentYearRow = /* @__PURE__ */ __name(async (env) => {
+  try {
+    return await env.DB.prepare("SELECT label, starts, closed_at FROM lk_year WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1").first();
+  } catch (e) {
+    return null;
+  }
+}, "currentYearRow");
+var stageLabelFromYear = /* @__PURE__ */ __name((row) => {
+  const base = "\u0627\u0644\u0645\u0631\u062d\u0644\u0629 \u0627\u0644\u062f\u0631\u0627\u0633\u064a\u0629 (\u0627\u0644\u0645\u0646\u062a\u0647\u064a\u0629)";
+  if (!row) return base;
+  const m = /(\d{4})/.exec(String(row.label || "")) || /(\d{4})/.exec(String(row.starts || ""));
+  return m ? "\u0627\u0644\u0645\u0631\u062d\u0644\u0629 \u0627\u0644\u062f\u0631\u0627\u0633\u064a\u0629 (\u0627\u0644\u0645\u0646\u062a\u0647\u064a\u0629 " + m[1] + ")" : base;
+}, "stageLabelFromYear");
 var MEMBER_FIELDS = {
   name: { max: 60, check: /* @__PURE__ */ __name((v) => String(v || "").trim().split(/\s+/).filter(Boolean).length >= 2 ? "" : "\u0627\u0644\u0627\u0633\u0645 \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0643\u0644\u0645\u062A\u064A\u0646 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644", "check") },
   stage: { max: 20, check: /* @__PURE__ */ __name((v) => String(v || "").trim() ? "" : "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0645\u0637\u0644\u0648\u0628\u0629", "check") },
@@ -453,7 +467,7 @@ a{color:#1c2f6b;font-size:13px}</style></head>
 <label>تاريخ الميلاد</label>
 <div class="row3"><select id="bd"></select><select id="bm"></select><select id="by"></select></div>
 <label>القطاع</label><select id="sector"><option value="">اختار القطاع</option></select>
-<label>المرحلة الدراسية (المنتهية)</label><select id="stage" disabled><option value="">اختار القطاع الأول</option></select>
+<label id="stageLbl">{{STAGELABEL}}</label><select id="stage" disabled><option value="">اختار القطاع الأول</option></select>
 <label>ملاحظات (اختياري)</label><textarea id="note" rows="2" placeholder="أي حاجة تحب تقولها"></textarea>
 <button id="go">سجّل</button><div class="err" id="e"></div>
 <div style="margin-top:12px;text-align:center"><a href="/login">عندك حساب؟ ادخل</a></div>
@@ -480,6 +494,7 @@ fetch('/api/sectors-public').then(function(r){return r.json();}).then(function(d
   var sel=document.getElementById('sector');
   (d.sectors||[]).forEach(function(s){var o=document.createElement('option');o.value=s;o.textContent=s;sel.appendChild(o);});
   STAGE_LADDER_BY_SECTOR=d.stageLadder||{};
+  var lblEl=document.getElementById('stageLbl');if(lblEl&&d.stageLabel)lblEl.textContent=d.stageLabel;
   sel.onchange=function(){
     var st=document.getElementById('stage');
     var list=stageList(sel.value);
@@ -664,7 +679,9 @@ var index_default = {
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: h });
     }
     if (p === "/signup") {
-      return new Response(SIGNUP_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      const yRowSignup = await currentYearRow(env);
+      const htmlSignup = SIGNUP_HTML.split("{{STAGELABEL}}").join(stageLabelFromYear(yRowSignup));
+      return new Response(htmlSignup, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (p === "/api/sectors-public") {
       const raw = await env.SCOUT_KV.get("real_data");
@@ -698,7 +715,8 @@ var index_default = {
       const ordered = SECTOR_ORDER.concat(extra);
       const stageLadder = {};
       ordered.forEach((sec) => { stageLadder[sec] = stageLadderFor(sec); });
-      return json({ sectors: ordered, sectorOrder: SECTOR_ORDER, stagesBySector, stageLadder, roles });
+      const yRowPub = await currentYearRow(env);
+      return json({ sectors: ordered, sectorOrder: SECTOR_ORDER, stagesBySector, stageLadder, roles, stageLabel: stageLabelFromYear(yRowPub), yearLabel: yRowPub ? String(yRowPub.label || "") : "" });
     }
     if (p === "/api/signup" && req.method === "POST") {
       const b = await req.json().catch(() => ({}));

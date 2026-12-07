@@ -314,7 +314,8 @@
     row.innerHTML =
       '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
       '<input class="in" id="eName" value="' + esc(m.name) + '" style="max-width:180px"' + (canName ? '' : ' disabled') + '>' +
-      '<select class="in" id="eStage" style="max-width:150px">' +
+      '<span class="hint" id="eStageLbl">' + esc(lk.stageLabel || 'المرحلة الدراسية (المنتهية)') + '</span>' +
+      '<select class="in" id="eStage" aria-label="' + esc(lk.stageLabel || 'المرحلة الدراسية (المنتهية)') + '" title="' + esc(lk.stageLabel || 'المرحلة الدراسية (المنتهية)') + '" style="max-width:150px">' +
       stages.map(function (s) { return '<option value="' + esc(s) + '"' + (String(m.stage || '').trim() === s ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') +
       '</select>' +
       (money ? '<span class="hint">المطلوب ' + nm(m.req) + ' · المدفوع ' + nm(m.paid) + ' · الباقي ' + nm(m.left) + '</span>' : '') +
