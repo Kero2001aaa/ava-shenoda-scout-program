@@ -359,6 +359,42 @@ var stageLabelFromYear = /* @__PURE__ */ __name((row) => {
   const m = /(\d{4})/.exec(String(row.label || "")) || /(\d{4})/.exec(String(row.starts || ""));
   return m ? "\u0627\u0644\u0645\u0631\u062d\u0644\u0629 \u0627\u0644\u062f\u0631\u0627\u0633\u064a\u0629 (\u0627\u0644\u0645\u0646\u062a\u0647\u064a\u0629 " + m[1] + ")" : base;
 }, "stageLabelFromYear");
+// ===== السنة الدراسية من غير ما نعتمد على قاعدة البيانات =====
+// بنحفظ صف السنة المفتوحة في KV أول ما يتقرأ بنجاح، ولو قاعدة البيانات رفضت بنقرأ منه.
+// ولو مفيش نسخة محفوظة، بنستخدم بداية السنة من الإعدادات (settings.yearStart) اللي في KV أصلاً.
+var YEAR_KV_KEY = "year_open";
+var SECTOR_ORDER = ["براعم", "أشبال", "زهرات", "كشافة", "مرشدات", "متقدم", "رائدات", "جوالة", "مساعدين قادة", "قادة"];
+var yearRowCached = /* @__PURE__ */ __name(async (env) => {
+  const row = await currentYearRow(env);
+  if (row && (row.label || row.starts)) {
+    try { await env.SCOUT_KV.put(YEAR_KV_KEY, JSON.stringify({ label: row.label || "", starts: row.starts || "", at: (/* @__PURE__ */ new Date()).toISOString() })); } catch (e) {}
+    return row;
+  }
+  try {
+    const raw = await env.SCOUT_KV.get(YEAR_KV_KEY);
+    if (raw) {
+      const k = JSON.parse(raw);
+      if (k && (k.label || k.starts)) return { label: k.label || "", starts: k.starts || "", cached: true };
+    }
+  } catch (e) {}
+  try {
+    const st = await kvJson(env, "settings", {});
+    if (st && st.yearStart) return { label: "", starts: String(st.yearStart), cached: true };
+  } catch (e) {}
+  return null;
+}, "yearRowCached");
+// قايمة القطاعات للتسجيل: القايمة الثابتة + أي قطاع موجود في البيانات، من غير أي استعلام على D1
+var signupSectorList = /* @__PURE__ */ __name(async (env) => {
+  const out = SECTOR_ORDER.slice();
+  try {
+    const raw = await env.SCOUT_KV.get("real_data");
+    const d = raw ? JSON.parse(raw) : null;
+    const set = {};
+    (d && d.rows || []).forEach((r) => { if (r.s) set[r.s] = 1; });
+    Object.keys(set).forEach((x) => { if (out.indexOf(x) < 0) out.push(x); });
+  } catch (e) {}
+  return out;
+}, "signupSectorList");
 var MEMBER_FIELDS = {
   name: { max: 60, check: /* @__PURE__ */ __name((v) => String(v || "").trim().split(/\s+/).filter(Boolean).length >= 2 ? "" : "\u0627\u0644\u0627\u0633\u0645 \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0643\u0644\u0645\u062A\u064A\u0646 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644", "check") },
   stage: { max: 20, check: /* @__PURE__ */ __name((v) => String(v || "").trim() ? "" : "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0645\u0637\u0644\u0648\u0628\u0629", "check") },
@@ -521,7 +557,7 @@ a{color:#1c2f6b;font-size:13px}</style></head>
 <label>التليفون</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx">
 <label>تاريخ الميلاد</label>
 <div class="row3"><select id="bd"></select><select id="bm"></select><select id="by"></select></div>
-<label>القطاع</label><select id="sector"><option value="">اختار القطاع</option></select>
+<label>القطاع</label><select id="sector"><option value="">اختار القطاع</option>{{SECTOR_OPTIONS}}</select>
 <label id="stageLbl">{{STAGELABEL}}</label><select id="stage" disabled><option value="">اختار القطاع الأول</option></select>
 <label>ملاحظات (اختياري)</label><textarea id="note" rows="2" placeholder="أي حاجة تحب تقولها"></textarea>
 <button id="go">سجّل</button><div class="err" id="e"></div>
@@ -530,7 +566,8 @@ a{color:#1c2f6b;font-size:13px}</style></head>
 <script>
 var MONTHS=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 var GRAD='خريج';
-var STAGE_LADDER_BY_SECTOR={};
+var STAGE_LADDER_BY_SECTOR={{STAGE_JSON}};
+var STAGE_FALLBACK={{LADDER_JSON}};
 function fill(sel,items){sel.innerHTML='';items.forEach(function(v){var o=document.createElement('option');o.value=v;o.textContent=v;sel.appendChild(o);});}
 (function(){
   var bd=document.getElementById('bd'),bm=document.getElementById('bm'),by=document.getElementById('by');
@@ -543,19 +580,24 @@ function fill(sel,items){sel.innerHTML='';items.forEach(function(v){var o=docume
 })();
 function stageList(sec){
   // سلم ثابت واحد بييجي من السيرفر — مفيش مراحل مخترعة ولا مشتقة من البيانات
-  return ((STAGE_LADDER_BY_SECTOR||{})[sec]||[]).slice();
+  return ((STAGE_LADDER_BY_SECTOR||{})[sec]||STAGE_FALLBACK||[]).slice();
 }
-fetch('/api/sectors-public').then(function(r){return r.json();}).then(function(d){
+// القطاعات والمراحل والسنة بتيجي مرسومة في الصفحة نفسها من السيرفر،
+// فالاختيار بيشتغل حتى لو الطلب ده ما اشتغلش.
+(function(){
   var sel=document.getElementById('sector');
-  (d.sectors||[]).forEach(function(s){var o=document.createElement('option');o.value=s;o.textContent=s;sel.appendChild(o);});
-  STAGE_LADDER_BY_SECTOR=d.stageLadder||{};
-  var lblEl=document.getElementById('stageLbl');if(lblEl&&d.stageLabel)lblEl.textContent=d.stageLabel;
   sel.onchange=function(){
     var st=document.getElementById('stage');
     var list=stageList(sel.value);
     if(!sel.value||!list.length){st.innerHTML='<option value="">اختار القطاع الأول</option>';st.disabled=true;return;}
     fill(st,['اختار المرحلة'].concat(list));st.disabled=false;
   };
+})();
+fetch('/api/sectors-public').then(function(r){return r.json();}).then(function(d){
+  if(d&&d.stageLadder)STAGE_LADDER_BY_SECTOR=d.stageLadder;
+  var lblEl=document.getElementById('stageLbl');if(lblEl&&d&&d.stageLabel)lblEl.textContent=d.stageLabel;
+  var sel=document.getElementById('sector');
+  (d.sectors||[]).forEach(function(s){if(!sel.querySelector('option[value="'+s.replace(/"/g,'')+'"]')){var o=document.createElement('option');o.value=s;o.textContent=s;sel.appendChild(o);}});
 }).catch(function(){});
 document.getElementById('go').onclick=async function(){
   var e=document.getElementById('e'); e.textContent='';
@@ -686,9 +728,55 @@ async function mapCounts(env, tbls) {
   return counts;
 }
 
+// ===== أي خطأ من قاعدة البيانات بيتحول لصفحة مفهومة بدل 1101 =====
+// أهم حالة: حد القراءة اليومي في الخطة المجانية، اللي كان بيخلي /map يرمي استثناء غير ملتقط.
+function isDbLimit(e) {
+  var m = String((e && e.message) || e || "");
+  return m.indexOf("row read limit") >= 0;
+}
+function dbFailResponse(e, req) {
+  var path = "";
+  try { path = new URL(req.url).pathname; } catch (x) { path = ""; }
+  var isApi = path.indexOf("/api/") === 0;
+  var limit = isDbLimit(e);
+  var msg = limit
+    ? "قاعدة البيانات وصلت الحد اليومي المجاني للقراءة، فالصفحة دي مش قادرة تجيب بياناتها دلوقتي. الحد بيرجع منتصف الليل UTC، يعني 2 بالليل بتوقيت القاهرة، وبعدها كل حاجة بترجع طبيعي من غير أي تصرف."
+    : "حصل خطأ غير متوقع في السيرفر والصفحة مش قادرة تكمل. جرّب تحديث الصفحة بعد شوية.";
+  var code = limit ? 503 : 500;
+  if (isApi) {
+    return json({ error: msg, dbLimit: limit, retryAfter: limit ? "midnight UTC (02:00 Cairo)" : "" }, code);
+  }
+  var title = limit ? "قاعدة البيانات وصلت حدها اليومي" : "حصل خطأ مؤقت";
+  var html = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<title>' + title + '</title><style>'
+    + 'html,body{margin:0;padding:0;background:#F4F6FB;font-family:system-ui,-apple-system,Tahoma,sans-serif;color:#141A2E}'
+    + '.box{max-width:560px;margin:0 auto;padding:40px 22px 60px;text-align:center}'
+    + '.ic{width:64px;height:64px;border-radius:20px;background:#FDECEC;color:#B42318;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:700;margin:24px auto 18px}'
+    + 'h1{font-size:21px;margin:0 0 12px;line-height:1.6}'
+    + 'p{font-size:15px;line-height:1.9;color:#3A435C;margin:0 0 22px}'
+    + '.meta{font-size:13px;color:#6B7390;margin:0 0 26px}'
+    + 'a.btn{display:inline-block;background:#16237C;color:#fff;text-decoration:none;padding:12px 22px;border-radius:12px;font-size:15px;font-weight:600}'
+    + 'a.lnk{display:inline-block;margin-top:16px;color:#16237C;font-size:14px;text-decoration:none}'
+    + '</style></head><body><div class="box"><div class="ic">!</div><h1>' + title + '</h1><p>' + msg + '</p>'
+    + '<p class="meta">الصفحة: ' + (path || "/") + '</p>'
+    + '<a class="btn" href="' + (path || "/") + '">جرّب تاني</a><br><a class="lnk" href="/">الرجوع للتطبيق</a></div></body></html>';
+  return new Response(html, { status: code, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "retry-after": limit ? "21600" : "60" } });
+}
+__name(isDbLimit, "isDbLimit");
+__name(dbFailResponse, "dbFailResponse");
+
 var index_default = {
 
+  // الغلاف ده بيمسك أي استثناء من أي مسار، عام أو محمي، ويحوله لرد مفهوم.
   async fetch(req, env) {
+    try {
+      return await index_default.__fetch(req, env);
+    } catch (e) {
+      return dbFailResponse(e, req);
+    }
+  },
+
+  async __fetch(req, env) {
     const u = new URL(req.url);
     const p = u.pathname;
     if (p === "/api/login" && req.method === "POST") {
@@ -735,8 +823,14 @@ var index_default = {
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: h });
     }
     if (p === "/signup") {
-      const yRowSignup = await currentYearRow(env);
-      const htmlSignup = SIGNUP_HTML.split("{{STAGELABEL}}").join(stageLabelFromYear(yRowSignup));
+      const yRowSignup = await yearRowCached(env);
+      const secsSignup = await signupSectorList(env);
+      const optsSignup = secsSignup.map((x) => '<option value="' + escH(x) + '">' + escH(x) + "</option>").join("");
+      const htmlSignup = SIGNUP_HTML
+        .split("{{STAGELABEL}}").join(escH(stageLabelFromYear(yRowSignup)))
+        .split("{{SECTOR_OPTIONS}}").join(optsSignup)
+        .split("{{STAGE_JSON}}").join(JSON.stringify(STAGE_BY_SECTOR))
+        .split("{{LADDER_JSON}}").join(JSON.stringify(STAGE_LADDER));
       return new Response(htmlSignup, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (p === "/api/sectors-public") {
@@ -771,7 +865,7 @@ var index_default = {
       const ordered = SECTOR_ORDER.concat(extra);
       const stageLadder = {};
       ordered.forEach((sec) => { stageLadder[sec] = stageLadderFor(sec); });
-      const yRowPub = await currentYearRow(env);
+      const yRowPub = await yearRowCached(env);
       return json({ sectors: ordered, sectorOrder: SECTOR_ORDER, stagesBySector, stageLadder, roles, stageLabel: stageLabelFromYear(yRowPub), yearLabel: yRowPub ? String(yRowPub.label || "") : "" });
     }
     if (p === "/api/signup" && req.method === "POST") {
