@@ -1772,13 +1772,21 @@ async function docRoute(p, req, env, sess, u) {
     const who = String(sess.name || "الادمن").slice(0, 40);
     if (op === "apply") {
       if (String(b.confirm || "") !== "APPLY") return bad("التطبيق محتاج تأكيد صريح: اكتب APPLY", 400);
+      // بناخد صورة للمراحل قبل أي حركة، وبنحسب الانتقال من الصورة دي مش من الحقل اللي بيتغير،
+      // عشان فرد ما يتنقلش مرتين لو مرحلته الجديدة ليها صف تاني في نفس الخطة.
+      const before = doc.members.map((m) => ({ id: m.id, sector: m.sector || "", stage: m.stage || "" }));
+      const nextOf = {};
+      plan.forEach((r) => { nextOf[r.sector + "|" + r.stage] = r.next || r.stage; });
       const restore = [];
       let moved = 0;
-      for (const r of plan) {
-        if (!r.next || r.next === r.stage) continue;
-        for (const m of doc.members) {
-          if ((m.sector || "") === r.sector && (m.stage || "") === r.stage) { restore.push({ id: m.id, stage: m.stage }); m.stage = r.next; moved++; }
-        }
+      for (const b0 of before) {
+        const to = nextOf[b0.sector + "|" + b0.stage];
+        if (!to || to === b0.stage) continue;
+        const m = doc.members.find((x) => x.id === b0.id);
+        if (!m) continue;
+        restore.push({ id: b0.id, stage: b0.stage });
+        m.stage = to;
+        moved++;
       }
       docLog(doc, { at: (new Date()).toISOString(), actor: who, kind: "year", field: "المرحلة", before: "", after: "انتقال سنة: " + moved + " فرد", note: "انتقال سنة", restore });
       await docSave(env, doc);
@@ -1790,7 +1798,13 @@ async function docRoute(p, req, env, sess, u) {
       for (let i = ch.length - 1; i >= 0; i--) { if (ch[i] && ch[i].kind === "year" && Array.isArray(ch[i].restore) && !ch[i].reverted) { ent = ch[i]; break; } }
       if (!ent) return bad("مفيش انتقال سنة اتعمل عشان يترجع", 404);
       let back = 0;
-      ent.restore.forEach((r) => { const m = doc.members.find((x) => x.id === r.id); if (m && m.stage !== r.stage) { m.stage = r.stage; back++; } });
+      const seen = {};
+      ent.restore.forEach((r) => {
+        if (seen[r.id]) return;
+        seen[r.id] = 1;
+        const m = doc.members.find((x) => x.id === r.id);
+        if (m && m.stage !== r.stage) { m.stage = r.stage; back++; }
+      });
       ent.reverted = true;
       docLog(doc, { at: (new Date()).toISOString(), actor: who, kind: "year", field: "المرحلة", before: "رجوع انتقال سنة", after: back + " فرد", note: "رجوع انتقال سنة" });
       await docSave(env, doc);
