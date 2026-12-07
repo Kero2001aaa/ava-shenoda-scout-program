@@ -403,9 +403,15 @@
       const bad = a.alarms.filter((x) => x.count > 0);
       host.innerHTML = C('الإنذارات التلقائية',
         bad.length
-          ? bad.map((x) => row(esc2(x.title) + ' <span class="hint">' + esc2(x.hint || '') + '</span>', '<span style="color:#B42318;font-weight:700">' + n(x.count) + '</span>')).join('') + '<div class="hint" style="margin-top:8px">آخر فحص: ' + esc2(String(a.checked_at || '').slice(11, 16)) + ' · القواعد: عهدة ' + n(a.rules && a.rules.custody_days) + ' يوم</div>'
+          ? bad.map((x, i) => '<button class="v3" data-al="' + i + '" style="width:100%;text-align:start"><div class="mhead"><b>' + esc2(x.title) + '</b><span style="color:#B42318;font-weight:700">' + n(x.count) + '</span></div><div class="mrow-s">' + esc2(x.hint || '') + '</div></button>').join('') + '<div class="hint" style="margin-top:8px">اضغط على أي إنذار يوديك للحالة نفسها · آخر فحص: ' + esc2(String(a.checked_at || '').slice(11, 16)) + ' · القواعد: عهدة ' + n(a.rules && a.rules.custody_days) + ' يوم</div>'
           : '<div class="empty">كل حاجة متطابقة — مفيش إنذارات</div>',
         bad.length ? n(bad.length) + ' إنذار' : 'الفحص سليم');
+      host.querySelectorAll('[data-al]').forEach(function (b) {
+        b.onclick = function () {
+          const al = bad[Number(b.dataset.al)];
+          if (typeof window.openAlarm === 'function') window.openAlarm(al);
+        };
+      });
     }).catch(() => { host.innerHTML = ''; });
   });
 
@@ -4411,4 +4417,39 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     e.stopPropagation();
     window.openCard(key);
   }, true);
+})();
+
+/* ===== خطوة ٣٧: الطبقة ٧ — الإنذارات مداخل: كل إنذار يودي للحالة نفسها ===== */
+(function () {
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const n = (v) => Number(v || 0).toLocaleString('en-US');
+  const money = (v) => n(v) + ' ج.م';
+
+  window.openAlarm = function (al) {
+    if (!al) return;
+    const samp = Array.isArray(al.sample) ? al.sample : [];
+    const members = samp.filter(function (x) { return x && x.sector && x.roster_no != null; });
+    if (members.length) {
+      modal('إنذار: ' + al.title, n(al.count) + ' حالة — أول ' + n(members.length) + ' منهم',
+        members.map(function (m) {
+          return '<button class="v3" data-am="' + esc(String(m.sector) + '|' + String(m.roster_no)) + '" style="width:100%;text-align:start"><div class="mhead"><b>' + esc(m.name || '') + '</b><span class="chip due">دفع ' + money(m.paid) + '</span></div><div class="mrow-s">' + esc(m.sector) + ' · المطلوب ' + money(m.req) + ' · اضغط للكارت</div></button>';
+        }).join(''),
+        [{ label: 'تمام' }]);
+      document.querySelectorAll('[data-am]').forEach(function (b) {
+        b.onclick = function () { if (typeof closeModal === 'function') closeModal(); if (window.openCard) window.openCard(b.dataset.am); };
+      });
+      return;
+    }
+    const recs = samp.filter(function (x) { return x && x.receipt; });
+    if (recs.length) {
+      modal('إنذار: ' + al.title, n(al.count) + ' حالة — أول ' + n(recs.length) + ' منهم',
+        recs.map(function (p) {
+          return '<div class="v3"><div class="mhead"><b dir="ltr">' + esc(p.receipt) + '</b><span class="chip due">' + money(p.amount) + '</span></div><div class="mrow-s">' + esc(al.hint || '') + '</div></div>';
+        }).join(''),
+        [{ label: 'شاشة الفلوس', cls: 'btn', onClick: function () { if (typeof window.go === 'function') window.go('money'); } }, { label: 'تمام' }]);
+      return;
+    }
+    if (al.go && typeof window.go === 'function') { window.go(al.go); return; }
+    if (typeof toast === 'function') toast(al.hint || al.title, 'ok');
+  };
 })();
