@@ -196,6 +196,8 @@ function userLatin(t) {
 }
 function userNameBase(name) {
   var words = String(name || "").replace(/[\u064B-\u0652\u0640]/g, "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  var clean = words.filter((w) => w.indexOf(".") < 0 && userNorm(w).length >= 2);
+  if (clean.length) words = clean;
   if (!words.length) return "";
   var first = words[0];
   var last = words.length > 1 ? words[words.length - 1] : "";
