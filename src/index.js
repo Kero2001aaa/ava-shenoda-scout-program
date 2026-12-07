@@ -173,46 +173,44 @@ var accEffective = /* @__PURE__ */ __name(async (env, acc) => {
   if (String(acc.status || "active") === "active" && acc.active !== false) return "active";
   return acc.active === false ? "off" : String(acc.status || "active");
 }, "accEffective");
-// ===== اسم المستخدم: الصيغة في مكان واحد =====
-// USERNAME_STYLE = "ar"    →  الاسم.العائلة   (عربي)
-// USERNAME_STYLE = "latin" →  name.family     (حروف لاتينية)
-// USERNAME_SEP هو الفاصل بين الاسم واسم العائلة.
-var USERNAME_STYLE = "ar";
-var USERNAME_SEP = ".";
-var AR2LAT = { "ا": "a", "أ": "a", "إ": "a", "آ": "a", "ب": "b", "ت": "t", "ث": "th", "ج": "j", "ح": "h", "خ": "kh", "د": "d", "ذ": "dh", "ر": "r", "ز": "z", "س": "s", "ش": "sh", "ص": "s", "ض": "d", "ط": "t", "ظ": "z", "ع": "a", "غ": "gh", "ف": "f", "ق": "q", "ك": "k", "ل": "l", "م": "m", "ن": "n", "ه": "h", "و": "w", "ي": "y", "ى": "y", "ة": "h", "ء": "", "ئ": "y", "ؤ": "w" };
-function userNorm(u) {
-  return String(u || "").trim().toLowerCase()
-    .replace(/[\u064B-\u0652\u0640]/g, "")
-    .replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
-    .replace(/\s+/g, "");
+// ===== اسم المستخدم: الشخص بيختاره بنفسه، إنجليزي، والمكرر بيترفض مع اقتراح =====
+var USER_RE = /^[A-Za-z][A-Za-z0-9._-]{2,19}$/;
+function userCheck(u) {
+  var v = String(u || "").trim();
+  if (!v) return "اكتب اسم مستخدم";
+  if (!USER_RE.test(v)) return "اسم المستخدم إنجليزي بس: حروف وأرقام و . _ - ويبدأ بحرف، من ٣ لـ ٢٠ حرف";
+  return "";
 }
-function userLatin(t) {
-  var out = "";
-  for (var i = 0; i < t.length; i++) {
-    var ch = t.charAt(i);
-    out += AR2LAT[ch] !== void 0 ? AR2LAT[ch] : ch;
-  }
-  return out;
-}
-function userNameBase(name) {
-  var words = String(name || "").replace(/[\u064B-\u0652\u0640]/g, "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
-  var clean = words.filter((w) => w.indexOf(".") < 0 && userNorm(w).length >= 2);
-  if (clean.length) words = clean;
-  if (!words.length) return "";
-  var first = words[0];
-  var last = words.length > 1 ? words[words.length - 1] : "";
-  var base = first + (last ? USERNAME_SEP + last : "");
-  if (USERNAME_STYLE === "latin") base = userLatin(base);
-  return userNorm(base).replace(/[^a-z0-9\u0600-\u06FF._-]/g, "");
-}
-function makeUsername(accounts, name) {
-  var base = userNameBase(name);
-  if (!base) base = "user" + String(Math.floor(1e4 + Math.random() * 9e4));
+function suggestUser(accounts, base) {
   var taken = {};
-  (accounts || []).forEach((a) => { taken[userNorm(a.user)] = 1; });
-  if (!taken[userNorm(base)]) return base;
-  for (var i = 2; i < 2000; i++) { var c = base + i; if (!taken[userNorm(c)]) return c; }
-  return base + String(Date.now()).slice(-4);
+  (accounts || []).forEach(function (a) { taken[userNorm(a.user)] = 1; });
+  var b = String(base || "user").replace(/[^A-Za-z0-9._-]/g, "").slice(0, 16) || "user";
+  if (!/^[A-Za-z]/.test(b)) b = "u" + b;
+  for (var i = 2; i < 1000; i++) { if (!taken[userNorm(b + i)]) return b + i; }
+  return b + String(Date.now()).slice(-4);
+}
+async function waNumber(env) {
+  try { const st = await kvJson(env, "settings", {}); if (st && st.wa_number) return String(st.wa_number).replace(/\D/g, ""); } catch (e) {}
+  return String(env.WA_NUMBER || "201282468396").replace(/\D/g, "");
+}
+async function waToken(env) {
+  try { const st = await kvJson(env, "settings", {}); if (st && st.wa_token) return String(st.wa_token); } catch (e) {}
+  return String(env.WA_TOKEN || "");
+}
+function waInbound(body) {
+  const b = body || {};
+  let from = "", text = "";
+  try {
+    const msg = b.entry && b.entry[0] && b.entry[0].changes && b.entry[0].changes[0] && b.entry[0].changes[0].value && b.entry[0].changes[0].value.messages && b.entry[0].changes[0].value.messages[0];
+    if (msg) {
+      from = String(msg.from || "");
+      text = String((msg.text && msg.text.body) || (msg.button && msg.button.text) || "");
+    }
+  } catch (e) {}
+  if (!from && b.from) from = String(b.from);
+  if (!text && b.text) text = String(b.text);
+  const code = (String(text).match(/\d{6}/) || [""])[0];
+  return { from, text, code };
 }
 // ===== مسؤول الموافقات لكل قطاع/مرحلة =====
 async function approverFor(env, sector, stage) {
@@ -847,6 +845,7 @@ a{color:#1c2f6b;font-size:13px}</style></head>
 <body><div class="box" id="box">
 <h1>حساب جديد</h1><p>اكتب بياناتك، وهنطلعلك اسم مستخدم وكلمة سر. الحساب بيشتغل بعد موافقة الأدمن.</p>
 <label>الاسم بالكامل</label><input id="name" autocomplete="name" placeholder="الاسم الرباعي"><div class="ferr" id="e_name"></div>
+<label>اسم المستخدم (إنجليزي)</label><input id="user" autocomplete="username" dir="ltr" placeholder="مثال: ahmed.ali"><div class="ferr" id="e_user"></div>
 <label>الرقم القومي</label><input id="nid" inputmode="numeric" maxlength="14" placeholder="١٤ رقم"><div class="ferr" id="e_nid"></div>
 <label>التليفون</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="01xxxxxxxxx"><div class="ferr" id="e_phone"></div>
 <label>تاريخ الميلاد</label>
@@ -900,15 +899,15 @@ document.getElementById('go').onclick=async function(){
   var mi=MONTHS.indexOf(bm)+1;
   var birth=by+'-'+('0'+mi).slice(-2)+'-'+('0'+bd).slice(-2);
   var stageEl=document.getElementById('stage');
-  var b={name:document.getElementById('name').value,nid:document.getElementById('nid').value,phone:document.getElementById('phone').value,
+  var b={user:document.getElementById('user').value,name:document.getElementById('name').value,nid:document.getElementById('nid').value,phone:document.getElementById('phone').value,
          birth:birth,sector:document.getElementById('sector').value,
          stage:stageEl.value,note:document.getElementById('note').value};
   var r=await fetch('/api/signup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
   var j={}; try{j=await r.json();}catch(x){}
   if(!r.ok){
-    var FIELDS=['name','nid','phone','birth','sector','stage'];
+    var FIELDS=['user','name','nid','phone','birth','sector','stage'];
     FIELDS.forEach(function(k){var el=document.getElementById('e_'+k);if(el)el.textContent='';});
-    ['name','nid','phone','bd','bm','by','sector','stage'].forEach(function(k){var inp=document.getElementById(k);if(inp)inp.classList.remove('bad');});
+    ['user','name','nid','phone','bd','bm','by','sector','stage'].forEach(function(k){var inp=document.getElementById(k);if(inp)inp.classList.remove('bad');});
     var errs=j.errors||{},first=null;
     Object.keys(errs).forEach(function(k){
       var el=document.getElementById('e_'+k);
@@ -916,6 +915,7 @@ document.getElementById('go').onclick=async function(){
       if(k==='birth'){['bd','bm','by'].forEach(function(x){var q=document.getElementById(x);if(q)q.classList.add('bad');});}
       else{var inp=document.getElementById(k);if(inp)inp.classList.add('bad');}
     });
+    if(j.suggestion){var uf=document.getElementById('user');if(uf)uf.value=j.suggestion;}
     e.textContent=first?'':' '+(j.error||'مش قادر أسجّل');
     if(first&&first.scrollIntoView)first.scrollIntoView({block:'center'});
     return;
@@ -924,7 +924,24 @@ document.getElementById('go').onclick=async function(){
     (j.pending?'<p>طلبك وصل وهو في انتظار موافقة '+(j.approver||'الإدارة')+'. احفظ البيانات دي، وهتستخدمها للدخول بعد ما يتفعّل.</p>':'<p>حسابك شغال. احفظ البيانات دي للدخول.</p>')+
     '<label>اسم المستخدم</label><code>'+j.user+'</code><label>كلمة السر</label><code>'+j.pass+'</code>'+
     '<div class="ok">صوّر الشاشة دي أو اكتبهم في مكان آمن — مش هتظهر تاني.</div>'+
+    (j.verify&&j.verify.code?'<div style="margin-top:14px;border-top:1px solid #e7ebf3;padding-top:12px">'+
+      '<label>تأكيد التليفون على واتساب (اختياري)</label>'+
+      '<p style="font-size:12.5px;color:#5a6480;margin:4px 0 8px">ابعت الكود ده من واتساب رقمك على '+j.verify.number+' — أول ما يوصل، تليفونك بيتوثّق لوحده.</p>'+
+      '<code>'+j.verify.code+'</code>'+
+      '<a href="'+j.verify.link+'" target="_blank" rel="noopener" style="display:block;text-align:center;background:#25D366;color:#fff;border-radius:12px;padding:12px;margin-top:8px;font-weight:600;text-decoration:none">افتح واتساب وابعت الكود</a>'+
+      '<div id="vf" style="margin-top:8px;font-size:12.5px;color:#5a6480">مستني التأكيد…</div></div>':'')+
     '<div style="margin-top:14px;text-align:center"><a href="/login">روح لشاشة الدخول</a></div>';
+  if(j.verify&&j.verify.code){
+    var triesV=0;
+    var tV=setInterval(function(){
+      triesV++;
+      fetch('/api/verify/status?user='+encodeURIComponent(j.user)).then(function(r){return r.json();}).then(function(q){
+        var d=document.getElementById('vf');
+        if(q&&q.verified){clearInterval(tV);if(d){d.textContent='✓ التليفون اتأكد';d.style.color='#0E7A57';}}
+      }).catch(function(){});
+      if(triesV>60)clearInterval(tV);
+    },5000);
+  }
 };
 <\/script></body></html>`;
 var LOGIN_HTML = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
@@ -2158,7 +2175,11 @@ var index_default = {
       const user = String(b.user || "").trim();
       if (user) {
         const accounts = await kvJson(env, "accounts", []);
-        const acc = accounts.find((a) => a.user === user) || accounts.find((a) => userNorm(a.user) === userNorm(user));
+        let acc = accounts.find((a) => a.user === user) || accounts.find((a) => userNorm(a.user) === userNorm(user));
+        if (!acc) {
+          const digitsIn = String(user).replace(/\D/g, "");
+          if (digitsIn.length === 14) acc = accounts.find((a) => String(a.nid || "").replace(/\D/g, "") === digitsIn);
+        }
         if (!acc) return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }, 401);
         const eff = await accEffective(env, acc);
         if (eff === "pending") return json({ error: "\u062D\u0633\u0627\u0628\u0643 \u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646 \u2014 \u0644\u0648 \u0627\u0644\u0623\u062F\u0645\u0646 \u0641\u0639\u0651\u0644\u0643 \u0644\u0633\u0647\u060C \u0627\u0633\u062A\u0646\u0649 \u0644\u062D\u0638\u0629 \u0648\u062C\u0631\u0651\u0628 \u062A\u0627\u0646\u064A" }, 403);
@@ -2206,6 +2227,37 @@ var index_default = {
         'var j={};try{j=await r.json();}catch(x){}' +
         'var ok=document.getElementById("ok");ok.style.display="block";ok.textContent=j.message||"لو الحساب موجود عندنا، الطلب وصل للإدارة.";};<\/script>';
       return new Response(authPage("نسيت كلمة السر", innerF), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
+    if (p === "/api/wa/inbound") {
+      const uq = new URL(req.url);
+      const tok = await waToken(env);
+      if (req.method === "GET") {
+        const mode = uq.searchParams.get("hub.mode");
+        const vt = uq.searchParams.get("hub.verify_token") || "";
+        if (mode === "subscribe" && (!tok || vt === tok)) return new Response(String(uq.searchParams.get("hub.challenge") || ""), { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
+        return json({ error: "\u0627\u0644\u062a\u062d\u0642\u0642 \u0645\u0634 \u0645\u0638\u0628\u0648\u0637" }, 403);
+      }
+      if (tok && uq.searchParams.get("token") !== tok) return json({ error: "\u0645\u0645\u0646\u0648\u0639" }, 403);
+      const bIn = await req.json().catch(() => ({}));
+      const inc = waInbound(bIn);
+      if (!inc.code) return json({ ok: true, matched: 0, reason: "\u0645\u0641\u064a\u0634 \u0643\u0648\u062f" });
+      const accountsIn = await kvJson(env, "accounts", []);
+      const hit = accountsIn.find((a) => String(a.verify_code || "") === inc.code);
+      if (!hit) return json({ ok: true, matched: 0, reason: "\u0627\u0644\u0643\u0648\u062f \u0645\u0634 \u0645\u0639\u0631\u0648\u0641" });
+      const ph = (x) => String(x || "").replace(/\D/g, "").slice(-9);
+      if (inc.from && ph(inc.from) !== ph(hit.phone)) return json({ ok: true, matched: 0, reason: "\u0627\u0644\u0631\u0642\u0645 \u0645\u0634 \u0645\u0637\u0627\u0628\u0642" });
+      hit.phone_verified = true;
+      hit.verified_at = (/* @__PURE__ */ new Date()).toISOString();
+      hit.verify_code = "";
+      await env.SCOUT_KV.put("accounts", JSON.stringify(accountsIn));
+      await logEdit(env, { who: "\u0648\u0627\u062a\u0633\u0627\u0628", what: "\u062a\u0623\u0643\u064a\u062f \u062a\u0644\u064a\u0641\u0648\u0646", target: hit.user, field: "\u0627\u0644\u062a\u062d\u0642\u0642", before: "", after: "\u0645\u0648\u062b\u0651\u0642" });
+      return json({ ok: true, matched: 1, user: hit.user });
+    }
+    if (p === "/api/verify/status") {
+      const accountsV = await kvJson(env, "accounts", []);
+      const whoV = new URL(req.url).searchParams.get("user") || "";
+      const aV = accountsV.find((x) => userNorm(x.user) === userNorm(whoV));
+      return json({ verified: !!(aV && aV.phone_verified) });
     }
     if (p === "/api/forgot" && req.method === "POST") {
       const bF = await req.json().catch(() => ({}));
@@ -2315,7 +2367,7 @@ var index_default = {
       const reqsP = (await kvJson(env, "pass_requests", [])).filter((r) => !r.done && (masterP || mineP.some((x) => String(x.sector || "") === String(r.sector || ""))));
       if (req.method === "GET") {
         return json({
-          pending: pendP.map((a) => ({ id: a.id, name: a.name || "", sector: a.sector || "", stage: a.stage || "", user: a.user || "", created: a.created || "", note: a.note || "", approver: a.approver || "" })),
+          pending: pendP.map((a) => ({ id: a.id, name: a.name || "", sector: a.sector || "", stage: a.stage || "", user: a.user || "", created: a.created || "", note: a.note || "", approver: a.approver || "", phone: a.phone || "", phone_verified: !!a.phone_verified })),
           resets: reqsP.map((r) => ({ id: r.id, user: r.user, name: r.name || "", sector: r.sector || "", ts: r.ts })),
           me: { name: sessP.name || sessP.user || "", master: masterP, scope: masterP ? "الكل" : mineP.map((x) => String(x.sector || "") + (x.stage ? " · " + x.stage : "")).join(" ، ") }
         });
@@ -2335,6 +2387,16 @@ var index_default = {
         try { await accSetOverride(env, accP.user, accP.status); } catch (e) {}
         await logEdit(env, { who: sessP.name || sessP.user || "", what: opP === "approve" ? "موافقة على حساب" : "رفض حساب", target: accP.user, field: "الحالة", before: "pending", after: accP.status });
         return json({ ok: true, id: accP.id, status: accP.status });
+      }
+      if (opP === "verified") {
+        const accV = accsP.find((a) => a.id === String(bP.id || ""));
+        if (!accV) return bad("\u0627\u0644\u0637\u0644\u0628 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
+        if (!coversP(accV)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0637\u0644\u0628 \u062f\u0647 \u0628\u0631\u0647 \u0646\u0637\u0627\u0642\u0643" }, 403);
+        accV.phone_verified = true;
+        accV.verified_at = (new Date()).toISOString();
+        accV.verified_by = sessP.name || sessP.user || "";
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accsP));
+        return json({ ok: true, phone_verified: true });
       }
       if (opP === "passdone") {
         const allP = await kvJson(env, "pass_requests", []);
@@ -2403,6 +2465,7 @@ var index_default = {
       const sector = String(b.sector || "").trim().slice(0, 40);
       const stage = String(b.stage || "").trim().slice(0, 40);
       const note = String(b.note || "").trim().slice(0, 200);
+      const wantUser = String(b.user || "").trim().slice(0, 20);
       const errsSignup = await signupCheck(env, { name, nid, phone, birth, sector, stage });
       if (Object.keys(errsSignup).length) {
         const firstF = Object.keys(errsSignup)[0];
@@ -2410,17 +2473,24 @@ var index_default = {
       }
       const accounts = await kvJson(env, "accounts", []);
       if (accounts.some((a) => a.nid && a.nid === nid)) return bad("\u0641\u064A\u0647 \u062D\u0633\u0627\u0628 \u0645\u0642\u062F\u0645 \u0628\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A \u062F\u0647 \u0628\u0627\u0644\u0641\u0639\u0644");
+      const eUser = userCheck(wantUser);
+      if (eUser) return json({ error: eUser, field: "user", errors: { user: eUser } }, 400);
+      if (accounts.some((a) => userNorm(a.user) === userNorm(wantUser))) {
+        const sug = suggestUser(accounts, wantUser);
+        return json({ error: "\u0627\u0633\u0645 \u0627\u0644\u0645\u0633\u062a\u062e\u062f\u0645 \u062f\u0647 \u0645\u062a\u0627\u062e\u062f \u2014 \u062c\u0631\u0651\u0628 " + sug, field: "user", errors: { user: "\u0645\u062a\u0627\u062e\u062f \u2014 \u062c\u0631\u0651\u0628 " + sug }, suggestion: sug }, 400);
+      }
       const st = await kvJson(env, "settings", {});
       const autoActive = String(await ruleVal(env, "signup_auto", "0")) === "1" || String(st.signupApproval || "pending") === "auto";
-      const user = makeUsername(accounts, name);
+      const user = wantUser;
       const appr = await approverFor(env, sector, stage);
-      if (!user) return bad("\u0645\u0634 \u0642\u0627\u062F\u0631 \u0623\u0648\u0644\u0651\u062F \u0627\u0633\u0645 \u0645\u0633\u062A\u062E\u062F\u0645 \u2014 \u062C\u0631\u0628 \u062A\u0627\u0646\u064A", 500);
       const chars = "abcdefghjkmnpqrstuvwxyz23456789";
       let pass = "";
       const rnd = crypto.getRandomValues(new Uint8Array(10));
       for (let i2 = 0; i2 < 10; i2++) pass += chars[rnd[i2] % chars.length];
       const salt = randHex(16);
       const hash = await hashPass(pass, salt);
+      const vcode = String(Math.floor(1e5 + Math.random() * 9e5));
+      const waNum = await waNumber(env);
       const acc = {
         id: "u" + Date.now(),
         user,
@@ -2439,13 +2509,15 @@ var index_default = {
         note,
         approver: appr.name,
         approver_scope: appr.scope,
+        verify_code: vcode,
+        phone_verified: false,
         created: (/* @__PURE__ */ new Date()).toISOString(),
         source: "signup"
       };
       accounts.push(acc);
       await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
       await logEdit(env, { who: name, what: "\u0637\u0644\u0628 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F", target: user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "", after: acc.status });
-      return json({ ok: true, user, pass, status: acc.status, pending: !autoActive, approver: appr.name, approver_scope: appr.scope });
+      return json({ ok: true, user, pass, status: acc.status, pending: !autoActive, approver: appr.name, approver_scope: appr.scope, verify: { code: vcode, number: waNum, link: "https://wa.me/" + waNum + "?text=" + encodeURIComponent(vcode) } });
     }
     if (p === "/map" && req.method === "GET") {
       const gP = await mapGraph(env);

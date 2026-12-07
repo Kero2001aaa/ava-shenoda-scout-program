@@ -671,6 +671,26 @@
           if (j && j.ok) { wrap.remove(); S.settings(root); }
         };
       });
+      // كارت واتساب: الرقم اللي الأعضاء بيبعتوا عليه الكود + توكن الويب هوك
+      let st = {};
+      try { st = await fetch('/api/settings', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { st = {}; }
+      const stg = (st && st.settings) || {};
+      const wc = document.createElement('div');
+      wc.id = 'waCard';
+      wc.innerHTML = card('تأكيد التليفون على واتساب', 'الرقم اللي الكود بيتبعت عليه',
+        '<div class="hint">العضو بيشوف كود، وبيبعت الكود من واتساب رقمه على الرقم ده. لو الويب هوك متوصل، التليفون بيتوثّق لوحده؛ ولو مش متوصل، المسؤول بيوثّقه من شاشة الطلبات.</div>' +
+        '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">' +
+        '<input class="in" id="waNum" dir="ltr" placeholder="201xxxxxxxxx" value="' + esc(stg.wa_number || '') + '">' +
+        '<input class="in" id="waTok" dir="ltr" placeholder="توكن الويب هوك (اختياري)" value="' + esc(stg.wa_token || '') + '">' +
+        '<button class="btn" id="waSave">حفظ</button></div>' +
+        '<div class="hint" style="margin-top:6px">رابط الويب هوك: <code dir="ltr">/api/wa/inbound</code></div>');
+      page.appendChild(wc);
+      const ws = document.getElementById('waSave');
+      if (ws) ws.onclick = async function () {
+        const gv = function (id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+        const r = await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'set', patch: { wa_number: gv('waNum'), wa_token: gv('waTok') } }) }).then(function (x) { return x.json(); });
+        if (window.toast) window.toast(r && r.ok ? 'اتحفظ' : 'مش قادر', r && r.ok ? 'ok' : 'bad');
+      };
     }, 400);
   };
 
@@ -697,8 +717,10 @@
       const rows = pend.map(function (a) {
         return '<div class="v3"><div class="mhead"><b>' + esc(a.name) + '</b><span class="chip none">' + esc(a.sector || '') + ' · ' + esc(a.stage || '') + '</span></div>' +
           '<div class="mrow-s">اسم المستخدم: ' + esc(a.user) + (a.note ? ' · ' + esc(a.note) : '') + '</div>' +
+          '<div class="mrow-s">التليفون: ' + esc(a.phone || '—') + ' · ' + (a.phone_verified ? '✓ موثّق على واتساب' : 'لسه مش موثّق') + '</div>' +
           '<div class="row" style="gap:6px;margin-top:6px"><button class="btn" data-ok="' + esc(a.id) + '" style="flex:1">موافقة</button>' +
-          '<button class="btn ghost" data-no="' + esc(a.id) + '" style="flex:1">رفض</button></div></div>';
+          '<button class="btn ghost" data-no="' + esc(a.id) + '" style="flex:1">رفض</button></div>' +
+          (a.phone_verified ? '' : '<button class="btn ghost" data-vf="' + esc(a.id) + '" style="margin-top:6px">وثّق التليفون يدوي</button>') + '</div>';
       }).join('');
       const rr = resets.map(function (x) {
         return '<div class="v3"><div class="mhead"><b>' + esc(x.name || x.user) + '</b><span class="chip due">نسيت كلمة السر</span></div>' +
@@ -714,6 +736,7 @@
       el.querySelectorAll('[data-ok]').forEach(function (b) { b.onclick = function () { post({ op: 'approve', id: b.dataset.ok }); }; });
       el.querySelectorAll('[data-no]').forEach(function (b) { b.onclick = function () { post({ op: 'reject', id: b.dataset.no }); }; });
       el.querySelectorAll('[data-pd]').forEach(function (b) { b.onclick = function () { post({ op: 'passdone', id: b.dataset.pd }); }; });
+      el.querySelectorAll('[data-vf]').forEach(function (b) { b.onclick = function () { post({ op: 'verified', id: b.dataset.vf }); }; });
     };
     const schedule = function () { clearTimeout(timer); timer = setTimeout(function () { paint(false); }, 600); };
     const start = function () { paint(true); if (window.MutationObserver) new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true }); };
