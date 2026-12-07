@@ -279,6 +279,7 @@ async function buildArchive() {
   for (const k of kvNames) {
     if (SENSITIVE_KEY.test(k)) continue;
     if (k.startsWith('backup')) continue;
+    if (k === 'db_v1') continue;
     try {
       let raw = await kvGet(k);
       if (k === 'accounts') {
