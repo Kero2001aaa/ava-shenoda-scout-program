@@ -79,6 +79,10 @@
   }
   async function loadMe() {
     try { APP.me = await fetch('/api/me', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { APP.me = null; }
+    if (APP.me && APP.me.kind === 'public') {
+      var wWho = document.getElementById('who');
+      if (wWho) { wWho.textContent = 'زائر — قراءة فقط'; wWho.disabled = true; wWho.style.opacity = '.85'; }
+    }
     if (APP.me && APP.me.kind === 'account') {
       var pm = APP.me.perms || {};
       var anyPerm = Object.keys(pm).some(function (k) { return pm[k] === 'view' || pm[k] === 'edit'; });
