@@ -3558,17 +3558,23 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           const list = d.results || [];
           const bad = list.filter(function (x) { return x.status === 'fail' || x.status === 'error'; });
           const pend = list.filter(function (x) { return x.status === 'pending'; });
-          const chips = ['pass', 'fail', 'error', 'pending'].map(function (k) {
-            return '<span class="chip ' + COL[k] + '">' + AR[k] + ' ' + (c[k] || 0) + '</span>';
-          }).join(' ');
           const row = (x) => '<div class="v3"><div class="mhead"><b>#' + x.n + ' · ' + esc(x.t) + '</b>' +
             '<span class="chip ' + (COL[x.status] || 'none') + '">' + (AR[x.status] || x.status) + '</span></div>' +
             '<div class="mrow-s">' + esc(x.why || (x.got != null ? ('النتيجة: ' + x.got + (x.want != null ? ' · المتوقع: ' + x.want : '')) : '')) + '</div></div>';
-          const sec = (title, arr) => arr.length ? '<div class="sec-h" style="margin-top:10px"><span class="sec-n">' + title + '</span><span class="sec-c">' + arr.length + '</span></div>' + arr.map(row).join('') : '';
-          out.innerHTML = '<div class="row" style="gap:6px;flex-wrap:wrap">' + chips + '</div>' +
-            '<div class="hint">اتشغّل في ' + (d.ms || 0) + ' مللي · ' + (d.at || '').toString().slice(0, 16).replace('T', ' ') + '</div>' +
-            sec('فشل', bad) + sec('مش متاح', pend.slice(0, 40)) +
-            (pend.length > 40 ? '<div class="hint">و' + (pend.length - 40) + ' كمان مش متاحين</div>' : '');
+          const state = { f: (c.fail || c.error) ? 'fail' : (c.pending ? 'pending' : 'pass') };
+          const draw = function () {
+            const chips = ['fail', 'error', 'pending', 'pass'].map(function (k) {
+              return '<button class="chip ' + COL[k] + (state.f === k ? ' on' : '') + '" data-tf2="' + k + '">' + AR[k] + ' ' + (c[k] || 0) + '</button>';
+            }).join(' ');
+            const list2 = list.filter(function (x) { return x.status === state.f; });
+            out.innerHTML = '<div class="row" style="gap:6px;flex-wrap:wrap">' + chips + '</div>' +
+              '<div class="hint">اتشغّل في ' + (d.ms || 0) + ' مللي · ' + String(d.at || '').slice(0, 16).replace('T', ' ') + ' · اضغط على الحالة تشوف قواعدها</div>' +
+              (list2.length ? list2.map(row).join('') : '<div class="empty">مفيش قواعد في الحالة دي</div>');
+            out.querySelectorAll('[data-tf2]').forEach(function (b) {
+              b.onclick = function () { state.f = b.dataset.tf2; draw(); };
+            });
+          };
+          draw();
         } catch (e) {
           out.innerHTML = '<div class="empty">مش قادر أشغّل الاختبار.</div>';
         }
