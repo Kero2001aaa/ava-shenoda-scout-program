@@ -3055,6 +3055,25 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     };
   }
 
+  (window.REP_PARTS = window.REP_PARTS || {}).stats = function (root) {
+    root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>';
+    const g = (u) => fetch(u, { cache: 'no-store' }).then((r) => r.json()).catch(() => ({}));
+    Promise.all([g('/api/report'), g('/api/money'), g('/api/att'), g('/api/badges'), g('/api/pass')]).then((res) => {
+      const rep = res[0] || {}, mon = res[1] || {}, att = res[2] || {}, bad = res[3] || {}, pas = res[4] || {};
+      const tot = mon.totals || {};
+      const nums = (v) => Number(v || 0).toLocaleString('en-US');
+      const kv = (a, b) => '<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>' + a + '</span><b>' + b + '</b></div>';
+      const secs = (rep.sectors || []).slice(0, 8).map((s) => kv(s.sector || '—', nums(s.n) + ' فرد')).join('');
+      root.innerHTML =
+        '<div class="card tight" style="padding:10px"><div class="row between"><b>تقارير سريعة</b><button class="btn ghost sm" id="repPrint">طباعة</button></div><div class="hint" style="margin-top:6px">الأرقام من نفس مصادر الشاشات — بتتحدث مع كل فتح.</div></div>' +
+        '<div class="card"><div class="sec-h"><span class="sec-n">إحصائي</span></div>' + kv('إجمالي الأفراد', nums(rep.n || rep.base)) + kv('القطاعات', nums((rep.sectors || []).length)) + secs + '</div>' +
+        '<div class="card"><div class="sec-h"><span class="sec-n">مالي</span></div>' + kv('المطلوب', nums(tot.req) + ' جنيه') + kv('المدفوع', nums(tot.paid) + ' جنيه') + kv('الباقي', nums(tot.left_amt) + ' جنيه') + '</div>' +
+        '<div class="card"><div class="sec-h"><span class="sec-n">حضور</span></div>' + (((att.att || []).length) ? kv('سجلات الحضور', nums((att.att || []).length)) : '<div class="empty">مفيش سجلات حضور لحد الآن</div>') + '</div>' +
+        '<div class="card"><div class="sec-h"><span class="sec-n">شارات واجتياز</span></div>' + kv('شارات في الكتالوج', nums((bad.catalog || []).length)) + kv('منح شارات', nums((bad.badges || []).length)) + kv('اجتيازات مسجّلة', nums((pas.pass || []).length)) + '</div>';
+      const pb = root.querySelector('#repPrint');
+      if (pb) pb.onclick = () => { try { window.print(); } catch (e) {} };
+    });
+  };
   (window.REP_PARTS = window.REP_PARTS || {}).tpl = function (root) { root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>'; draw(root); };
 
   /* القوالب بقت تبويب جوه شاشة التقارير (خطوة ٧) */
@@ -3664,7 +3683,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 (function () {
   const S = (window.SCREENS = window.SCREENS || {});
   let RT = 'kashf';
-  const TABS = [['kashf', 'الكشوف'], ['tpl', 'القوالب'], ['data', 'تصدير واستيراد']];
+  const TABS = [['stats', 'تقارير سريعة'], ['kashf', 'الكشوف'], ['tpl', 'القوالب'], ['data', 'تصدير واستيراد']];
 
   S.reports = function (root) {
     const parts = window.REP_PARTS || {};
