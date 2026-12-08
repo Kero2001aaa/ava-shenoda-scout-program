@@ -736,7 +736,7 @@ var ROUTE_ACT = {
   "/api/store": "view", "/api/att": "view"
 };
 // مسارات الدخول نفسها: مبتتحسبش على البوابة (مفيش جلسة قبلها)
-var PUBLIC_API = ["/api/login", "/api/forgot", "/api/setup", "/api/signup", "/api/verify/status", "/api/logout", "/api/me", "/api/health", "/api/sectors-public", "/api/visit", "/api/wa/inbound"];
+var PUBLIC_API = ["/api/login", "/api/forgot", "/api/setup", "/api/signup", "/api/verify/status", "/api/logout", "/api/me", "/api/health", "/api/sectors-public", "/api/visit", "/api/wa/inbound", "/api/export/reference"];
 var permGate = /* @__PURE__ */ __name((sess, p, method) => {
   if (String(p).indexOf("/api/") !== 0) return null;
   if (PUBLIC_API.indexOf(p) >= 0) return null;
@@ -2778,7 +2778,7 @@ var index_default = {
     const u = new URL(req.url);
     const p = u.pathname;
     // التصدير الكامل وملفات CSV مش مفتوحين للقراءة العامة: محتاجين تسجيل دخول
-    if (p.startsWith("/api/export")) {
+    if (p.startsWith("/api/export") && p !== "/api/export/reference") {
       const sExp = await getSession(req, env);
       if (!sExp || sExp.kind === "public") return json({ error: "\u0645\u062d\u062a\u0627\u062c \u062a\u0633\u062c\u064a\u0644 \u062f\u062e\u0648\u0644" }, 401);
       if (!canSee(sExp, "export")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u062a\u0635\u062f\u064a\u0631 \u0645\u0634 \u0645\u0633\u0645\u0648\u062d \u0644\u062f\u0648\u0631\u0643" }, 403);
@@ -3275,7 +3275,7 @@ var index_default = {
     MIR.actor = String(sess && sess.name || "app");
     let ok = !!sess;
     // ===== البرنامج مفتوح للقراءة للكل: أي GET بيقرا، وأي كتابة لسه محتاجة تسجيل دخول =====
-    const PUB_BLOCK = /^\/api\/(export|accounts|archive|wa\/inbound|setup)/;
+    const PUB_BLOCK = /^\/api\/(export(?!\/reference)|accounts|archive|wa\/inbound|setup)/;
     const isPublicRead = !ok && req.method === "GET" && !PUB_BLOCK.test(p) && p !== "/data/real.json";
     if (isPublicRead) {
       sess = {
