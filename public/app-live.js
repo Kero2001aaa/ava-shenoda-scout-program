@@ -2428,9 +2428,10 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         '<div class="hint" style="margin-top:8px">دوس على الحقل يتحط في آخر النص، والبرنامج بيبدّله ببيانات كل فرد.</div>') +
       C('معاينة أول ٣', '<div id="gprev"></div>', 'معاينة') +
       C('روابط واتساب جاهزة', (() => {
-        const withPh = list.filter((m) => waPhone(m.ph || m.phone1 || m.p1 || ''));
+        const L2 = apply();
+        const withPh = L2.filter((m) => waPhone(m.ph || m.phone1 || m.p1 || ''));
         const rowsL = withPh.slice(0, 50).map((m) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(m.name) + ' · ' + esc(m.s) + '</span><a class="chip paid" href="' + esc(waLink(m, G.text)) + '" target="_blank" rel="noopener">افتح واتساب</a></div>').join('');
-        return row('عندهم تليفون', n(withPh.length) + ' من ' + n(list.length)) + row('من غير تليفون', n(list.length - withPh.length)) +
+        return row('عندهم تليفون', n(withPh.length) + ' من ' + n(L2.length)) + row('من غير تليفون', n(L2.length - withPh.length)) +
           (rowsL || '<div class="empty">مفيش مستلمين بتليفون في الفلتر ده</div>') +
           (withPh.length > 50 ? '<div class="hint" style="margin-top:6px">أول ٥٠ بس معروضين — ضيّق الفلتر عشان تشوف الباقي</div>' : '') +
           '<div class="hint" style="margin-top:6px">الرابط بيفتح واتساب برقم الفرد ونص الرسالة بعد ما اسمه يتحط — الإرسال بإيدك.</div>';
