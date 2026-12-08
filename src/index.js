@@ -2294,14 +2294,44 @@ async function docRoute(p, req, env, sess, u) {
     });
     alarms.push({ code: "custody_old", go: "store", title: "عهدة قديمة لسه ما رجعتش", count: oldCustody.length, days,
       hint: "عهد مفتوحة أقدم من " + days + " يوم — القاعدة «custody_days»" });
-    const unavailable = [
-      { code: "pay_no_cash", title: "دفعة مسجلة من غير قيد في الخزنة", why: "الربط بين الدفعة وحركة الخزنة (payment_id) مكانه في الجدول القديم، والحركات اللي في النظام الجديد مش مربوطة بدفعة برقم. مش بنطلع صفر عشان ميبقاش طمنة غلط." },
-      { code: "cash_mismatch", title: "حركات الخزنة المربوطة مش مساوية للدفعات", why: "نفس السبب — مفيش رقم دفعة على حركة الخزنة، فالمقارنة مش ممكنة دلوقتي." },
-      { code: "voided_with_cash", title: "دفعة ملغية ولسه ليها قيد خزنة", why: "نفس السبب — الإلغاء والقيد مش مربوطين برقم في النظام الجديد." }
-    ];
+    let unavailable = [];
+    let cashSrc = "d1";
+    try {
+      const q1 = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_payment r WHERE r.voided = 0 AND NOT EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)").first();
+      const q3 = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_payment r WHERE r.voided = 1 AND EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)").first();
+      const qp = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS s FROM rel_payment WHERE voided = 0").first();
+      const qc = await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END),0) AS s FROM rel_cash WHERE payment_id IS NOT NULL").first();
+      const nNoCash = q1 ? Number(q1.n || 0) : 0;
+      const nVoidCash = q3 ? Number(q3.n || 0) : 0;
+      const sumP = qp ? Number(qp.s || 0) : 0;
+      const sumC = qc ? Number(qc.s || 0) : 0;
+      const diff = Math.round((sumP - sumC) * 100) / 100;
+      alarms.push({ code: "pay_no_cash", go: "money", title: "دفعة مسجلة من غير قيد في الخزنة", count: nNoCash,
+        hint: "كل دفعة سارية لازم يكون لها حركة في الخزنة — اللي من غير حركة بيبان هنا" });
+      alarms.push({ code: "cash_mismatch", go: "cash", title: "حركات الخزنة المربوطة مش مساوية للدفعات", count: diff === 0 ? 0 : 1,
+        sum_payments: sumP, sum_cash: sumC, diff, hint: "الفرق بين مجموع الدفعات السارية ومجموع الحركات المربوطة بيها" });
+      alarms.push({ code: "voided_with_cash", go: "money", title: "دفعة ملغية ولسه ليها قيد خزنة", count: nVoidCash,
+        hint: "الدفعة اتلغت والقيد لسه موجود — لازم يتشال أو يتعاد" });
+    } catch (e) {
+      cashSrc = "unavailable";
+      unavailable = [
+        { code: "pay_no_cash", title: "دفعة مسجلة من غير قيد في الخزنة", why: "قاعدة بيانات الدفعات مش متاحة من المسار ده دلوقتي، فالفحص مش ممكن." },
+        { code: "cash_mismatch", title: "حركات الخزنة المربوطة مش مساوية للدفعات", why: "نفس السبب — من غير بيانات الدفعات مفيش مقارنة." },
+        { code: "voided_with_cash", title: "دفعة ملغية ولسه ليها قيد خزنة", why: "نفس السبب — الإلغاء والقيد مش متاحين للمقارنة." }
+      ];
+    }
+    let legacyCash = 0;
+    try {
+      const rawC3 = await env.SCOUT_KV.get("cash");
+      const books3 = rawC3 ? JSON.parse(rawC3) : [];
+      (books3 || []).forEach((b) => (b.entries || []).forEach((e) => { if (!e.receipt) legacyCash++; }));
+    } catch (e) {
+    }
     const badN = alarms.filter((x) => x.count > 0).length;
-    return json({ ok: badN === 0, count: badN, alarms, unavailable, rules: { custody_days: days },
-      checked_at: (new Date()).toISOString(), src: "kv-doc", note: "الأرقام دي محسوبة من المستند الجديد. في " + unavailable.length + " فحوص مش ممكنة دلوقتي ومكتوب سببها في unavailable." });
+    return json({ ok: badN === 0, count: badN, alarms, unavailable, cash_src: cashSrc, legacy_cash_no_receipt: legacyCash, rules: { custody_days: days },
+      checked_at: (new Date()).toISOString(), src: "kv-doc", note: unavailable.length
+        ? "في " + unavailable.length + " فحوص مش ممكنة دلوقتي ومكتوب سببها في unavailable."
+        : "كل الفحوص اتحسبت: الأربعة الأساسية وثلاثة فحوص الخزنة." });
   }
   if (p === "/api/search") {
     const doc = await docLoad(env);
