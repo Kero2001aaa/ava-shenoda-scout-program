@@ -709,6 +709,207 @@ var permGate = /* @__PURE__ */ __name((sess, p, method) => {
   if (canWrite(sess, act)) return null;
   return json({ error: "ممنوع — التعديل محتاج صلاحية تعديل على «" + act + "»", need: act, code: 403 }, 403);
 }, "permGate");
+
+// ===== فئات الأسعار والاشتراك السنوي: كيان لوحده، بيتخزن في مفتاح جديد، ومابيكتبش فوق أي قيمة موجودة =====
+// الفئة: اسمها وسعرها في كل سنة. الفرد مربوط بفئة بحقل fee_cat_id (بيتضاف على سجله وقت الربط).
+// دفعات الاشتراك بتتخزن لوحدها تماماً عن دفعات المعسكر: مفيش كتابة في rel_payment ولا في الخزنة.
+var FEES_KEY = "fees_v1";
+var feesLoad = /* @__PURE__ */ __name(async (env) => {
+  let f = null;
+  try {
+    const raw = await env.SCOUT_KV.get(FEES_KEY);
+    f = raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    f = null;
+  }
+  if (!f || typeof f !== "object") f = {};
+  if (!Array.isArray(f.cats)) f.cats = [];
+  if (!Array.isArray(f.prices)) f.prices = [];
+  if (!Array.isArray(f.pays)) f.pays = [];
+  return f;
+}, "feesLoad");
+var feesSave = /* @__PURE__ */ __name(async (env, f) => {
+  await env.SCOUT_KV.put(FEES_KEY, JSON.stringify(f));
+}, "feesSave");
+var feesRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
+  const f = await feesLoad(env);
+  const doc = await docLoad(env);
+  const members = Array.isArray(doc.members) ? doc.members : [];
+  const catById = (id) => f.cats.find((c) => Number(c.id) === Number(id)) || null;
+  const priceOf = (catId, year) => {
+    const r = f.prices.find((x) => Number(x.cat_id) === Number(catId) && String(x.year) === String(year));
+    return r ? Number(r.price) : null;
+  };
+  const keyOf = (m) => String(m && m.k ? m.k : m ? "m" + m.id : "");
+  const paysOf = (key, year) => f.pays.filter((x) => !x.voided && String(x.key) === String(key) && String(x.year) === String(year)).reduce((a, x) => a + Number(x.amount || 0), 0);
+  if (req.method === "GET") {
+    const years = Array.from(new Set(f.prices.map((x) => String(x.year)))).sort();
+    const qYear = String(u.searchParams.get("year") || (years.length ? years[years.length - 1] : ""));
+    const counts = {};
+    let noCat = 0, noPrice = 0;
+    members.forEach((m) => {
+      const c = catById(m.fee_cat_id);
+      if (!c) {
+        noCat++;
+        return;
+      }
+      if (priceOf(c.id, qYear) == null) {
+        noPrice++;
+        return;
+      }
+      counts[Number(c.id)] = (counts[Number(c.id)] || 0) + 1;
+    });
+    const cats = f.cats.slice().sort((a, b) => Number(a.sort || 0) - Number(b.sort || 0) || Number(a.id) - Number(b.id)).map((c) => ({
+      id: Number(c.id),
+      name: c.name,
+      active: c.active !== false,
+      price: priceOf(c.id, qYear),
+      members: counts[Number(c.id)] || 0
+    }));
+    const out = { year: qYear, years, cats, no_cat: noCat, no_price: noPrice, members: members.length, price_set: f.prices.length > 0, src: "kv-fees" };
+    if (u.searchParams.get("summary") === "1") {
+      const latest = years.length ? years[years.length - 1] : "";
+      let feeMembers = 0, feeTotal = 0;
+      members.forEach((m) => {
+        const c = catById(m.fee_cat_id);
+        if (!c || c.active === false) return;
+        const pr = priceOf(c.id, latest);
+        if (pr == null) return;
+        feeMembers++;
+        feeTotal += pr;
+      });
+      let feePaid = 0;
+      f.pays.forEach((x) => {
+        if (!x.voided && String(x.year) === String(latest)) feePaid += Number(x.amount || 0);
+      });
+      out.summary = {
+        fee_year: latest,
+        fee_members: feeMembers,
+        fee_total: feeMembers ? feeTotal : null,
+        fee_paid: feePaid,
+        fee_left: feeMembers ? Math.max(feeTotal - feePaid, 0) : null,
+        fee_missing: members.length - feeMembers,
+        active: feeMembers ? "fee" : "camp",
+        price_set: f.prices.length > 0
+      };
+    }
+    const mId = Number(u.searchParams.get("member") || 0);
+    if (mId) {
+      const m = members.find((x) => Number(x.id) === mId);
+      if (m) {
+        const c = catById(m.fee_cat_id);
+        const pr = c ? priceOf(c.id, qYear) : null;
+        const pd = paysOf(keyOf(m), qYear);
+        out.member = {
+          id: m.id, cat: c ? c.name : null, cat_active: c ? c.active !== false : false,
+          price: pr, paid: pd, left: pr == null ? null : Math.max(pr - pd, 0),
+          has_fee: !!(c && pr != null), price_set: pr != null, year: qYear
+        };
+      }
+    }
+    return json(out);
+  }
+  const b = await req.json().catch(() => ({}));
+  const op = String(b.op || "");
+  const who = String(sess.name || "النظام").slice(0, 40);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  if (op === "add") {
+    const name = String(b.name || "").trim().slice(0, 40);
+    if (!name) return bad("اكتب اسم الفئة");
+    if (f.cats.some((c) => String(c.name) === name)) return bad("فيه فئة بنفس الاسم");
+    const id = Date.now() % 1e7;
+    f.cats.push({ id, name, active: true, sort: f.cats.length + 1, created_at: now });
+    await feesSave(env, f);
+    await logEdit(env, { who, what: "إضافة فئة سعر", target: name, field: "الفئة", before: "", after: name });
+    return json({ ok: true, id });
+  }
+  const id = Number(b.id || 0);
+  const cat = id ? catById(id) : null;
+  if (op !== "add" && op !== "assign" && op !== "pay" && op !== "void" && !cat) return bad("الفئة مش موجودة", 404);
+  if (op === "rename") {
+    const name = String(b.name || "").trim().slice(0, 40);
+    if (!name) return bad("اكتب اسم الفئة");
+    if (f.cats.some((c) => Number(c.id) !== id && String(c.name) === name)) return bad("فيه فئة بنفس الاسم");
+    const before = String(cat.name);
+    cat.name = name;
+    await feesSave(env, f);
+    await logEdit(env, { who, what: "تعديل اسم فئة سعر", target: name, field: "الاسم", before, after: name });
+    return json({ ok: true, id });
+  }
+  if (op === "price") {
+    const year = String(b.year || "").slice(0, 10).trim();
+    const price = Number(b.price);
+    if (!year) return bad("اكتب السنة");
+    if (!(price >= 0)) return bad("السعر لازم صفر أو أكتر");
+    const row = f.prices.find((x) => Number(x.cat_id) === id && String(x.year) === year);
+    const before = row ? String(row.price) : "";
+    if (row) row.price = price;
+    else f.prices.push({ cat_id: id, year, price, ts: now, who });
+    await feesSave(env, f);
+    await logEdit(env, { who, what: "سعر فئة", target: cat.name, field: "سعر " + year, before, after: String(price) });
+    return json({ ok: true, id, year, price });
+  }
+  if (op === "toggle") {
+    const before = cat.active === false ? "موقوفة" : "شغالة";
+    cat.active = cat.active === false;
+    await feesSave(env, f);
+    await logEdit(env, { who, what: "تغيير حالة فئة سعر", target: cat.name, field: "الحالة", before, after: cat.active ? "شغالة" : "موقوفة" });
+    return json({ ok: true, id, active: cat.active });
+  }
+  if (op === "assign") {
+    const catId = Number(b.cat_id || 0);
+    const catRow = catId ? catById(catId) : null;
+    if (catId && !catRow) return bad("الفئة مش موجودة", 404);
+    const keys = Array.isArray(b.keys) ? b.keys.slice(0, 200) : b.key ? [b.key] : [];
+    const ids = Array.isArray(b.ids) ? b.ids.slice(0, 200) : b.id ? [Number(b.id)] : [];
+    if (!keys.length && !ids.length) return bad("محتاج تحدد فرد واحد على الأقل");
+    const sc = scopeSectorOf(sess);
+    const hits = members.filter((m) => ids.indexOf(Number(m.id)) >= 0 || keys.indexOf(String(m.k)) >= 0);
+    if (!hits.length) return bad("الفرد مش موجود", 404);
+    if (sc && hits.some((m) => String(m.sector || "") !== sc)) return bad("ممنوع — فيه أفراد بره قطاعك", 403);
+    let n = 0;
+    hits.forEach((m) => {
+      const before = m.fee_cat_id == null || m.fee_cat_id === "" ? "" : String(m.fee_cat_id);
+      const after = catId ? String(catId) : "";
+      if (before === after) return;
+      m.fee_cat_id = catId ? catId : null;
+      docLog(doc, { at: now, actor: who, kind: "edit", memberId: m.id, member: m.name, field: "فئة السعر", before, after: catRow ? String(catRow.name) : "بدون", note: "ربط فئة سعر" });
+      n++;
+    });
+    if (n) await docSave(env, doc);
+    await logEdit(env, { who, what: "ربط فئة سعر", target: catRow ? catRow.name : "بدون فئة", field: "الفئة", before: "", after: String(n) + " فرد" });
+    return json({ ok: true, updated: n });
+  }
+  if (op === "pay") {
+    const amount = Number(b.amount || 0);
+    const year = String(b.year || "").slice(0, 10).trim();
+    const m = members.find((x) => (b.key && String(x.k) === String(b.key)) || (b.member && Number(x.id) === Number(b.member)));
+    if (!m) return bad("الفرد مش موجود", 404);
+    if (!(amount > 0)) return bad("المبلغ لازم أكبر من صفر");
+    if (!year) return bad("محتاج السنة");
+    const sc = scopeSectorOf(sess);
+    if (sc && String(m.sector || "") !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);
+    const c = catById(m.fee_cat_id);
+    f.pays.push({ id: Date.now(), key: keyOf(m), member_id: m.id, cat_id: c ? Number(c.id) : null, year, amount, ts: now, who, voided: false, note: String(b.note || "").slice(0, 120) });
+    await feesSave(env, f);
+    await logEdit(env, { who, what: "دفعة اشتراك سنوي", target: m.name || keyOf(m), field: "الاشتراك " + year, before: "", after: String(amount) });
+    const pr = c ? priceOf(c.id, year) : null;
+    return json({ ok: true, paid: paysOf(keyOf(m), year), required: pr, left: pr == null ? null : Math.max(pr - paysOf(keyOf(m), year), 0) });
+  }
+  if (op === "void") {
+    const payId = Number(b.pay || 0);
+    const row = f.pays.find((x) => Number(x.id) === payId);
+    if (!row) return bad("الدفعة مش موجودة", 404);
+    if (row.voided) return bad("الدفعة ملغية خلاص");
+    row.voided = true;
+    row.void_who = who;
+    row.void_ts = now;
+    await feesSave(env, f);
+    await logEdit(env, { who, what: "إلغاء دفعة اشتراك", target: String(row.key), field: "الاشتراك " + String(row.year), before: String(row.amount), after: "ملغية" });
+    return json({ ok: true, id: payId });
+  }
+  return bad("عملية غير معروفة");
+}, "feesRoute");
 // ===== سلم المراحل الثابت (مصدر واحد للقوايم) =====
 var STAGE_BY_SECTOR = {
   "براعم": ["ثالثة ابتدائي", "رابعة ابتدائي"],
@@ -2895,9 +3096,6 @@ var index_default = {
       }
       return new Response(publicMapHtml({ nodes: nodesP, edges: edgesP, chains: chainsP }), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     }
-    if (p === "/api/fees") {
-      return json({ error: "الرسوم مكانها القديم (جداول lk_fee_cat و lk_fee_price) ومكنتش جزء من النسخة اللي اتنقلت، والفرد في النظام الجديد مش مربوط بفئة رسم. مش بنعرض أرقام فاضية شكلها حقيقية. لو عندك فئات الرسوم وأسعارها، تتبني من الأول.", code: "no_fee_data" }, 503);
-    }
     if (p === "/api/positions") {
       return json({ error: "المناصب مكانها القديم (جدول rel_position) ومكنتش متحفظة في النسخة اللي اتنقلت، فمفيش ولا منصب في النظام الجديد. مش بنعرض شاشة فاضية عشان متبقاش شكلها بيانات حقيقية — لو عندك قايمة المناصب في شيت أو صورة، تتبني من الأول.", code: "no_position_data" }, 503);
     }
@@ -2961,6 +3159,10 @@ var index_default = {
     {
       const gateRes = permGate(sess, p, req.method);
       if (gateRes) return gateRes;
+    }
+    if (p === "/api/fees") {
+      const feeRes = await feesRoute(p, req, env, sess, u);
+      if (feeRes) return feeRes;
     }
     {
       const docRes = await docRoute(p, req, env, sess, u);
