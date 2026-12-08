@@ -508,14 +508,23 @@ var getSession = /* @__PURE__ */ __name(async (req, env) => {
   const st = await kvJson(env, "settings", {});
   const role = (st.roles || []).find((r) => r.id === acc.roleId) || { name: "\u0628\u062F\u0648\u0646 \u062F\u0648\u0631", perms: {} };
   const byName = (st.perms || {})[role.name] || {};
-  return { kind: "account", uid: acc.id, name: acc.name, user: acc.user, role: role.name, roleId: acc.roleId || "", sector: acc.sector || "", perms: Object.assign({}, byName, role.perms || {}, acc.perms || {}) };
+  let eff = Object.assign({}, byName, role.perms || {}, acc.perms || {});
+  const exs = Array.isArray(st.exceptions) ? st.exceptions : [];
+  const ex = exs.find((x) => !!x && (x.key === "account:" + acc.id || (acc.memberKey && x.key === "person:" + acc.memberKey) || (x.user && x.user === acc.user) || (x.name && (x.name === acc.name || x.name === acc.user))));
+  if (ex && ex.perms) eff = Object.assign(eff, ex.perms);
+  return { kind: "account", uid: acc.id, name: acc.name, user: acc.user, role: role.name, roleId: acc.roleId || "", sector: acc.sector || "", perms: eff };
 }, "getSession");
 // ===== Layer 10: نطاق قائد القطاع — السياق بيتقفل على قطاعه على السيرفر =====
+var NO_SCOPE_SECTOR = "__no_sector__";
 var scopeSectorOf = /* @__PURE__ */ __name((sess) => {
   if (!sess || sess.kind !== "account") return "";
+  const sec = String(sess.sector || "").trim();
+  if (sec) return sec;
+  // حساب من غير قطاع: يفضل مفتوح بس لو دوره مش دور قيادة (قائد قطاع/مجموعة/مرحلة).
+  // دور قيادة من غير قطاع بيتقفل على صفر صفوف، عشان مايشوفش كل القطاعات بالغلط.
   const r = String(sess.role || "");
-  const isSectorLeader = r.indexOf("قائد قطاع") >= 0;
-  return isSectorLeader && sess.sector ? String(sess.sector) : "";
+  if (r.indexOf("قائد") >= 0) return NO_SCOPE_SECTOR;
+  return "";
 }, "scopeSectorOf");
 var lv = /* @__PURE__ */ __name((sess, act) => {
   if (!sess) return "none";
@@ -525,8 +534,31 @@ var lv = /* @__PURE__ */ __name((sess, act) => {
 // وضع المستخدم الواحد: التطبيق لكرو لوحده، فكل حساب داخل بيشوف ويعمل كل حاجة.
 // ده مقصود ومش بيحذف شاشات؛ لو رجع متعدد المستخدمين يرجع السطر القديم:
 // lv(sess, act) === "view" || lv(sess, act) === "edit"
-var canSee = /* @__PURE__ */ __name((sess, act) => !!sess, "canSee");
-var canWrite = /* @__PURE__ */ __name((sess, act) => !!sess, "canWrite");
+// الصلاحيات بتتفرض على السيرفر: none ممنوع، view قراءة، edit تعديل كامل.
+// جلسة الزائر (قراءة عامة) بتفضل بتقرا زي ما هي بالظبط، ومبتكتبش.
+var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts"];
+var canSee = /* @__PURE__ */ __name((sess, act) => {
+  if (!sess) return false;
+  if (sess.kind === "public") return true;
+  const a0 = KNOWN_ACTS.indexOf(act) >= 0 ? act : "view";
+  const l0 = lv(sess, a0);
+  return l0 === "view" || l0 === "edit";
+}, "canSee");
+var canWrite = /* @__PURE__ */ __name((sess, act) => {
+  if (!sess) return false;
+  if (sess.kind === "public") return false;
+  const a0 = KNOWN_ACTS.indexOf(act) >= 0 ? act : "view";
+  return lv(sess, a0) === "edit";
+}, "canWrite");
+// فحص على مستوى الحقل: التليفونات والرقم القومي محتاجين nid، الصحة محتاجة health، والفلوس محتاجة paid.
+var maskMember = /* @__PURE__ */ __name((sess, o) => {
+  if (!o) return o;
+  const c = Object.assign({}, o);
+  if (!canSee(sess, "nid")) { delete c.phone1; delete c.phone2; delete c.phone3; delete c.nid; delete c.ph; }
+  if (!canSee(sess, "health")) { delete c.health; delete c.h; }
+  if (!canSee(sess, "paid")) { delete c.paid; delete c.req; delete c.left_amt; delete c.sheet_paid; delete c.pd; delete c.lf; delete c.rq; }
+  return c;
+}, "maskMember");
 var actFor = /* @__PURE__ */ __name((p, method, sess) => {
   const isW = method !== "GET";
   let act = "view", writeNeedsEdit = isW;
@@ -1490,6 +1522,9 @@ async function docRoute(p, req, env, sess, u) {
     await logEdit(env, { who, what: op === "del" ? "حذف حركة خزنة" : op === "addbook" ? "إضافة خزنة" : "حركة خزنة", target: String(b.id || b.name || ""), field: "cash", before: "", after: String(b.amount || "") });
     return json({ ok: true, books, src: "kv-doc" });
   }
+  if (p.startsWith("/api/export") && !canSee(sess, "export")) {
+    return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062d\u064a\u0629 \u00abexport\u00bb", need: "export", code: 403 }, 403);
+  }
   if (p === "/api/export/full") {
     const doc = await docLoad(env);
     const names = [];
@@ -1547,6 +1582,17 @@ async function docRoute(p, req, env, sess, u) {
   const money = canSee(sess, "money");
   const sc = scopeSectorOf(sess);
   const scoped = (list) => (sc ? list.filter((m) => m.sector === sc) : list);
+  // بوابة الصلاحيات لمسارات المستند: الشاشات دي بتتنفذ قبل بوابة المسارات القديمة،
+  // فبتقفل هنا بنفس القاعدة: none ممنوع، view قراءة، edit تعديل.
+  const moneyRead = () => canSee(sess, "money") || canSee(sess, "paid");
+  const denyP = (act) => json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062d\u064a\u0629 \u00ab" + act + "\u00bb", need: act, code: 403 }, 403);
+  if ((p === "/api/card" || p === "/api/member") && !canSee(sess, "edit")) return denyP("edit");
+  if (req.method !== "GET") {
+    if ((p === "/api/member/edit" || p === "/api/att" || p === "/api/store" || p === "/api/structure" || p === "/api/years/plan") && !canWrite(sess, "edit")) return denyP("edit");
+    if (p === "/api/pay" && !canWrite(sess, "money")) return denyP("money");
+  } else if ((p === "/api/pays" || p === "/api/campfin" || p === "/api/money") && !moneyRead()) {
+    return denyP("paid");
+  }
   if (p === "/api/data") {
     const doc = await docLoad(env);
     let rows = scoped(doc.members).map((m) => docRowOut(m, doc));
@@ -1580,7 +1626,12 @@ async function docRoute(p, req, env, sess, u) {
     let list = scoped(doc.members);
     if (sec) list = list.filter((m) => m.sector === sec);
     if (q) list = list.filter((m) => (m.name || "").indexOf(q) >= 0 || String(m.phone1 || "").indexOf(q) >= 0);
-    const rows = list.slice(off, off + lim).map((m) => docMemberOut(m, doc));
+    const showHealth = !!(sess && sess.kind !== "public" && canSee(sess, "health"));
+    const rows = list.slice(off, off + lim).map((m) => {
+      const o = maskMember(sess, docMemberOut(m, doc));
+      if (showHealth) o.h = m.health || "";
+      return o;
+    });
     return json({ total: list.length, rows, src: "kv-doc" });
   }
   if (p === "/api/member/edit" && req.method === "POST") {
@@ -1616,7 +1667,11 @@ async function docRoute(p, req, env, sess, u) {
     idsE = idsE.map(Number).filter(Boolean);
     if (!idsE.length) return bad("محتاج تحدد فرد واحد على الأقل");
     if (idsE.length > 200) return bad("التعديل الجماعي أقصى ٢٠٠ فرد");
-    const whoE = String(sess.name || "الادمن").slice(0, 40);
+
+    if (sc) {
+      const outSec = idsE.filter((id) => { const mm0 = doc.members.find((x) => x.id === id); return !mm0 || mm0.sector !== sc; });
+      if (outSec.length) return json({ error: "ممنوع — فيه أفراد بره قطاعك", code: 403 }, 403);
+    }    const whoE = String(sess.name || "الادمن").slice(0, 40);
     const nowE = (/* @__PURE__ */ new Date()).toISOString();
     const outE = { ok: true, updated: 0, scanned: 0, changed: [], src: "kv-doc" };
     for (const id of idsE) {
@@ -1645,7 +1700,7 @@ async function docRoute(p, req, env, sess, u) {
     const doc = await docLoad(env);
     if (!Array.isArray(doc.att)) doc.att = [];
     if (!Array.isArray(doc.meetings)) doc.meetings = [];
-    const attOut = () => doc.att.slice().sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")) || (b.id - a.id)).map((a) => ({ id: a.id, key: a.key, event: a.event || "اجتماع", ts: a.ts || "", who: a.by || "", status: a.status || "present", member: a.member || "" }));
+    const attOut = () => doc.att.slice().filter((a) => !sc || String(a.key || "").split("|")[0] === sc).sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")) || (b.id - a.id)).map((a) => ({ id: a.id, key: a.key, event: a.event || "اجتماع", ts: a.ts || "", who: a.by || "", status: a.status || "present", member: a.member || "" }));
     if (req.method === "GET") return json({ att: attOut(), src: "kv-doc" });
     const b = await req.json().catch(() => ({}));
     const whoA = String(sess.name || "النظام").slice(0, 40);
@@ -1660,7 +1715,9 @@ async function docRoute(p, req, env, sess, u) {
     };
     if (opA === "mark") {
       const keysA = Array.isArray(b.keys) ? b.keys.slice(0, 3000) : [];
-      const ev = String(b.event || "اجتماع").slice(0, 60);
+
+      const keysOut = keysA.filter((kk) => sc && String(kk).split("|")[0] !== sc);
+      if (keysOut.length) return bad("ممنوع — فيه أفراد بره قطاعك", 403);      const ev = String(b.event || "اجتماع").slice(0, 60);
       const date = String(b.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)).slice(0, 20);
       const mk = meetFor(ev, date);
       const unresolved = [];
@@ -1802,7 +1859,7 @@ async function docRoute(p, req, env, sess, u) {
     const out = { q, members: [], pays: [], camps: [], custody: [], total: 0, scope: sc, src: "kv-doc" };
     if (q.length >= 2) {
       out.members = scoped(doc.members).filter((m) => (m.name || "").indexOf(q) >= 0 || String(m.roster_no) === q || String(m.phone1 || "").indexOf(q) >= 0)
-        .slice(0, 25).map((m) => Object.assign(docMemberOut(m, doc), { name: m.name, sector: m.sector, stage: m.stage, phone1: m.phone1 }));
+        .slice(0, 25).map((m) => maskMember(sess, Object.assign(docMemberOut(m, doc), { name: m.name, sector: m.sector, stage: m.stage, phone1: m.phone1 })));
       out.pays = (doc.payments || []).filter((x) => !x.voided && ((x.receipt || "").indexOf(q) >= 0 || (x.name || "").indexOf(q) >= 0))
         .slice(-15).reverse().filter((x) => !sc || x.sector === sc)
         .map((x) => ({ id: x.id, receipt: x.receipt, amount: x.amount, ts: x.ts, member_id: x.memberId, name: x.name, sector: x.sector }));
@@ -1812,7 +1869,7 @@ async function docRoute(p, req, env, sess, u) {
       out.custody = moves.filter((c) => (c.item_name || c.item || "").indexOf(q) >= 0 || (c.member || c.who || "").indexOf(q) >= 0)
         .slice(-10).reverse().filter((c) => !sc || !c.sector || c.sector === sc)
         .map((c) => ({ id: c.id, item: c.item_name || c.item || "", qty: c.qty, direction: c.direction || c.state || "", ts: c.ts, name: c.member || c.who || "", sector: c.sector || "" }));
-      out.total = out.members.length + out.pays.length + out.camps.length + out.custody.length;
+      if (!(canSee(sess, "money") || canSee(sess, "paid"))) { out.pays = []; out.total = out.members.length + out.camps.length + out.custody.length; }      out.total = out.members.length + out.pays.length + out.camps.length + out.custody.length;
     }
     return json(out);
   }
@@ -1839,7 +1896,7 @@ async function docRoute(p, req, env, sess, u) {
     const myLog = (doc.changes || []).filter((c) => c.memberId === m.id).slice(-10).reverse()
       .map((c) => ({ ts: c.at, who: c.actor, what: c.note || c.kind || "", field: c.field || "", before: c.before || "", after: c.after == null ? "" : String(c.after) }));
     const pd = docPaid(m, doc);
-    const member = Object.assign({}, m, { num: m.roster_no, paid: pd, left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid });
+    const member = maskMember(sess, Object.assign({}, m, { num: m.roster_no, paid: pd, left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid }));
     const out = {
       member,
       money: { paid: pd, req: Number(m.req || 0), left: docLeft(m, doc), sheet_paid: Number(m.sheet_paid || 0), pay_sum: paySum, mode: "kv-doc", diff: pd - Number(m.sheet_paid || 0) },
@@ -1847,7 +1904,7 @@ async function docRoute(p, req, env, sess, u) {
       att: myAtt.length ? { total: myAtt.length, present: myAtt.filter((a) => a.status === "present").length } : null,
       audit: myLog, at: doc.updated_at, cached: false, src: "kv-doc"
     };
-    if (!paid) delete out.money;
+    if (!paid) { delete out.money; out.pays = []; out.paySum = 0; }
     return json(out);
   }
   if (p === "/api/campfin") {
@@ -1971,7 +2028,8 @@ async function docRoute(p, req, env, sess, u) {
       if (!(q > 0) || q > Number(it.qty || 0)) return bad("كمية غير صحيحة", 400);
       let mm = null;
       if (bS.key) mm = doc.members.find((x) => x.k === String(bS.key));
-      else if (bS.who) mm = doc.members.find((x) => x.name === String(bS.who));
+
+      if (bS.key && sc && String(bS.key).split("|")[0] !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);      else if (bS.who) mm = doc.members.find((x) => x.name === String(bS.who));
       it.qty = Number(it.qty || 0) - q;
       moves.push({ id: nextId(), itemId: it.id, name: it.name, qty: q, memberId: mm ? mm.id : null, member: mm ? mm.name : String(bS.who || ""),
         sector: mm ? mm.sector : "", activity: String(bS.activity || "").slice(0, 60), note: String(bS.note || "").slice(0, 120),
@@ -2033,7 +2091,7 @@ async function docRoute(p, req, env, sess, u) {
       for (const a of list) { if (String(a.status) !== "present") run++; else break; }
       if (run > 0) streaks.push({ key: k, run, last: list[0] ? list[0].ts : "" });
     });
-    const flagged = streaks.filter((x) => x.run >= limit).slice(0, 40).map((x) => {
+    const flagged = streaks.filter((x) => x.run >= limit && (!sc || String(x.key || "").split("|")[0] === sc)).slice(0, 40).map((x) => {
       const mF = doc.members.find((y) => y.k === x.key) || {};
       return { member_id: mF.id || 0, key: x.key, run: x.run, last: x.last, name: mF.name || "", sector: mF.sector || "",
         roster_no: mF.roster_no || 0, contacted: contacts[mF.id] || "" };
@@ -2119,7 +2177,8 @@ async function docRoute(p, req, env, sess, u) {
     const doc = await docLoad(env);
     const m = doc.members.find((x) => x.id === id);
     if (!m) return bad("العضو مش موجود", 404);
-    const slot = !(m.p1 > 0) ? 1 : !(m.p2 > 0) ? 2 : !(m.p3 > 0) ? 3 : 0;
+
+    if (sc && m.sector !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);    const slot = !(m.p1 > 0) ? 1 : !(m.p2 > 0) ? 2 : !(m.p3 > 0) ? 3 : 0;
     if (!slot) return bad("التلاتة أقساط مليانين — محتاج مبلغ زيادة");
     const now = (/* @__PURE__ */ new Date());
     const dateStr = String(now.getDate()).padStart(2, "0") + "/" + String(now.getMonth() + 1).padStart(2, "0") + "/" + now.getFullYear();
@@ -2207,7 +2266,7 @@ var index_default = {
     if (p.startsWith("/api/export")) {
       const sExp = await getSession(req, env);
       if (!sExp || sExp.kind === "public") return json({ error: "\u0645\u062d\u062a\u0627\u062c \u062a\u0633\u062c\u064a\u0644 \u062f\u062e\u0648\u0644" }, 401);
-      if ((sExp.perms || {}).export === "none") return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u062a\u0635\u062f\u064a\u0631 \u0645\u0634 \u0645\u0633\u0645\u0648\u062d \u0644\u062f\u0648\u0631\u0643" }, 403);
+      if (!canSee(sExp, "export")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u062a\u0635\u062f\u064a\u0631 \u0645\u0634 \u0645\u0633\u0645\u0648\u062d \u0644\u062f\u0648\u0631\u0643" }, 403);
     }
     if (p === "/api/export/reference") return referenceDownload(u);
     if (p === "/api/login" && req.method === "POST") {
@@ -2605,6 +2664,12 @@ var index_default = {
       };
       ok = true;
     }
+    // ===== v3: سجل الدخول وسجل التدقيق بيانات إدارية — مش جزء من القراءة العامة =====
+    // نفس نموذج الصلاحيات: جلسة الماستر أو حساب بصلاحية accounts=edit. الزائر 401، وأي حساب تاني 403.
+    if ((p === "/api/audit" || p === "/api/logins") && !canAccounts(sess)) {
+      if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644" }, 401);
+      return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
+    }
     if (p === "/setup" && req.method === "GET") {
       return new Response(setupHtml(), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
@@ -2819,7 +2884,10 @@ var index_default = {
         const salt = randHex(16);
         const hash = await hashPass(pass, salt);
         const acc = { id: "u" + Date.now(), user, name, roleId, salt, hash, perms: b.perms || {}, active: true, created: (/* @__PURE__ */ new Date()).toISOString() };
-        accounts.push(acc);
+
+        acc.sector = String(b.sector || "").slice(0, 40);
+        acc.stage = String(b.stage || "").slice(0, 40);
+        acc.memberKey = String(b.memberKey || "").slice(0, 120);        accounts.push(acc);
         await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
         await accSetOverride(env, user, "active");
         await logEdit(env, { who: sess.name, what: "\u0625\u0646\u0634\u0627\u0621 \u062D\u0633\u0627\u0628", target: user, field: "\u0627\u0644\u062F\u0648\u0631", before: "", after: roleId });
@@ -2844,6 +2912,26 @@ var index_default = {
         await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
         await logEdit(env, { who: sess.name, what: "\u062A\u063A\u064A\u064A\u0631 \u0643\u0644\u0645\u0629 \u0633\u0631", target: accounts[i2].user, field: "", before: "", after: "" });
         return json({ ok: true });
+      }
+      if (op === "scope") {
+        accounts[i2].sector = String(b.sector || "").slice(0, 40);
+        accounts[i2].stage = String(b.stage || "").slice(0, 40);
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await logEdit(env, { who: sess.name, what: "تحديد نطاق حساب", target: accounts[i2].user, field: "القطاع", before: "", after: accounts[i2].sector + (accounts[i2].stage ? " / " + accounts[i2].stage : "") });
+        return json({ ok: true, sector: accounts[i2].sector, stage: accounts[i2].stage });
+      }
+      if (op === "perms") {
+        const src = b.perms && typeof b.perms === "object" ? b.perms : {};
+        const clean = {};
+        ["view", "edit", "add", "del", "money", "nid", "health", "paid", "export", "accounts"].forEach((a) => {
+          const v = src[a];
+          if (v === "none" || v === "view" || v === "edit") clean[a] = v;
+        });
+        const beforeP = JSON.stringify(accounts[i2].perms || {});
+        accounts[i2].perms = clean;
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await logEdit(env, { who: sess.name, what: "تعديل صلاحيات حساب", target: accounts[i2].user, field: "الصلاحيات", before: beforeP, after: JSON.stringify(clean) });
+        return json({ ok: true, perms: clean });
       }
       if (op === "role") {
         accounts[i2].roleId = String(b.roleId || "").slice(0, 40);
@@ -3494,7 +3582,8 @@ var index_default = {
         const way = String(b.way || "Cash").slice(0, 20);
         const name = String(b.name || "").slice(0, 80);
         if (!key || !(amount > 0)) return bad("\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
-        try {
+
+        if (sc && String(key).split("|")[0] !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);        try {
           const fz = await kvJson(env, "freezes", []);
           const sec0 = key.split("|")[0];
           const hit = fz.find((f) => f.kind === "person" && f.target === key || (f.kind === "sector" || f.kind === "sheet") && f.target === sec0 || f.kind === "global");
@@ -4233,7 +4322,7 @@ var index_default = {
           st.subPrice = v;
         } else if (b.op === "set") {
           const patch = b.patch || {};
-          if ((patch.perms || patch.roles) && !canAccounts(sess)) return json({ error: "\u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u0635\u0644\u0627\u062D\u064A\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
+          if ((patch.perms || patch.roles || patch.exceptions) && !canAccounts(sess)) return json({ error: "\u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u0635\u0644\u0627\u062D\u064A\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
           Object.assign(st, patch);
           if (patch.perms) {
             st.roles = (st.roles || []).map((r) => Object.assign({}, r, { perms: Object.assign({}, r.perms || {}, patch.perms[r.name] || {}) }));
@@ -4313,7 +4402,8 @@ var index_default = {
         const b = await req.json().catch(() => ({}));
         if (b.op === "add") {
           if (!b.key || !b.name) return bad("\u0646\u0627\u0642\u0635 \u0628\u064A\u0627\u0646\u0627\u062A");
-          list.push({ id: Date.now(), key: String(b.key).slice(0, 120), name: String(b.name).slice(0, 80), year: Number(b.year || (/* @__PURE__ */ new Date()).getFullYear()), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
+
+          if (sc && String(b.key).split("|")[0] !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);          list.push({ id: Date.now(), key: String(b.key).slice(0, 120), name: String(b.name).slice(0, 80), year: Number(b.year || (/* @__PURE__ */ new Date()).getFullYear()), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
         } else if (b.op === "del") list = list.filter((x2) => x2.id !== Number(b.id));
         else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
         await env.SCOUT_KV.put("badges", JSON.stringify(list));
