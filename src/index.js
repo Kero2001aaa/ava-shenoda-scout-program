@@ -3168,7 +3168,104 @@ var index_default = {
       return new Response(publicMapHtml({ nodes: nodesP, edges: edgesP, chains: chainsP }), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=60" } });
     }
     if (p === "/api/positions") {
-      return json({ error: "المناصب مكانها القديم (جدول rel_position) ومكنتش متحفظة في النسخة اللي اتنقلت، فمفيش ولا منصب في النظام الجديد. مش بنعرض شاشة فاضية عشان متبقاش شكلها بيانات حقيقية — لو عندك قايمة المناصب في شيت أو صورة، تتبني من الأول.", code: "no_position_data" }, 503);
+      const sessP = await getSession(req, env);
+      const stLoad = /* @__PURE__ */ __name(async () => {
+        let st = { positions: [], titles: [], source: "", updated: "", by: "" };
+        try {
+          const r0 = await env.SCOUT_KV.get("structure");
+          const o0 = r0 ? JSON.parse(r0) : {};
+          st.positions = Array.isArray(o0.positions) ? o0.positions : [];
+          st.titles = Array.isArray(o0.titles) ? o0.titles : [];
+          st.source = String(o0.source || "");
+          st.updated = String(o0.updated || "");
+          st.by = String(o0.by || "");
+        } catch (e) { st = { positions: [], titles: [], source: "", updated: "", by: "" }; }
+        return st;
+      }, "stLoad");
+      const st = await stLoad();
+      const docP2 = await docLoad(env);
+      const byKey = {};
+      (docP2.members || []).forEach((m) => { byKey[String(m.k)] = m; });
+      const outPos = () => st.positions.map((x) => {
+        const m = x.member_key ? byKey[String(x.member_key)] : null;
+        return { id: x.id, label: String(x.label || ""), title: String(x.title || ""), dept: String(x.dept || ""), parent_id: x.parent_id || null, member_key: String(x.member_key || ""), member_name: m ? String(m.name || "") : "", sector: m ? String(m.sector || "") : String(x.sector || "") };
+      });
+      const statsOf = (rows) => ({ positions: rows.length, assigned: rows.filter((r) => r.member_key).length, unassigned: rows.filter((r) => !r.member_key).length });
+      if (req.method === "GET") {
+        const rowsG = outPos();
+        return json({ positions: rowsG, stats: statsOf(rowsG), titles: st.titles, source: st.source, updated: st.updated, src: "kv-structure" });
+      }
+      if (!canWrite(sessP, "edit")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u062a\u0639\u062f\u064a\u0644 \u0627\u0644\u0647\u064a\u0643\u0644 \u0645\u062d\u062a\u0627\u062c \u0635\u0644\u0627\u062d\u064a\u0629 \u062a\u0639\u062f\u064a\u0644", need: "edit", code: 403 }, 403);
+      const bP2 = await req.json().catch(() => ({}));
+      const opP2 = String(bP2.op || "");
+      const whoP2 = String(sessP && sessP.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
+      const scP2 = scopeSectorOf(sessP);
+      const save = async () => {
+        st.updated = (/* @__PURE__ */ new Date()).toISOString();
+        st.by = whoP2;
+        await env.SCOUT_KV.put("structure", JSON.stringify(st));
+      };
+      if (opP2 === "add") {
+        const label = String(bP2.label || "").trim().slice(0, 80);
+        if (!label) return bad("\u0627\u0643\u062a\u0628 \u0627\u0633\u0645 \u0627\u0644\u0645\u0646\u0635\u0628", 400);
+        if (st.positions.some((x) => String(x.label) === label && String(x.parent_id || "") === String(bP2.parent_id || ""))) return bad("\u0627\u0644\u0645\u0646\u0635\u0628 \u062f\u0647 \u0645\u0648\u062c\u0648\u062f \u0628\u0627\u0644\u0641\u0639\u0644 \u062a\u062d\u062a \u0646\u0641\u0633 \u0627\u0644\u0623\u0628", 400);
+        const pid = Date.now();
+        st.positions.push({ id: pid, label: label, title: String(bP2.title || "").trim().slice(0, 80), dept: String(bP2.dept || "").trim().slice(0, 80), parent_id: bP2.parent_id ? Number(bP2.parent_id) : null, member_key: "", sector: "" });
+        await save();
+        await logEdit(env, { who: whoP2, what: "\u0625\u0636\u0627\u0641\u0629 \u0645\u0646\u0635\u0628", target: label, field: "\u0627\u0644\u0647\u064a\u0643\u0644", before: "", after: label });
+        const rowsA = outPos();
+        return json({ ok: true, id: pid, positions: rowsA, stats: statsOf(rowsA), src: "kv-structure" });
+      }
+      if (opP2 === "rename") {
+        const idR = Number(bP2.id || 0);
+        const xR = st.positions.find((x) => Number(x.id) === idR);
+        if (!xR) return bad("\u0627\u0644\u0645\u0646\u0635\u0628 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
+        const label = String(bP2.label || "").trim().slice(0, 80);
+        if (!label) return bad("\u0627\u0643\u062a\u0628 \u0627\u0633\u0645 \u0627\u0644\u0645\u0646\u0635\u0628", 400);
+        const beforeR = String(xR.label || "");
+        xR.label = label;
+        if (bP2.title !== void 0) xR.title = String(bP2.title || "").trim().slice(0, 80);
+        if (bP2.dept !== void 0) xR.dept = String(bP2.dept || "").trim().slice(0, 80);
+        if (bP2.parent_id !== void 0) xR.parent_id = bP2.parent_id ? Number(bP2.parent_id) : null;
+        await save();
+        await logEdit(env, { who: whoP2, what: "\u062a\u0639\u062f\u064a\u0644 \u0645\u0646\u0635\u0628", target: label, field: "\u0627\u0644\u0647\u064a\u0643\u0644", before: beforeR, after: label });
+        const rowsR = outPos();
+        return json({ ok: true, positions: rowsR, stats: statsOf(rowsR), src: "kv-structure" });
+      }
+      if (opP2 === "del") {
+        const idD = Number(bP2.id || 0);
+        const xD = st.positions.find((x) => Number(x.id) === idD);
+        if (!xD) return bad("\u0627\u0644\u0645\u0646\u0635\u0628 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
+        const kids = st.positions.filter((x) => Number(x.parent_id) === idD).length;
+        if (kids) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u062a\u062d\u062a\u0647 " + kids + " \u0645\u0646\u0635\u0628 \u0641\u0631\u0639\u064a\u060c \u0627\u0634\u064a\u0644\u0647\u0645 \u0627\u0644\u0623\u0648\u0644", 400);
+        st.positions = st.positions.filter((x) => Number(x.id) !== idD);
+        await save();
+        await logEdit(env, { who: whoP2, what: "\u062d\u0630\u0641 \u0645\u0646\u0635\u0628", target: String(xD.label || ""), field: "\u0627\u0644\u0647\u064a\u0643\u0644", before: String(xD.label || ""), after: "\u0645\u062d\u0630\u0648\u0641" });
+        const rowsD = outPos();
+        return json({ ok: true, positions: rowsD, stats: statsOf(rowsD), src: "kv-structure" });
+      }
+      if (opP2 === "assign" || opP2 === "clear") {
+        const idA = Number(bP2.id || 0);
+        const xA = st.positions.find((x) => Number(x.id) === idA);
+        if (!xA) return bad("\u0627\u0644\u0645\u0646\u0635\u0628 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
+        const kkA = opP2 === "clear" ? "" : String(bP2.key || "").slice(0, 120);
+        if (opP2 === "assign") {
+          if (!kkA) return bad("\u0627\u062e\u062a\u0627\u0631 \u0627\u0644\u0641\u0631\u062f", 400);
+          const mA = byKey[kkA];
+          if (!mA) return bad("\u0627\u0644\u0641\u0631\u062f \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
+          if (scP2 && String(mA.sector || "") !== scP2) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062f \u062f\u0647 \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643", 403);
+          const other = st.positions.filter((x) => String(x.member_key || "") === kkA && Number(x.id) !== idA);
+          if (other.length) return bad("\u0627\u0644\u0641\u0631\u062f \u062f\u0647 \u0645\u0639\u064a\u0651\u0646 \u0641\u064a \u0645\u0646\u0635\u0628 \u062a\u0627\u0646\u064a \u2014 \u0627\u0634\u064a\u0644\u0647 \u0645\u0646\u0647 \u0627\u0644\u0623\u0648\u0644", 400);
+        }
+        const beforeA = String(xA.member_key || "");
+        xA.member_key = kkA;
+        xA.sector = kkA && byKey[kkA] ? String(byKey[kkA].sector || "") : "";
+        await save();
+        await logEdit(env, { who: whoP2, what: kkA ? "\u062a\u0639\u064a\u064a\u0646 \u0641\u0631\u062f \u0641\u064a \u0645\u0646\u0635\u0628" : "\u0625\u0632\u0627\u0644\u0629 \u0641\u0631\u062f \u0645\u0646 \u0645\u0646\u0635\u0628", target: String(xA.label || ""), field: "\u0627\u0644\u0647\u064a\u0643\u0644", before: beforeA, after: kkA });
+        const rowsS = outPos();
+        return json({ ok: true, positions: rowsS, stats: statsOf(rowsS), src: "kv-structure" });
+      }
+      return bad("\u0639\u0645\u0644\u064a\u0629 \u063a\u064a\u0631 \u0645\u0639\u0631\u0648\u0641\u0629", 400);
     }
     let sess = await getSession(req, env);
     MIR.actor = String(sess && sess.name || "app");

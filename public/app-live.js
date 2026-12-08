@@ -3469,6 +3469,109 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   let OT = 'lead';
   const TABS = [['lead', 'القيادة'], ['depts', 'الإدارات'], ['titles', 'المسميات']];
 
+  // ===== الهيكل التنظيمي: مناصب حقيقية من السيرفر، تعيين وإزالة، وإدارات ومسميات =====
+  const OS = { rows: null, msg: '', msgKind: '', pick: '', form: { label: '', dept: '', title: '', parent: '' }, busy: false };
+  const oApi = (u, o) => fetch(u, Object.assign({ cache: 'no-store' }, o || {})).then((r) => r.json());
+  const oPost = (b) => oApi('/api/positions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+  const oEsc = (x) => String(x == null ? '' : x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  async function oLoad() {
+    try { const d = await oApi('/api/positions'); OS.rows = (d && d.positions) || []; OS.stats = (d && d.stats) || null; OS.titles = (d && d.titles) || []; }
+    catch (e) { OS.rows = []; OS.stats = null; OS.titles = []; }
+  }
+  const oDepth = (row, all, d) => {
+    d = d || 0;
+    if (!row.parent_id || d > 6) return d;
+    const par = all.filter((x) => String(x.id) === String(row.parent_id))[0];
+    return par ? oDepth(par, all, d + 1) : d;
+  };
+  window.ORG_PARTS = window.ORG_PARTS || {};
+  window.ORG_PARTS.lead = function (body) {
+    const rows = OS.rows || [];
+    const mem = (window.REAL && window.REAL.rows) || [];
+    const pick = OS.pick;
+    body.innerHTML = `
+      <div class="card"><div class="sec-h"><span class="sec-n">المناصب</span><span class="sec-c">${OS.rows === null ? 'بيتحمّل…' : (rows.length + ' منصب · ' + ((OS.stats || {}).assigned || 0) + ' معيَّن')}</span></div>
+        ${rows.map((r) => {
+          const dep = oDepth(r, rows);
+          const opts = pick === String(r.id) ? `<div style="margin-top:6px"><select class="in" id="opM">${mem.map((m) => `<option value="${oEsc(m.k)}">${oEsc(m.name)} — ${oEsc(m.s)}</option>`).join('')}</select><button class="btn wide" id="opGo" style="margin-top:6px">عيّن</button></div>` : '';
+          return `<div class="v3" style="margin-inline-start:${dep * 14}px"><div class="mhead"><b>${oEsc(r.label)}</b>${r.member_name ? `<span class="chip paid">${oEsc(r.member_name)}</span>` : '<span class="chip none">مفيش فرد</span>'}</div>
+            <div class="mrow-s">${r.dept ? `<span class="chip read">${oEsc(r.dept)}</span>` : ''}${r.title ? ` <span class="chip read">${oEsc(r.title)}</span>` : ''}
+              <button class="chip" data-oassign="${oEsc(r.id)}">${pick === String(r.id) ? 'إلغاء' : 'عيّن فرد'}</button>
+              ${r.member_key ? `<button class="chip" data-oclear="${oEsc(r.id)}">إزالة</button>` : ''}
+              <button class="chip" data-odel="${oEsc(r.id)}">حذف المنصب</button></div>${opts}</div>`;
+        }).join('') || '<div class="empty">مفيش مناصب — ضيف أول منصب من تحت</div>'}
+        ${OS.msg ? `<div class="empty" style="margin-top:8px;color:${OS.msgKind === 'err' ? '#b42318' : '#0E7A57'}">${oEsc(OS.msg)}</div>` : ''}
+      </div>
+      <div class="card"><div class="sec-h"><span class="sec-n">منصب جديد</span></div>
+        <div style="margin-top:4px"><div class="hint">اسم المنصب</div><input class="in" id="ofL" value="${oEsc(OS.form.label)}" placeholder="مثال: قائد المجموعة"></div>
+        <div style="margin-top:8px"><div class="hint">الإدارة</div><input class="in" id="ofD" value="${oEsc(OS.form.dept)}" placeholder="اختياري"></div>
+        <div style="margin-top:8px"><div class="hint">المسمى</div><input class="in" id="ofT" value="${oEsc(OS.form.title)}" placeholder="اختياري"></div>
+        <div style="margin-top:8px"><div class="hint">تحت منصب</div><select class="in" id="ofP"><option value="">— من غير أب (منصب رئيسي) —</option>${rows.map((r) => `<option value="${oEsc(r.id)}" ${String(OS.form.parent) === String(r.id) ? 'selected' : ''}>${oEsc(r.label)}</option>`).join('')}</select></div>
+        <button class="btn wide" id="ofAdd" style="margin-top:8px">أضف المنصب</button>
+      </div>`;
+    const fl = body.querySelector('#ofL'); if (fl) fl.oninput = () => { OS.form.label = fl.value; };
+    const fd = body.querySelector('#ofD'); if (fd) fd.oninput = () => { OS.form.dept = fd.value; };
+    const ft = body.querySelector('#ofT'); if (ft) ft.oninput = () => { OS.form.title = ft.value; };
+    const fp = body.querySelector('#ofP'); if (fp) fp.onchange = () => { OS.form.parent = fp.value; };
+    const fa = body.querySelector('#ofAdd'); if (fa) fa.onclick = async () => {
+      OS.form.label = (body.querySelector('#ofL') || {}).value || '';
+      OS.form.dept = (body.querySelector('#ofD') || {}).value || '';
+      OS.form.title = (body.querySelector('#ofT') || {}).value || '';
+      OS.form.parent = (body.querySelector('#ofP') || {}).value || '';
+      if (!OS.form.label.trim()) { OS.msg = 'اكتب اسم المنصب'; OS.msgKind = 'err'; return paintOrg(); }
+      const d = await oPost({ op: 'add', label: OS.form.label.trim(), dept: OS.form.dept.trim(), title: OS.form.title.trim(), parent_id: OS.form.parent || null });
+      if (d && d.ok) { OS.msg = 'اتضاف'; OS.msgKind = 'ok'; OS.form = { label: '', dept: '', title: '', parent: '' }; await oLoad(); }
+      else { OS.msg = (d && (d.error || d.message)) || 'مش اتضاف'; OS.msgKind = 'err'; }
+      paintOrg();
+    };
+    body.querySelectorAll('[data-oassign]').forEach((b) => (b.onclick = () => { OS.pick = OS.pick === b.dataset.oassign ? '' : b.dataset.oassign; paintOrg(); }));
+    body.querySelectorAll('[data-oclear]').forEach((b) => (b.onclick = async () => {
+      const d = await oPost({ op: 'clear', id: Number(b.dataset.oclear) });
+      OS.msg = d && d.ok ? 'اتشال من المنصب' : (d && d.error) || 'مش اتشال'; OS.msgKind = d && d.ok ? 'ok' : 'err';
+      await oLoad(); paintOrg();
+    }));
+    body.querySelectorAll('[data-odel]').forEach((b) => (b.onclick = async () => {
+      if (!confirm('أحذف المنصب ده؟')) return;
+      const d = await oPost({ op: 'del', id: Number(b.dataset.odel) });
+      OS.msg = d && d.ok ? 'اتحذف' : (d && d.error) || 'مش اتحذف'; OS.msgKind = d && d.ok ? 'ok' : 'err';
+      await oLoad(); paintOrg();
+    }));
+    const og = body.querySelector('#opGo'); if (og) og.onclick = async () => {
+      const sel = body.querySelector('#opM');
+      const d = await oPost({ op: 'assign', id: Number(OS.pick), key: sel ? sel.value : '' });
+      OS.msg = d && d.ok ? 'اتعيّن' : (d && d.error) || 'مش اتعيّن'; OS.msgKind = d && d.ok ? 'ok' : 'err';
+      OS.pick = ''; await oLoad(); paintOrg();
+    };
+  };
+  window.ORG_PARTS.depts = function (body) {
+    const rows = OS.rows || [];
+    const by = {};
+    rows.forEach((r) => { const k = String(r.dept || 'من غير إدارة'); by[k] = (by[k] || 0) + 1; });
+    const keys = Object.keys(by);
+    body.innerHTML = `<div class="card"><div class="sec-h"><span class="sec-n">الإدارات</span><span class="sec-c">${keys.length} إدارة</span></div>` +
+      (keys.map((k) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>${oEsc(k)}</span><b>${by[k]} منصب</b></div>`).join('') || '<div class="empty">مفيش إدارات — ضيفها من تبويب الهيكل</div>') + '</div>';
+  };
+  window.ORG_PARTS.titles = function (body) {
+    const rows = OS.rows || [];
+    const by = {};
+    rows.forEach((r) => { const k = String(r.title || 'من غير مسمى'); by[k] = (by[k] || 0) + 1; });
+    const keys = Object.keys(by);
+    body.innerHTML = `<div class="card"><div class="sec-h"><span class="sec-n">المسميات</span><span class="sec-c">${keys.length} مسمى</span></div>` +
+      (keys.map((k) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>${oEsc(k)}</span><b>${by[k]} منصب</b></div>`).join('') || '<div class="empty">مفيش مسميات — ضيفها من تبويب الهيكل</div>') + '</div>';
+  };
+  function paintOrg() {
+    const body = document.getElementById('orgBody');
+    if (!body) return;
+    const parts = window.ORG_PARTS || {};
+    const tabs = [['lead', 'الهيكل'], ['depts', 'الإدارات'], ['titles', 'المسميات']];
+    const seg = document.getElementById('orgSeg');
+    if (seg) {
+      seg.innerHTML = tabs.map((t) => '<button class="' + (OT === t[0] ? 'on' : '') + '" data-ot="' + t[0] + '">' + t[1] + '</button>').join('');
+      seg.querySelectorAll('[data-ot]').forEach((b) => { b.onclick = () => { OT = b.dataset.ot; paintOrg(); }; });
+    }
+    if (typeof parts[OT] === 'function') parts[OT](body);
+  }
+  window.__paintOrg = paintOrg;
   S.org = function (root) {
     const parts = window.ORG_PARTS || {};
     const tabs = TABS.filter((t) => typeof parts[t[0]] === 'function');
@@ -3479,17 +3582,8 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       '<div id="orgBody"></div>';
     const impBtn = document.getElementById('orgImp');
     if (impBtn) impBtn.onclick = function () { go('struct'); };
-    const paint = function () {
-      const seg = document.getElementById('orgSeg');
-      seg.innerHTML = tabs.map((t) => '<button class="' + (OT === t[0] ? 'on' : '') + '" data-ot="' + t[0] + '">' + t[1] + '</button>').join('');
-      seg.querySelectorAll('[data-ot]').forEach(function (b) {
-        b.onclick = function () { OT = b.dataset.ot; paint(); };
-      });
-      const body = document.getElementById('orgBody');
-      body.innerHTML = '';
-      parts[OT](body);
-    };
-    paint();
+    paintOrg();
+    if (OS.rows === null) oLoad().then(() => paintOrg());
   };
 
   // أي حد لسه بينادي «الإدارات» أو «المسميات» بيفتح نفس الشاشة على التبويب بتاعه
@@ -4634,6 +4728,19 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         '<div class="card"><div class="cardhead"><b>الحضور</b></div>' + (d.att ? '<div class="kv"><span>حضر</span><b>' + n(d.att.present) + ' من ' + n(d.att.total) + '</b></div>' : '<div class="hint">مفيش سجل حضور</div>') + '</div>' +
         '<div class="card"><div class="cardhead"><b>آخر التعديلات</b></div>' + auditRows + '</div>';
 
+      const cardKey = key || '';
+      if (cardKey) {
+        fetch('/api/positions', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (pd) {
+          const mine = ((pd && pd.positions) || []).filter(function (x) { return String(x.member_key) === String(cardKey); })[0];
+          const host = root.querySelector('.card');
+          if (!host) return;
+          const div = document.createElement('div');
+          div.className = 'kv';
+          div.innerHTML = '<span>المنصب</span><b>' + esc(mine ? mine.label : 'مفيش منصب') + '</b>';
+          const head = host.querySelector('.cardhead');
+          if (head && head.nextSibling) host.insertBefore(div, head.nextSibling); else host.appendChild(div);
+        }).catch(function () {});
+      }
       const bSec = document.getElementById('cSec');
       if (bSec) bSec.onclick = function () {
         const sec = String(m.sector || '');
