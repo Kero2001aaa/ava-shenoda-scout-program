@@ -418,29 +418,108 @@
 
   // ===== ٨. استيراد وتصدير: تعريف محدد =====
 
-  // ===== ١١. الاجتياز بفلاتر قطاع ومجموعة =====
-  let PS = { sector: '', group: '' };
+  // ===== ١١. الاجتياز بفلاتر قطاع ومجموعة + تسجيل اجتياز =====
+  let PS = { sector: '', group: '', rows: null, stats: null, key: '', stage: '', date: '', reason: '', msg: '', msgKind: '', up: '', upPrev: null, busy: false };
+  const pApi = (p2, o) => fetch(p2, Object.assign({ cache: 'no-store' }, o || {})).then((r) => r.json());
+  const pPost = (b) => pApi('/api/pass', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+  const today = () => { const d = new Date(); const m = String(d.getMonth() + 1).padStart(2, '0'); const dd = String(d.getDate()).padStart(2, '0'); return d.getFullYear() + '-' + m + '-' + dd; };
+  async function passLoad() {
+    try { const d = await pApi('/api/pass'); PS.rows = (d && d.pass) || []; PS.stats = (d && d.stats) || null; }
+    catch (e) { PS.rows = []; PS.stats = null; }
+  }
   S.pass = function (root) {
-    const secs = (R.sectors || []).map((s) => s.sector);
+    const secs = (R.sectors || []).map((s2) => s2.sector);
     if (!PS.sector && secs.length) PS.sector = secs[0];
     const inSec = R.rows.filter((m) => m.s === PS.sector);
     const groups = ['مجموعة 1', 'مجموعة 2', 'مجموعة 3', 'مجموعة 4'];
     const list = inSec.filter((m, i) => !PS.group || groups[i % 4] === PS.group).slice(0, 40);
     const stat = (m) => (m.ps || '').trim() || 'لسه';
+    const rec = (m) => (PS.rows || []).filter((x) => String(x.key) === String(m.k))[0] || null;
+    const stages = [];
+    R.rows.forEach((m) => { const st = String(m.stage || m.st || '').trim(); if (st && stages.indexOf(st) < 0) stages.push(st); });
+    const recCount = (PS.rows || []).length;
+    const stTxt = PS.stats && PS.stats.by_stage ? Object.keys(PS.stats.by_stage).map((k) => k + ': ' + n(PS.stats.by_stage[k])).slice(0, 6).join(' · ') : '';
     root.innerHTML = `
       <div class="card tight" style="padding:10px">
-        <div class="chips">${secs.map((s) => `<button class="chip ${PS.sector === s ? 'on' : ''}" data-ps="${esc2(s)}">${esc2(s)}</button>`).join('')}</div>
+        <div class="chips">${secs.map((s2) => `<button class="chip ${PS.sector === s2 ? 'on' : ''}" data-ps="${esc2(s2)}">${esc2(s2)}</button>`).join('')}</div>
         <div class="chips" style="margin-top:8px"><button class="chip ${PS.group ? '' : 'on'}" data-pg="">كل المجموعات</button>${groups.map((g) => `<button class="chip ${PS.group === g ? 'on' : ''}" data-pg="${esc2(g)}">${esc2(g)}</button>`).join('')}</div>
       </div>
+      ${C('سجل الاجتياز', `
+        ${row('اجتيازات مسجّلة (القطاع)', '<b>' + n(recCount) + '</b>')}
+        ${stTxt ? row('حسب المرحلة', esc2(stTxt)) : ''}
+        <div class="empty" style="margin-top:6px">${PS.rows === null ? 'بيتحمّل…' : recCount ? 'التسجيل بيظهر في كارت الفرد وفي الإحصائيات' : 'مفيش اجتياز مسجّل في القطاع ده لحد الآن'}</div>
+      `, 'محفوظ على السيرفر')}
+      ${C('سجّل اجتياز', `
+        <div style="margin-top:8px"><div class="hint">الفرد</div><select class="in" id="pfM"><option value="">— اختار —</option>${inSec.map((m) => `<option value="${esc2(m.k)}" ${PS.key === m.k ? 'selected' : ''}>${esc2(m.name)}</option>`).join('')}</select></div>
+        <div style="margin-top:8px"><div class="hint">المرحلة اللي اتجاوزها</div><input class="in" id="pfS" list="psStages" value="${esc2(PS.stage)}" placeholder="مثال: المرحلة الأولى"><datalist id="psStages">${stages.map((x) => `<option value="${esc2(x)}">`).join('')}</datalist></div>
+        <div style="margin-top:8px"><div class="hint">التاريخ</div><input class="in" id="pfD" type="date" value="${esc2(PS.date || today())}"></div>
+        <div style="margin-top:8px"><div class="hint">السبب / ملاحظة</div><input class="in" id="pfR" value="${esc2(PS.reason)}" placeholder="اختياري"></div>
+        <button class="btn wide" id="pfSave" ${PS.busy ? 'disabled' : ''}>احفظ الاجتياز</button>
+        ${PS.msg ? `<div class="empty" style="color:${PS.msgKind === 'err' ? '#b42318' : '#0E7A57'};margin-top:6px">${esc2(PS.msg)}</div>` : ''}
+      `)}
       ${C('الاجتياز — ' + esc2(PS.sector) + (PS.group ? ' · ' + esc2(PS.group) : ''), list.map((m) => {
-        const s = stat(m);
-        return `<div class="v3"><div class="mhead"><b>${esc2(m.name)}</b><span class="chip ${s === 'مجتاز' ? 'paid' : s === 'لسه' ? 'none' : 'due'}">${esc2(s)}</span></div><div class="mrow-s">${esc2(m.st || '')} · ${esc2(PS.group || groups[0])}</div></div>`;
+        const s2 = stat(m);
+        const rc = rec(m);
+        return `<div class="v3"><div class="mhead"><b>${esc2(m.name)}</b><span class="chip ${s2 === 'مجتاز' ? 'paid' : s2 === 'لسه' ? 'none' : 'due'}">${esc2(s2)}</span></div><div class="mrow-s">${rc ? `<span class="chip paid">مسجّل: ${esc2(rc.stage)} · ${esc2(rc.date)}</span> <button class="chip" data-pdel="${esc2(rc.id)}">حذف</button>` : '<span class="chip none">مفيش تسجيل</span>'} <button class="chip" data-psel="${esc2(m.k)}">سجّل</button></div></div>`;
       }).join('') || '<div class="empty">مفيش أفراد</div>', n(list.length) + ' من ' + n(inSec.length))}
-      <div class="card"><button class="btn wide" id="psUp">ارفع شيت اجتياز</button><button class="btn ghost wide" id="psAdd" style="margin-top:8px">سجّل نتيجة لفرد</button></div>`;
-    $$('[data-ps]').forEach((b) => (b.onclick = () => { PS.sector = b.dataset.ps; PS.group = ''; S.pass(root); }));
+      <div class="card"><button class="btn wide" id="psUp">ارفع شيت اجتياز</button>${PS.up ? `
+        <div style="margin-top:8px"><label>صفوف الشيت (كل سطر: كود الفرد أو اسمه ثم المرحلة)</div><textarea class="in" id="pfUp" rows="4" style="width:100%">${esc2(PS.up)}</textarea></div>
+        <button class="btn ghost wide" id="pfPrev">راجع قبل الحفظ</button>
+        ${PS.upPrev ? `<div class="empty" style="margin-top:6px">هيتسجّل: <b>${n(PS.upPrev.will_add)}</b> · مرفوض: <b>${n(PS.upPrev.rejected)}</b></div><button class="btn wide" id="pfGo" style="margin-top:6px">أكّد الحفظ</button>` : ''}
+      ` : ''}</div>`;
+    $$('[data-ps]').forEach((b) => (b.onclick = () => { PS.sector = b.dataset.ps; PS.group = ''; PS.key = ''; PS.msg = ''; S.pass(root); }));
     $$('[data-pg]').forEach((b) => (b.onclick = () => { PS.group = b.dataset.pg; S.pass(root); }));
-    const u = $('#psUp'); if (u) u.onclick = () => toast('ارفع شيت الاجتياز', 'ok');
-    const a = $('#psAdd'); if (a) a.onclick = () => toast('سجّل نتيجة لفرد', 'ok');
+    $$('[data-psel]').forEach((b) => (b.onclick = () => { PS.key = b.dataset.psel; PS.msg = ''; S.pass(root); const el = $('#pfM'); if (el) el.focus(); }));
+    $$('[data-pdel]').forEach((b) => (b.onclick = async () => {
+      if (!confirm('أحذف التسجيل ده؟')) return;
+      const d = await pPost({ op: 'del', id: Number(b.dataset.pdel) });
+      PS.msg = d && d.ok ? 'اتحذف' : (d && d.error) || 'مش اتحذف'; PS.msgKind = d && d.ok ? 'ok' : 'err';
+      await passLoad(); S.pass(root);
+    }));
+    const mS = $('#pfM'); if (mS) mS.onchange = () => { PS.key = mS.value; };
+    const sS = $('#pfS'); if (sS) sS.oninput = () => { PS.stage = sS.value; };
+    const dS = $('#pfD'); if (dS) dS.onchange = () => { PS.date = dS.value; };
+    const rS = $('#pfR'); if (rS) rS.oninput = () => { PS.reason = rS.value; };
+    const sv = $('#pfSave'); if (sv) sv.onclick = async () => {
+      PS.key = ($('#pfM') || {}).value || PS.key;
+      PS.stage = (($('#pfS') || {}).value || '').trim();
+      PS.date = ($('#pfD') || {}).value || today();
+      PS.reason = ($('#pfR') || {}).value || '';
+      if (!PS.key) { PS.msg = 'اختار الفرد الأول'; PS.msgKind = 'err'; return S.pass(root); }
+      if (!PS.stage) { PS.msg = 'اكتب المرحلة'; PS.msgKind = 'err'; return S.pass(root); }
+      PS.busy = true; S.pass(root);
+      const d = await pPost({ op: 'add', key: PS.key, stage: PS.stage, date: PS.date, reason: PS.reason });
+      PS.busy = false;
+      if (d && d.ok) { PS.msg = 'اتسجّل'; PS.msgKind = 'ok'; PS.stage = ''; PS.reason = ''; await passLoad(); }
+      else { PS.msg = (d && (d.error || d.message)) || 'مش اتسجّل'; PS.msgKind = 'err'; }
+      S.pass(root);
+    };
+    const u = $('#psUp'); if (u) u.onclick = () => { PS.up = PS.up || ' '; PS.upPrev = null; S.pass(root); };
+    const ta = $('#pfUp'); if (ta) ta.oninput = () => { PS.up = ta.value; PS.upPrev = null; };
+    const pv = $('#pfPrev'); if (pv) pv.onclick = async () => {
+      const rows = String(PS.up || '').split('\n').map((ln) => ln.trim()).filter(Boolean).map((ln) => {
+        const parts = ln.split(/[,\t;]+/).map((x) => x.trim()).filter(Boolean);
+        const kOrName = parts[0] || '';
+        const stg = parts.slice(1).join(' ');
+        const m = R.rows.filter((x) => String(x.k) === kOrName)[0] || R.rows.filter((x) => String(x.name) === kOrName)[0];
+        return { key: m ? String(m.k) : kOrName, stage: stg };
+      });
+      PS.upPrev = await pPost({ op: 'import', rows, preview: true });
+      S.pass(root);
+    };
+    const go = $('#pfGo'); if (go) go.onclick = async () => {
+      const rows = String(PS.up || '').split('\n').map((ln) => ln.trim()).filter(Boolean).map((ln) => {
+        const parts = ln.split(/[,\t;]+/).map((x) => x.trim()).filter(Boolean);
+        const kOrName = parts[0] || '';
+        const stg = parts.slice(1).join(' ');
+        const m = R.rows.filter((x) => String(x.k) === kOrName)[0] || R.rows.filter((x) => String(x.name) === kOrName)[0];
+        return { key: m ? String(m.k) : kOrName, stage: stg };
+      });
+      const d = await pPost({ op: 'import', rows, preview: false });
+      PS.msg = d && d.ok ? 'اتسجّل ' + n(d.added) + ' صف' : 'مش اتسجّل'; PS.msgKind = d && d.ok ? 'ok' : 'err';
+      PS.up = ''; PS.upPrev = null; await passLoad(); S.pass(root);
+    };
+    if (PS.rows === null) passLoad().then(() => S.pass(root));
   };
   const ar = (x) => String(x);
 })();
@@ -666,7 +745,7 @@
     const selKeys = Object.keys(YR.sel).filter((k) => YR.sel[k]);
     const targets = YR.op === 'stage' ? stages : YR.op === 'sector' ? secs : [];
     const canRun = (YR.op === 'pass' || YR.op === 'handkerchief' || (YR.to && targets.indexOf(YR.to) >= 0));
-    const preview = scope.slice(0, 30).map((m) => `<label class="v3" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" data-ck="${esc2(m.k)}" ${YR.sel[m.k] ? 'checked' : ''} style="width:18px;height:18px"><span style="flex:1"><b>${esc2(m.name)}</b><span class="hint" style="display:block">${esc2(m.st || '')} · ${esc2(m.s)}</span></span><span class="chip read">${esc2(m.ps || 'لسه')}</span></label>`).join('');
+    const preview = scope.slice(0, 30).map((m) => `<label class="v3" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" data-ck="${esc2(m.k)}" ${YR.sel[m.k] ? 'checked' : ''} style="width:18px;height:18px"><span style="flex:1"><b>${esc2(m.name)}</b><span class="hint" style="display:block">${esc2(m.st || '')} · ${esc2(m.s)}</span></span><span class="chip read">${esc2(m.ps || 'لسه')}</span></div>`).join('');
     root.innerHTML = `
       <div class="chips" style="margin-bottom:10px">${OPS.map((o) => `<button class="chip ${YR.op === o.id ? 'on' : ''}" data-op="${o.id}">${esc2(o.name)}</button>`).join('')}</div>
       <div class="card tight" style="padding:10px">
@@ -1820,7 +1899,7 @@
       box.id = 'attCard';
       box.innerHTML = C('تسجيل حضور حقيقي' + (sec ? ' — ' + esc(sec) : ''),
         '<div class="hint">اختار مين حاضر النهاردة (أول ٦٠ في القطاع)</div>' +
-        list.map((m) => '<label class="row between" style="padding:6px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(m.name) + '<span class="hint" style="display:block">' + esc(m.s) + '</span></span><input type="checkbox" data-at="' + esc(m.k) + '"></label>').join('') +
+        list.map((m) => '<label class="row between" style="padding:6px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(m.name) + '<span class="hint" style="display:block">' + esc(m.s) + '</span></span><input type="checkbox" data-at="' + esc(m.k) + '"></div>').join('') +
         '<button class="btn wide" id="attSave" style="margin-top:10px">سجّل الحضور</button>' +
         '<div class="hint" style="margin-top:8px">كل تسجيل بيتحفظ باسم اللي سجّله ووقته، وبيظهر في ملف الفرد كـ«آخر حضور».</div>', n(list.length) + ' فرد');
       root.appendChild(box);
@@ -2656,7 +2735,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         <button class="btn wide" id="xGo">نزّل ${X.what === 'members' ? n(l.length) + ' فرد' : 'الملف'}</button>`, 'الفلتر الأول') +
       C('٢) استيراد ملف', `
         <div class="hint">ملف CSV (من Excel: Save as → CSV). البرنامج بيقرا الملف، بيطابق كل سطر بعضو، وبيعرضلك التغييرات قبل ما تحفظ.</div>
-        <label class="btn wide" for="xFile" style="margin-top:10px;display:block;text-align:center">اختار ملف CSV من جهازك</label>
+        <label class="btn wide" for="xFile" style="margin-top:10px;display:block;text-align:center">اختار ملف CSV من جهازك</div>
         <input type="file" id="xFile" accept=".csv,text/csv" style="display:none">
         <div class="hint" style="margin-top:8px">${X.fname ? 'الملف: ' + esc(X.fname) + ' · ' + n((X.rows || []).length) + ' سطر' : 'لسه مفيش ملف'}</div>
         ${X.head ? '<div class="hint" style="margin-top:10px">طابق كل عمود بالحقل اللي بيمثله:</div>' + X.head.map((h, i) => '<div class="row" style="gap:8px;margin-top:6px"><span class="hint" style="flex:1">' + esc(h || ('عمود ' + (i + 1))) + '</span><select class="in" data-xm="' + i + '" style="flex:1">' + MAPS.map((mp) => '<option value="' + mp[0] + '" ' + ((X.map[i] || '') === mp[0] ? 'selected' : '') + '>' + mp[1] + '</option>').join('') + '</select></div>').join('') + '<button class="btn wide" id="xPrev" style="margin-top:10px">اعرض التغييرات</button>' : ''}`, 'قبل أي حفظ') +
@@ -2785,7 +2864,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 
     const upHtml = '<div class="hint">القالب ملف Word (docx) أو Excel (xlsx) أو CSV، وجواه حقول بالشكل ده: {{الاسم}} {{القطاع}} {{المدفوع}} — والبرنامج بيستبدلهم ببيانات كل فرد.</div>' +
       '<input class="in" id="tpName" placeholder="اسم القالب (مثال: استمارة الاشتراك)" value="' + esc(T.name) + '" style="margin-top:8px">' +
-      '<label class="btn wide" for="tpFile" style="margin-top:10px;display:block;text-align:center">اختار ملف القالب</label>' +
+      '<label class="btn wide" for="tpFile" style="margin-top:10px;display:block;text-align:center">اختار ملف القالب</div>' +
       '<input type="file" id="tpFile" accept=".docx,.xlsx,.csv,.txt" style="display:none">' +
       '<div class="hint" style="margin-top:8px">أقصى حجم 4 ميجا.</div>';
 

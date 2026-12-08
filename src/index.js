@@ -727,6 +727,7 @@ var ROUTE_ACT = {
   "/api/fees": "money", "/api/subs": "money", "/api/sub": "money", "/api/campfin": "money", "/api/camp": "money", "/api/events": "money",
   "/api/export": "export", "/api/export/full": "export", "/api/export/csv": "export", "/api/export/doc": "export",
   "/api/export/members": "export", "/api/export/reference": "export", "/api/import": "edit",
+  "/api/pass": "view",
   "/api/accounts": "accounts", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "accounts", "/api/logins": "accounts",
   "/api/backup": "accounts", "/api/doc/seed": "accounts", "/api/migrate21": "accounts",
   "/api/settings": "view", "/api/tpl": "view", "/api/rules": "view",
@@ -4980,6 +4981,86 @@ var index_default = {
         await env.SCOUT_KV.put("badges", JSON.stringify(list));
         await logEdit(env, { who: sess.name, what: b.op === "del" ? "\u062D\u0630\u0641 \u0634\u0627\u0631\u0629" : "\u0645\u0646\u062D \u0634\u0627\u0631\u0629", target: b.name || b.key || "", field: "\u0634\u0627\u0631\u0629", before: "", after: b.op === "del" ? "\u0645\u062D\u0630\u0648\u0641\u0629" : b.name || "" });
         return json({ ok: true, badges: list });
+      }
+      if (p === "/api/pass") {
+        const docP = await docLoad(env);
+        const rawP = await env.SCOUT_KV.get("pass_v1");
+        let listP = [];
+        try {
+          const o = rawP ? JSON.parse(rawP) : [];
+          listP = Array.isArray(o) ? o : [];
+        } catch (e) {
+          listP = [];
+        }
+        const scP = scopeSectorOf(sess);
+        const visP = () => listP.filter((x) => !scP || String(x.sector || "") === scP);
+        const statsP = () => {
+          const bySector = {};
+          const byStage = {};
+          visP().forEach((x) => {
+            const sec = String(x.sector || "بدون");
+            bySector[sec] = (bySector[sec] || 0) + 1;
+            const st = String(x.stage || "بدون");
+            byStage[st] = (byStage[st] || 0) + 1;
+          });
+          return { total: visP().length, by_sector: bySector, by_stage: byStage };
+        };
+        if (req.method === "GET") {
+          const outP = visP().slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (b.id - a.id)).slice(0, 500);
+          return json({ pass: outP, stats: statsP(), src: "kv-pass" });
+        }
+        if (!canWrite(sess, "edit")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u062a\u0633\u062c\u064a\u0644 \u0645\u062d\u062a\u0627\u062c \u0635\u0644\u0627\u062d\u064a\u0629 \u062a\u0639\u062f\u064a\u0644", need: "edit", code: 403 }, 403);
+        const bP = await req.json().catch(() => ({}));
+        const opP = String(bP.op || "");
+        const whoP = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
+        const nowP = (/* @__PURE__ */ new Date()).toISOString();
+        const keyOk = (kk) => !scP || String(kk || "").split("|")[0] === scP;
+        if (opP === "add") {
+          const kk = String(bP.key || "").slice(0, 120);
+          if (!kk) return bad("\u0645\u062d\u062a\u0627\u062c \u0627\u0644\u0641\u0631\u062f");
+          if (!keyOk(kk)) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062f \u062f\u0647 \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643", 403);
+          const mP = (docP.members || []).find((x) => String(x.k) === kk);
+          if (!mP) return bad("\u0627\u0644\u0641\u0631\u062f \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
+          const stageP = String(bP.stage || "").trim().slice(0, 60);
+          if (!stageP) return bad("\u0627\u0643\u062a\u0628 \u0627\u0644\u0645\u0631\u062d\u0644\u0629 \u0627\u0644\u0644\u064a \u0627\u062a\u062c\u0627\u0648\u0632\u0647\u0627");
+          const dateP = String(bP.date || nowP.slice(0, 10)).slice(0, 20);
+          const reasonP = String(bP.reason || "").slice(0, 160);
+          const rowP = { id: Date.now(), key: kk, member: String(mP.name || ""), sector: String(mP.sector || ""), stage: stageP, date: dateP, reason: reasonP, by: whoP, ts: nowP };
+          listP.push(rowP);
+          await env.SCOUT_KV.put("pass_v1", JSON.stringify(listP));
+          await logEdit(env, { who: whoP, what: "\u062a\u0633\u062c\u064a\u0644 \u0627\u062c\u062a\u064a\u0627\u0632", target: String(mP.name || kk), field: "\u0627\u0644\u0627\u062c\u062a\u064a\u0627\u0632", before: "", after: stageP + " \u00b7 " + dateP });
+          return json({ ok: true, item: rowP, stats: statsP(), src: "kv-pass" });
+        }
+        if (opP === "del") {
+          const idP = Number(bP.id || 0);
+          const rowD = listP.find((x) => Number(x.id) === idP);
+          if (!rowD) return bad("\u0627\u0644\u062a\u0633\u062c\u064a\u0644 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
+          if (!keyOk(rowD.key)) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062f \u062f\u0647 \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643", 403);
+          listP = listP.filter((x) => Number(x.id) !== idP);
+          await env.SCOUT_KV.put("pass_v1", JSON.stringify(listP));
+          await logEdit(env, { who: whoP, what: "\u062d\u0630\u0641 \u0627\u062c\u062a\u064a\u0627\u0632", target: String(rowD.member || rowD.key), field: "\u0627\u0644\u0627\u062c\u062a\u064a\u0627\u0632", before: String(rowD.stage || ""), after: "\u0645\u062d\u0630\u0648\u0641" });
+          return json({ ok: true, stats: statsP(), src: "kv-pass" });
+        }
+        if (opP === "import") {
+          const rowsI = Array.isArray(bP.rows) ? bP.rows.slice(0, 3000) : [];
+          if (!rowsI.length) return bad("\u0645\u0641\u064a\u0634 \u0635\u0641\u0648\u0641");
+          const preview = bP.preview !== false;
+          const okI = [];
+          const badI = [];
+          rowsI.forEach((r0) => {
+            const kk = String(r0.key || "").slice(0, 120);
+            const st0 = String(r0.stage || "").trim().slice(0, 60);
+            const m0 = (docP.members || []).find((x) => String(x.k) === kk);
+            if (!kk || !st0 || !m0 || !keyOk(kk)) badI.push({ key: kk, stage: st0 });
+            else okI.push({ key: kk, member: String(m0.name || ""), sector: String(m0.sector || ""), stage: st0, date: String(r0.date || nowP.slice(0, 10)).slice(0, 20), reason: String(r0.reason || "").slice(0, 160) });
+          });
+          if (preview) return json({ preview: true, will_add: okI.length, rejected: badI.length, sample: okI.slice(0, 20), rejected_sample: badI.slice(0, 20), src: "kv-pass" });
+          okI.forEach((r1) => listP.push(Object.assign({ id: Date.now() + Math.floor(Math.random() * 1000), by: whoP, ts: nowP }, r1)));
+          await env.SCOUT_KV.put("pass_v1", JSON.stringify(listP));
+          await logEdit(env, { who: whoP, what: "\u0631\u0641\u0639 \u0634\u064a\u062a \u0627\u062c\u062a\u064a\u0627\u0632", target: "\u0627\u0644\u0627\u062c\u062a\u064a\u0627\u0632", field: "\u0635\u0641\u0648\u0641", before: "", after: String(okI.length) + " \u0635\u0641" });
+          return json({ ok: true, added: okI.length, rejected: badI.length, stats: statsP(), src: "kv-pass" });
+        }
+        return bad("\u0639\u0645\u0644\u064a\u0629 \u063a\u064a\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
       }
       if (p === "/api/years") {
         const kv = await kvJson(env, "years", { years: [], history: {} });
