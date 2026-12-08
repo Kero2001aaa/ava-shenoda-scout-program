@@ -3065,13 +3065,32 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const kv = (a, b) => '<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>' + a + '</span><b>' + b + '</b></div>';
       const secs = (rep.sectors || []).slice(0, 8).map((s) => kv(s.sector || '—', nums(s.n) + ' فرد')).join('');
       root.innerHTML =
-        '<div class="card tight" style="padding:10px"><div class="row between"><b>تقارير سريعة</b><button class="btn ghost sm" id="repPrint">طباعة</button></div><div class="hint" style="margin-top:6px">الأرقام من نفس مصادر الشاشات — بتتحدث مع كل فتح.</div></div>' +
+        '<div class="card tight" style="padding:10px"><div class="row between"><b>تقارير سريعة</b><span><button class="btn ghost sm" id="repCsv">تنزيل Excel</button> <button class="btn ghost sm" id="repPrint">طباعة / حفظ PDF</button></span></div><div class="hint" style="margin-top:6px">الأرقام من نفس مصادر الشاشات — بتتحدث مع كل فتح. الطباعة بتطلع الشاشة من غير القوايم والأزرار.</div></div>' +
         '<div class="card"><div class="sec-h"><span class="sec-n">إحصائي</span></div>' + kv('إجمالي الأفراد', nums(rep.n || rep.base)) + kv('القطاعات', nums((rep.sectors || []).length)) + secs + '</div>' +
         '<div class="card"><div class="sec-h"><span class="sec-n">مالي</span></div>' + kv('المطلوب', nums(tot.req) + ' جنيه') + kv('المدفوع', nums(tot.paid) + ' جنيه') + kv('الباقي', nums(tot.left_amt) + ' جنيه') + '</div>' +
         '<div class="card"><div class="sec-h"><span class="sec-n">حضور</span></div>' + (((att.att || []).length) ? kv('سجلات الحضور', nums((att.att || []).length)) : '<div class="empty">مفيش سجلات حضور لحد الآن</div>') + '</div>' +
         '<div class="card"><div class="sec-h"><span class="sec-n">شارات واجتياز</span></div>' + kv('شارات في الكتالوج', nums((bad.catalog || []).length)) + kv('منح شارات', nums((bad.badges || []).length)) + kv('اجتيازات مسجّلة', nums((pas.pass || []).length)) + '</div>';
       const pb = root.querySelector('#repPrint');
       if (pb) pb.onclick = () => { try { window.print(); } catch (e) {} };
+      const cb = root.querySelector('#repCsv');
+      if (cb) cb.onclick = () => {
+        const L = [];
+        L.push(['التقرير', 'البند', 'القيمة']);
+        L.push(['إحصائي', 'إجمالي الأفراد', String(rep.n || rep.base || 0)]);
+        L.push(['إحصائي', 'عدد القطاعات', String((rep.sectors || []).length)]);
+        (rep.sectors || []).forEach((s) => L.push(['إحصائي', String(s.sector || ''), String(s.n || 0)]));
+        L.push(['مالي', 'المطلوب', String(tot.req || 0)]);
+        L.push(['مالي', 'المدفوع', String(tot.paid || 0)]);
+        L.push(['مالي', 'الباقي', String(tot.left_amt || 0)]);
+        L.push(['حضور', 'سجلات الحضور', String((att.att || []).length)]);
+        L.push(['شارات', 'شارات في الكتالوج', String((bad.catalog || []).length)]);
+        L.push(['شارات', 'منح شارات', String((bad.badges || []).length)]);
+        L.push(['اجتياز', 'اجتيازات مسجّلة', String((pas.pass || []).length)]);
+        const csv = '\ufeff' + L.map((r) => r.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+        const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+        const a = document.createElement('a'); a.href = url; a.download = 'reports.csv'; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      };
     });
   };
   (window.REP_PARTS = window.REP_PARTS || {}).tpl = function (root) { root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>'; draw(root); };
