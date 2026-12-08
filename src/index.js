@@ -386,7 +386,31 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
+var RULES_KEY = "rules_v1";
+var RULE_DEFS = [
+  { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
+  { key: "custody_days", value: "14", kind: "num", label: "مدة العهدة (يوم)", note: "بعد كام يوم تتحول العهدة لتنبيه تأخير" },
+  { key: "signup_auto", value: "0", kind: "bool", label: "قبول الحسابات الجديدة تلقائيًا", note: "0 = بانتظار موافقة، 1 = قبول تلقائي" }
+];
+async function rulesLoad(env) {
+  try {
+    const raw = await env.SCOUT_KV.get(RULES_KEY);
+    const o = raw ? JSON.parse(raw) : {};
+    return o && typeof o === "object" ? o : {};
+  } catch (e) {
+    return {};
+  }
+}
+async function rulesSave(env, o) {
+  await env.SCOUT_KV.put(RULES_KEY, JSON.stringify(o));
+}
 var ruleVal = /* @__PURE__ */ __name(async (env, key, dflt2) => {
+  try {
+    const kv = await rulesLoad(env);
+    const r0 = kv[key];
+    if (r0 && r0.enabled !== false && r0.value != null && String(r0.value) !== "") return r0.value;
+  } catch (e) {
+  }
   try {
     const r = await env.DB.prepare("SELECT value, enabled FROM rules WHERE key = ?").bind(key).first();
     if (!r || !r.enabled) return dflt2;
@@ -4615,50 +4639,33 @@ var index_default = {
         return json(out);
       }
       if (p === "/api/rules") {
-        const RULE_DEFS = [
-          { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
-          { key: "custody_days", value: "14", kind: "num", label: "مدة العهدة (يوم)", note: "بعد كام يوم تتحول العهدة لتنبيه تأخير" },
-          { key: "signup_auto", value: "0", kind: "bool", label: "قبول الحسابات الجديدة تلقائيًا", note: "0 = بانتظار موافقة، 1 = قبول تلقائي" }
-        ];
         if (req.method === "GET") {
-          const rows = await env.DB.prepare("SELECT key, value, kind, label, note, enabled, updated_at, updated_by FROM rules ORDER BY id").all();
-          const stored = (rows.results || []).map((r) => Object.assign({}, r, { source: "stored" }));
-          const have = {};
-          stored.forEach((r) => { have[String(r.key)] = 1; });
-          const missing = RULE_DEFS.filter((d) => !have[d.key]).map((d) => Object.assign({ enabled: 1, source: "default" }, d));
-          return json({ rules: stored.concat(missing) });
+          const kvR = await rulesLoad(env);
+          const list = RULE_DEFS.map((d) => {
+            const st = kvR[d.key];
+            return st
+              ? Object.assign({}, d, { value: String(st.value), enabled: st.enabled === false ? 0 : 1, updated_at: st.at || null, updated_by: st.by || "", source: "stored" })
+              : Object.assign({}, d, { enabled: 1, updated_at: null, updated_by: "", source: "default" });
+          });
+          return json({ rules: list, src: "kv-rules" });
         }
-        if (!canWrite(sess, "view")) return json({ error: "\u0627\u0644\u062A\u0639\u062F\u064A\u0644 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0639\u062F\u064A\u0644" }, 403);
-        const b = await req.json().catch(() => ({}));
-        const key = String(b.key || "").slice(0, 40);
-        if (!key) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0633\u0645 \u0627\u0644\u0642\u0627\u0639\u062F\u0629");
-        let cur = await env.DB.prepare("SELECT * FROM rules WHERE key = ?").bind(key).first();
-        if (!cur) {
-          const d0 = RULE_DEFS.find((x) => x.key === key);
-          if (!d0) return bad("القاعدة مش موجودة", 404);
-          await env.DB.prepare("INSERT INTO rules(key, value, kind, label, note, enabled, updated_at, updated_by) VALUES(?,?,?,?,?,1,?,?)").bind(key, d0.value, d0.kind, d0.label, d0.note, (/* @__PURE__ */ new Date()).toISOString(), String(sess.name || "النظام").slice(0, 40)).run();
-          cur = await env.DB.prepare("SELECT * FROM rules WHERE key = ?").bind(key).first();
-          if (!cur) return bad("مش قادر أضيف القاعدة", 500);
+        if (!canWrite(sess, "view")) return json({ error: "\u0627\u0644\u062a\u0639\u062f\u064a\u0644 \u0645\u062d\u062a\u0627\u062c \u0635\u0644\u0627\u062d\u064a\u0629 \u062a\u0639\u062f\u064a\u0644", need: "view", code: 403 }, 403);
+        const bR = await req.json().catch(() => ({}));
+        const keyR = String(bR.key || "").slice(0, 40);
+        const defR = RULE_DEFS.find((x) => x.key === keyR);
+        if (!defR) return bad("\u0627\u0644\u0642\u0627\u0639\u062f\u0629 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f\u0629", 404);
+        const valR = String(bR.value == null ? "" : bR.value).trim().slice(0, 60);
+        if (defR.kind === "num") {
+          if (!/^-?\d+(\.\d+)?$/.test(valR)) return bad("\u0627\u0644\u0642\u064a\u0645\u0629 \u0644\u0627\u0632\u0645 \u0631\u0642\u0645");
+          if (Number(valR) < 0) return bad("\u0627\u0644\u0642\u064a\u0645\u0629 \u0645\u0627\u064a\u0646\u0641\u0639\u0634 \u062a\u0643\u0648\u0646 \u0633\u0627\u0644\u0628\u0629");
         }
-        if (!cur) return bad("\u0627\u0644\u0642\u0627\u0639\u062F\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
-        if (b.op === "toggle") {
-          const en = cur.enabled ? 0 : 1;
-          await env.DB.prepare("UPDATE rules SET enabled = ?, updated_at = ?, updated_by = ? WHERE key = ?").bind(en, (/* @__PURE__ */ new Date()).toISOString(), sess.name, key).run();
-          await logEdit(env, { who: sess.name, what: en ? "\u062A\u0641\u0639\u064A\u0644 \u0642\u0627\u0639\u062F\u0629" : "\u0625\u064A\u0642\u0627\u0641 \u0642\u0627\u0639\u062F\u0629", target: key, field: "\u0645\u0641\u0639\u0651\u0644\u0629", before: String(cur.enabled), after: String(en) });
-          return json({ ok: true, key, enabled: en });
-        }
-        const val = String(b.value == null ? "" : b.value).trim().slice(0, 60);
-        if (cur.kind === "num") {
-          if (!/^-?\d+(\.\d+)?$/.test(val)) return bad("\u0627\u0644\u0642\u064A\u0645\u0629 \u0644\u0627\u0632\u0645 \u0631\u0642\u0645");
-          if (Number(val) < 0) return bad("\u0627\u0644\u0642\u064A\u0645\u0629 \u0645\u0627\u064A\u0646\u0641\u0639\u0634 \u062A\u0643\u0648\u0646 \u0633\u0627\u0644\u0628\u0629");
-        }
-        if (cur.kind === "bool" && val !== "0" && val !== "1") return bad("\u0627\u0644\u0642\u064A\u0645\u0629 0 \u0623\u0648 1");
-        if (key === "family_split" && ["none", "equal"].indexOf(val) < 0) return bad("\u0627\u0644\u0642\u064A\u0645\u0629 \u0644\u0627\u0632\u0645 none \u0623\u0648 equal");
-        if (key === "late_days" && Number(val) < 1) return bad("\u0627\u0644\u062D\u062F \u0644\u0627\u0632\u0645 \u064A\u0648\u0645 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644");
-        if (key === "stage_age_gap" && Number(val) > 6) return bad("\u0627\u0644\u0641\u0631\u0642 \u0643\u0628\u064A\u0631 \u0623\u0648\u064A");
-        await env.DB.prepare("UPDATE rules SET value = ?, updated_at = ?, updated_by = ? WHERE key = ?").bind(val, (/* @__PURE__ */ new Date()).toISOString(), sess.name, key).run();
-        await logEdit(env, { who: sess.name, what: "\u062A\u0639\u062F\u064A\u0644 \u0642\u0627\u0639\u062F\u0629", target: key, field: cur.label, before: cur.value, after: val });
-        return json({ ok: true, key, value: val });
+        if (defR.kind === "bool" && valR !== "0" && valR !== "1") return bad("\u0627\u0644\u0642\u064a\u0645\u0629 0 \u0623\u0648 1");
+        const kvW = await rulesLoad(env);
+        const beforeR = kvW[keyR] ? String(kvW[keyR].value) : String(defR.value);
+        kvW[keyR] = { value: valR, enabled: kvW[keyR] ? kvW[keyR].enabled !== false : true, at: (/* @__PURE__ */ new Date()).toISOString(), by: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40) };
+        await rulesSave(env, kvW);
+        await logEdit(env, { who: sess.name, what: "\u062a\u0639\u062f\u064a\u0644 \u0642\u0627\u0639\u062f\u0629", target: defR.label || keyR, field: keyR, before: beforeR, after: valR });
+        return json({ ok: true, key: keyR, value: valR, src: "kv-rules" });
       }
       if (p === "/api/structure") {
         if (req.method === "GET") {
