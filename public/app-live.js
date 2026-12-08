@@ -4087,7 +4087,9 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   const n = (v) => Number(v || 0).toLocaleString('en-US');
   const api = (u, b) => fetch(u, b ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) } : { cache: 'no-store' }).then((r) => r.json().catch(() => ({})));
   const FIELDS = [['name', 'الاسم'], ['stage', 'المرحلة'], ['notes', 'ملاحظات'], ['status', 'الحالة'], ['nid', 'الرقم القومي']];
-  const G = { q: '', st: '', rows: [], sel: {}, page: 0, msg: '' };
+  const gridCanNid = () => { try { const p = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(p.nid || 'none') !== 'none'; } catch (e) { return false; } };
+  const gridCols = () => FIELDS.filter((f) => f[0] !== 'nid' || gridCanNid());
+  const G = { q: '', st: '', rows: [], sel: {}, page: 0, msg: '', pend: null, last: null };
   window.GRID = G;
   window.quickEdit = function (q) { G.q = q || ''; G.page = 0; G.sel = {}; try { if (typeof go === 'function') go('grid'); } catch (e) {} };
 
@@ -4113,11 +4115,14 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         return '<tr data-row="' + esc(m.key) + '">' +
           '<td><input type="checkbox" data-sel="' + esc(m.key) + '" ' + (G.sel[m.key] ? 'checked' : '') + '></td>' +
           '<td class="hint">' + esc(m.sector) + ' · ' + esc(m.no) + '</td>' +
-          FIELDS.map((f) => '<td><input class="in cell" data-k="' + esc(m.key) + '" data-f="' + f[0] + '" value="' + esc(m[f[0]] || '') + '"></td>').join('') +
+          gridCols().map((f) => '<td><input class="in cell" data-k="' + esc(m.key) + '" data-f="' + f[0] + '" value="' + esc(m[f[0]] || '') + '"></td>').join('') +
           '<td><button class="btn ghost sm" data-del="' + esc(m.key) + '">حذف</button></td>' +
           '</tr>';
       }).join('');
-      root.innerHTML = '<div class="card tight"><div class="row" style="gap:8px">' +
+      const bar = G.pend
+        ? '<div class="card tight" style="padding:10px;border:1px solid #f0c36d;background:#fffaf0"><div class="row between"><b>تعديل: ' + esc(G.pend.label) + '</b><span class="hint">' + esc(G.pend.name) + '</span></div><div class="row between" style="margin-top:6px"><span>قبل</span><b>' + esc(G.pend.from || '—') + '</b></div><div class="row between" style="margin-top:4px"><span>بعد</span><b>' + esc(G.pend.to || '—') + '</b></div><div class="row" style="gap:8px;margin-top:8px"><button class="btn sm" id="gpvSave">احفظ التعديل</button><button class="btn ghost sm" id="gpvCancel">تراجع</button></div></div>'
+        : (G.last ? '<div class="card tight" style="padding:10px"><div class="row between"><span class="hint">آخر تعديل: ' + esc(G.last.label) + ' من ' + esc(G.last.from || '—') + ' إلى ' + esc(G.last.to || '—') + '</span><button class="chip" id="gundo">تراجع</button></div></div>' : '');
+      root.innerHTML = bar + '<div class="card tight"><div class="row" style="gap:8px">' +
         '<input class="in" id="gq" placeholder="دوّر بالاسم…" value="' + esc(G.q) + '" style="flex:1">' +
         '<select class="in" id="gst" style="width:110px">' + [['', 'كل الحالات'], ['نشط', 'نشط'], ['مجمد', 'مجمد'], ['محذوف', 'محذوف']].map((x) => '<option value="' + x[0] + '"' + (G.st === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>' +
         '<button class="btn ghost sm" id="gprev">السابق</button><button class="btn ghost sm" id="gnext">التالي</button></div>' +
@@ -4153,14 +4158,43 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         b.onchange = function () { G.sel[b.dataset.sel] = b.checked; const c = root.querySelector('#gseln'); if (c) c.textContent = Object.keys(G.sel).filter((k) => G.sel[k]).length; };
       });
       root.querySelectorAll('[data-k][data-f]').forEach(function (inp) {
-        inp.onchange = async function () {
+        inp.onchange = function () {
           const m = G.rows.find((x) => x.key === inp.dataset.k);
-          const patch = {}; patch[inp.dataset.f] = inp.value;
-          const ok = await saveOne(m, patch);
-          if (!ok) { inp.value = m[inp.dataset.f] || ''; }
-          else { m[inp.dataset.f] = inp.value; }
+          const f = inp.dataset.f;
+          const from = String(m[f] == null ? '' : m[f]);
+          const to = String(inp.value == null ? '' : inp.value);
+          inp.value = from;
+          if (from === to) return;
+          const lbl = (FIELDS.filter((x) => x[0] === f)[0] || ['', f])[1];
+          G.pend = { key: m.key, f: f, from: from, to: to, label: lbl, name: m.name || '' };
+          draw();
         };
       });
+      const pvSave = root.querySelector('#gpvSave');
+      if (pvSave) pvSave.onclick = async function () {
+        const pd = G.pend;
+        const m = G.rows.find((x) => x.key === pd.key);
+        const patch = {}; patch[pd.f] = pd.to;
+        const ok = await saveOne(m, patch);
+        if (!ok) { if (typeof window.toast === 'function') window.toast('مش قادر أحفظ التعديل', 'bad'); return; }
+        m[pd.f] = pd.to;
+        G.last = pd; G.pend = null;
+        if (typeof window.toast === 'function') window.toast('اتحفظ التعديل', 'ok');
+        draw();
+      };
+      const pvCancel = root.querySelector('#gpvCancel');
+      if (pvCancel) pvCancel.onclick = function () { G.pend = null; draw(); };
+      const unBtn = root.querySelector('#gundo');
+      if (unBtn) unBtn.onclick = async function () {
+        const ls = G.last;
+        const m = G.rows.find((x) => x.key === ls.key);
+        const patch = {}; patch[ls.f] = ls.from;
+        const ok = await saveOne(m, patch);
+        if (!ok) { if (typeof window.toast === 'function') window.toast('مش قادر أرجع التعديل', 'bad'); return; }
+        m[ls.f] = ls.from; G.last = null;
+        if (typeof window.toast === 'function') window.toast('رجع زي الأول', 'ok');
+        draw();
+      };
       const gst = root.querySelector('#gst');
       if (gst) gst.onchange = function () { G.st = gst.value; G.page = 0; load(); };
       root.querySelectorAll('[data-del]').forEach(function (b) {
