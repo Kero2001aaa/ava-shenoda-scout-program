@@ -630,7 +630,10 @@ var actFor = /* @__PURE__ */ __name((p, method, sess) => {
     act = "paid";
     if (!canSee(sess, "paid") && canSee(sess, "money")) act = "money";
   } else if (p === "/api/pays" || p === "/api/cash" || p === "/api/pay" || p === "/api/pay2") act = "money";
-  else if (p === "/api/store") {
+  else if (p === "/api/visit") {
+    act = "view";
+    writeNeedsEdit = false;
+  } else if (p === "/api/store") {
     act = "view";
     writeNeedsEdit = isW;
   } else if (p === "/api/import") {
@@ -672,6 +675,40 @@ var actFor = /* @__PURE__ */ __name((p, method, sess) => {
   }
   return { act, writeNeedsEdit };
 }, "actFor");
+// ===== بوابة صلاحيات واحدة لكل مسار: القراءة والكتابة بتتحدد قبل تنفيذ أي مسار =====
+// قبل كده كان فيه مسارات كتابة بتتنفذ قبل بوابة الصلاحيات القديمة (فلوس الخزنة، الاشتراك السنوي، النسخة الاحتياطية، seed المستند)،
+// فأي حساب داخل — حتى حساب قراءة فقط — كان يقدر يكتب فيها. الخريطة دي بتغطي كل مسار،
+// واللي مش مذكور فيها بياخد الافتراضي: قراءة view، وكتابة edit (يعني مفيش مسار كتابة من غير صلاحية).
+var ROUTE_ACT = {
+  "/api/members": "view", "/api/family": "view", "/api/search": "view", "/api/positions": "view", "/api/summary": "view",
+  "/api/counts": "view", "/api/alarms": "view", "/api/report": "view", "/api/badges": "view", "/api/act": "view", "/api/data": "view",
+  "/api/card": "edit", "/api/member": "edit", "/api/member/edit": "edit", "/api/member/add": "edit", "/api/member/del": "edit",
+  "/api/pays": "money", "/api/pay": "money", "/api/pay2": "money", "/api/cash": "money", "/api/money": "money",
+  "/api/fees": "money", "/api/subs": "money", "/api/sub": "money", "/api/campfin": "money", "/api/camp": "money", "/api/events": "money",
+  "/api/export": "export", "/api/export/full": "export", "/api/export/csv": "export", "/api/export/doc": "export",
+  "/api/export/members": "export", "/api/export/reference": "export", "/api/import": "edit",
+  "/api/accounts": "accounts", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "accounts", "/api/logins": "accounts",
+  "/api/backup": "accounts", "/api/doc/seed": "accounts", "/api/migrate21": "accounts",
+  "/api/settings": "view", "/api/tpl": "view", "/api/rules": "view",
+  "/api/structure": "view", "/api/graph": "struct", "/api/struct/parse": "edit",
+  "/api/year": "view", "/api/years": "view", "/api/years/plan": "edit", "/api/freeze": "view",
+  "/api/store": "view", "/api/att": "view"
+};
+// مسارات الدخول نفسها: مبتتحسبش على البوابة (مفيش جلسة قبلها)
+var PUBLIC_API = ["/api/login", "/api/forgot", "/api/setup", "/api/signup", "/api/verify/status", "/api/logout", "/api/me", "/api/health", "/api/sectors-public", "/api/visit", "/api/wa/inbound"];
+var permGate = /* @__PURE__ */ __name((sess, p, method) => {
+  if (String(p).indexOf("/api/") !== 0) return null;
+  if (PUBLIC_API.indexOf(p) >= 0) return null;
+  const isW = method !== "GET" && method !== "HEAD";
+  const act = ROUTE_ACT[p] || (isW ? "edit" : "view");
+  if (!isW) {
+    if (act === "money" && (canSee(sess, "money") || canSee(sess, "paid"))) return null;
+    if (canSee(sess, act)) return null;
+    return json({ error: "ممنوع — مالكش صلاحية «" + act + "»", need: act, code: 403 }, 403);
+  }
+  if (canWrite(sess, act)) return null;
+  return json({ error: "ممنوع — التعديل محتاج صلاحية تعديل على «" + act + "»", need: act, code: 403 }, 403);
+}, "permGate");
 // ===== سلم المراحل الثابت (مصدر واحد للقوايم) =====
 var STAGE_BY_SECTOR = {
   "براعم": ["ثالثة ابتدائي", "رابعة ابتدائي"],
@@ -2920,6 +2957,11 @@ var index_default = {
       return new Response(LOGIN_HTML, { status: 401, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (p === "/data/real.json" || p.startsWith("/data/")) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+    // ===== بوابة واحدة لكل المسارات: الصلاحية بتتقرر قبل تنفيذ أي مسار (قراءة أو كتابة) =====
+    {
+      const gateRes = permGate(sess, p, req.method);
+      if (gateRes) return gateRes;
+    }
     {
       const docRes = await docRoute(p, req, env, sess, u);
       if (docRes) return docRes;
