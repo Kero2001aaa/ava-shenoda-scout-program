@@ -3841,7 +3841,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         '<div class="hint" style="margin-top:4px">التحقق على السيرفر: رقم قومي ١٤ رقم غير مكرر، تليفون ١٠ أرقام على الأقل، والمرحلة تتبع القطاع.</div></div>' +
         '<div class="hint" style="margin-top:6px">بتعدّل في الخلية وبتحفظ لوحدها لما تخرج منها. كل تعديل بيمر على نفس بوابة السيرفر (تحقق + صلاحية + تدقيق قبل/بعد). صفحة ' + (G.page + 1) + '</div>' +
         (G.msg ? '<div class="notice" style="margin-top:6px">' + esc(G.msg) + '</div>' : '') + '</div>' +
-        '<div class="card tight" style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">' +
+        '<div class="card tight" style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table style="min-width:820px;border-collapse:collapse;font-size:13px">' +
         '<thead><tr><th></th><th>القطاع</th>' + FIELDS.map((f) => '<th>' + f[1] + '</th>').join('') + '<th></th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
         '<div class="card tight"><div class="sec-h"><span class="sec-n">تعديل جماعي للمحدد</span><span class="sec-c" id="gseln">' + Object.keys(G.sel).filter((k) => G.sel[k]).length + '</span></div>' +
         '<div class="row" style="gap:8px;margin-top:8px"><select class="in" id="gfield" style="flex:1">' + FIELDS.map((f) => '<option value="' + f[0] + '">' + f[1] + '</option>').join('') + '</select>' +
