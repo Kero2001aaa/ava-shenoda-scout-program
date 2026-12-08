@@ -49,7 +49,7 @@ var loginLog = /* @__PURE__ */ __name(async (env, rec) => {
     return false;
   }
 }, "loginLog");
-var AUD_KIND = { edit: "تعديل فرد", payment: "دفعة", att: "حضور", year: "انتقال سنة", store: "المخزن", att_contact: "تواصل", seed: "تهيئة", kv: "تعديل إعداد" };
+var AUD_KIND = { edit: "تعديل فرد", add: "إضافة فرد", del: "حذف فرد", payment: "دفعة", att: "حضور", year: "انتقال سنة", store: "المخزن", att_contact: "تواصل", seed: "تهيئة", kv: "تعديل إعداد" };
 var auditRows = /* @__PURE__ */ __name(async (env) => {
   const out = [];
   let doc = null;
@@ -675,13 +675,13 @@ var actFor = /* @__PURE__ */ __name((p, method, sess) => {
 // ===== سلم المراحل الثابت (مصدر واحد للقوايم) =====
 var STAGE_BY_SECTOR = {
   "براعم": ["ثالثة ابتدائي", "رابعة ابتدائي"],
-  "أشبال": ["خامسة ابتدائي", "سادسة ابتدائي"],
-  "زهرات": ["خامسة ابتدائي", "سادسة ابتدائي"],
+  "أشبال": ["رابعة ابتدائي", "خامسة ابتدائي", "سادسة ابتدائي"],
+  "زهرات": ["رابعة ابتدائي", "خامسة ابتدائي", "سادسة ابتدائي"],
   "كشافة": ["أولى اعدادي", "ثانية اعدادي", "ثالثة اعدادي"],
   "مرشدات": ["أولى اعدادي", "ثانية اعدادي", "ثالثة اعدادي"],
   "متقدم": ["أولى ثانوي", "ثانية ثانوي"],
   "رائدات": ["أولى ثانوي", "ثانية ثانوي"],
-  "جوالة": ["ثالثة ثانوي", "أولى جامعي"],
+  "جوالة": ["ثالثة ثانوي", "٣ ثانوي", "أولى جامعي", "أولى جامعة"],
   "مساعدين قادة": ["ثانية جامعي", "ثالثة جامعي", "رابعة جامعي", "خامسة جامعي"],
   "قادة": ["رابعة جامعي", "خامسة جامعي", "خريج"]
 };
@@ -772,13 +772,15 @@ var dateOk = /* @__PURE__ */ __name((v) => {
 }, "dateOk");
 var nameCheck = /* @__PURE__ */ __name((v) => {
   const s = String(v || "").trim();
-  if (s.split(/\s+/).filter(Boolean).length < 3) return "اكتب الاسم ثلاثي على الأقل";
+  const parts = s.split(/\s+/).filter(Boolean);
+  if (parts.length < 2) return "اكتب الاسم كلمتين على الأقل";
+  if (s.length > 80) return "الاسم أقصى ٨٠ حرف";
   if (/\d/.test(s)) return "الاسم مش فيه أرقام";
   return "";
 }, "nameCheck");
 var phoneCheck = /* @__PURE__ */ __name((v) => {
   const s = nidDigits(v);
-  if (!/^01\d{9}$/.test(s)) return "التليفون لازم ١١ رقم ويبدأ بـ ٠١";
+  if (!/^\d{10,15}$/.test(s)) return "التليفون لازم ١٠ أرقام على الأقل";
   return "";
 }, "phoneCheck");
 var stageAllowed = /* @__PURE__ */ __name((sec, stg) => {
@@ -788,6 +790,20 @@ var stageAllowed = /* @__PURE__ */ __name((sec, stg) => {
   if (!list.length) return true;
   return list.indexOf(stg) >= 0;
 }, "stageAllowed");
+// المرحلة معروفة لو موجودة في سلم أي قطاع (الصفوف القديمة فيها مراحل بره سلم قطاعها، ودي بتتحفظ بتحذير مش بمنع)
+var stageKnown = /* @__PURE__ */ __name((stg) => {
+  const s = String(stg || "").trim();
+  if (!s) return false;
+  if (s === "خريج") return true;
+  if (STAGE_LADDER.indexOf(s) >= 0) return true;
+  return Object.keys(STAGE_BY_SECTOR).some((k) => (STAGE_BY_SECTOR[k] || []).indexOf(s) >= 0);
+}, "stageKnown");
+// خطوة ٤: حالة الفرد. الصفوف القديمة اللي جاية من الشيت ملهاش حالة، وبتتعامل نشطة لحد ما تتغير.
+var MEMBER_STATUS = ["نشط", "مجمد", "محذوف"];
+var memberStatusOf = /* @__PURE__ */ __name((m) => {
+  const s = String((m && m.status) || "").trim();
+  return MEMBER_STATUS.indexOf(s) >= 0 ? s : "نشط";
+}, "memberStatusOf");
 var signupCheck = /* @__PURE__ */ __name(async (env, d) => {
   const errs = {};
   const eName = nameCheck(d.name);
@@ -819,7 +835,9 @@ var memberPatchCheck = /* @__PURE__ */ __name((patch) => {
   return errs;
 }, "memberPatchCheck");
 var MEMBER_FIELDS = {
-  name: { max: 60, check: /* @__PURE__ */ __name((v) => nameCheck(v), "check") },
+  name: { max: 80, check: /* @__PURE__ */ __name((v) => nameCheck(v), "check") },
+  nid: { max: 20, perm: "nid", check: /* @__PURE__ */ __name((v) => (!String(v || "").trim() ? "" : nidCheck(v)), "check") },
+  status: { max: 10, check: /* @__PURE__ */ __name((v) => (MEMBER_STATUS.indexOf(String(v || "").trim()) >= 0 ? "" : "الحالة لازم تكون: نشط أو مجمد أو محذوف"), "check") },
   stage: { max: 20, check: /* @__PURE__ */ __name((v) => String(v || "").trim() ? "" : "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0645\u0637\u0644\u0648\u0628\u0629", "check") },
   phone1: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
   phone2: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
@@ -1500,6 +1518,22 @@ function docMemberOut(m, doc) {
   return { id: m.id, sector: m.sector, roster_no: m.roster_no, sheet_row: m.sheet_row, name: m.name, stage: m.stage,
     phone1: m.phone1, p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: m.req, left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid };
 }
+// أسرة الفرد: الإخوات المسجلين بنفس اسم الأخ أو بنفس المفتاح المربوط.
+function famList(m, doc) {
+  const out = [];
+  const seen = {};
+  const sibName = String(m.sib_name || "").trim();
+  const push = (x) => {
+    if (!x || x.k === m.k || seen[x.k]) return;
+    seen[x.k] = 1;
+    out.push({ id: x.id, key: x.k, name: x.name, sector: x.sector, stage: x.stage, roster_no: x.roster_no });
+  };
+  (doc && doc.members || []).forEach((x) => {
+    if (sibName && (x.name || "").indexOf(sibName) === 0) push(x);
+    else if (m.sib && x.k === m.sib) push(x);
+  });
+  return out.slice(0, 20);
+}
 function docSectorAgg(list, doc) {
   const by = {};
   list.forEach((m) => {
@@ -1664,7 +1698,11 @@ async function docRoute(p, req, env, sess, u) {
   }
   if (p === "/api/data") {
     const doc = await docLoad(env);
-    let rows = scoped(doc.members).map((m) => docRowOut(m, doc));
+    const stD = String(u.searchParams.get("status") || "").trim();
+    let listD = scoped(doc.members);
+    if (stD && stD !== "الكل") listD = listD.filter((m) => memberStatusOf(m) === stD);
+    else if (!stD) listD = listD.filter((m) => memberStatusOf(m) !== "محذوف");
+    let rows = listD.map((m) => docRowOut(m, doc));
     if (!canSee(sess, "nid")) rows = rows.map((r) => Object.assign({}, r, { ph: "" }));
     if (!canSee(sess, "health")) rows = rows.map((r) => Object.assign({}, r, { h: "" }));
     if (!paid) rows = rows.map((r) => Object.assign({}, r, { pd: 0, rq: 0, p1: 0, p2: 0, p3: 0 }));
@@ -1692,12 +1730,15 @@ async function docRoute(p, req, env, sess, u) {
     const sec = String(u.searchParams.get("sector") || "").trim();
     const lim = Math.min(parseInt(u.searchParams.get("limit") || "60", 10) || 60, 300);
     const off = Math.max(parseInt(u.searchParams.get("offset") || "0", 10) || 0, 0);
+    const stq = String(u.searchParams.get("status") || "").trim();
     let list = scoped(doc.members);
     if (sec) list = list.filter((m) => m.sector === sec);
-    if (q) list = list.filter((m) => (m.name || "").indexOf(q) >= 0 || String(m.phone1 || "").indexOf(q) >= 0);
+    if (stq && stq !== "الكل") list = list.filter((m) => memberStatusOf(m) === stq);
+    else if (!stq) list = list.filter((m) => memberStatusOf(m) !== "محذوف");
+    if (q) list = list.filter((m) => (m.name || "").indexOf(q) >= 0 || String(m.phone1 || "").indexOf(q) >= 0 || String(m.nid || "").indexOf(q) >= 0);
     const showHealth = !!(sess && sess.kind !== "public" && canSee(sess, "health"));
     const rows = list.slice(off, off + lim).map((m) => {
-      const o = maskMember(sess, docMemberOut(m, doc));
+      const o = maskMember(sess, Object.assign(docMemberOut(m, doc), { nid: m.nid || "", status: memberStatusOf(m) }));
       if (showHealth) o.h = m.health || "";
       return o;
     });
@@ -1740,7 +1781,21 @@ async function docRoute(p, req, env, sess, u) {
     if (sc) {
       const outSec = idsE.filter((id) => { const mm0 = doc.members.find((x) => x.id === id); return !mm0 || mm0.sector !== sc; });
       if (outSec.length) return json({ error: "ممنوع — فيه أفراد بره قطاعك", code: 403 }, 403);
-    }    const whoE = String(sess.name || "الادمن").slice(0, 40);
+    }
+    // خطوة ٤: المرحلة معروفة، ولو الصف لسه متسق مع سلم قطاعه الجديدة لازم تفضل جواه.
+    // الصفوف القديمة اللي مرحلتها أصلاً بره سلم القطاع بتتحفظ بتحذير مش بمنع (زي أشبال/رابعة ابتدائي في البيانات الحقيقية).
+    if (patch.stage != null) {
+      const stgE = String(patch.stage || "").trim();
+      if (!stageKnown(stgE)) return json({ error: "المرحلة «" + stgE + "» مش من مراحل المجموعة", field: "stage", code: 400 }, 400);
+      const badStage = idsE.map((id) => doc.members.find((x) => x.id === id)).filter((m) => m && String(m.stage || "") !== stgE && stageAllowed(m.sector, m.stage) && !stageAllowed(m.sector, stgE));
+      if (badStage.length) return json({ error: "المرحلة «" + stgE + "» مش من قطاع " + badStage[0].sector, field: "stage", code: 400 }, 400);
+    }
+    const nidE = nidDigits(patch.nid == null ? "" : patch.nid);
+    if (nidE) {
+      const dup = doc.members.find((x) => idsE.indexOf(Number(x.id)) < 0 && nidDigits(x.nid || "") === nidE);
+      if (dup) return json({ error: "الرقم القومي ده مسجل بالفعل لفرد تاني في «" + dup.sector + "»", field: "nid", code: 400 }, 400);
+    }
+    const whoE = String(sess.name || "الادمن").slice(0, 40);
     const nowE = (/* @__PURE__ */ new Date()).toISOString();
     const outE = { ok: true, updated: 0, scanned: 0, changed: [], src: "kv-doc" };
     for (const id of idsE) {
@@ -1826,8 +1881,80 @@ async function docRoute(p, req, env, sess, u) {
     }
     return bad("عملية غير معروفة");
   }
+  if (p === "/api/member/add" && req.method === "POST") {
+    if (!canWrite(sess, "edit")) return denyP("edit");
+    const b = await req.json().catch(() => ({}));
+    const doc = await docLoad(env);
+    const nameN = String(b.name || "").trim();
+    const sectorN = String(b.sector || "").trim();
+    const stageN = String(b.stage || "").trim();
+    const nidN = nidDigits(b.nid || "");
+    const notesN = String(b.notes || "");
+    const statusN = String(b.status || "نشط").trim();
+    const errsN = {};
+    const eName = nameCheck(nameN); if (eName) errsN.name = eName;
+    ["phone1", "phone2", "phone3"].forEach((k) => { const v = String(b[k] || "").trim(); if (v) { const e = phoneCheck(v); if (e) errsN[k] = e; } });
+    if (nidN) { const eNid = nidCheck(nidN); if (eNid) errsN.nid = eNid; }
+    if (!sectorN) errsN.sector = "اختار القطاع";
+    else if (Object.keys(STAGE_BY_SECTOR).indexOf(sectorN) < 0) errsN.sector = "القطاع مش من قايمة القطاعات";
+    if (!stageN) errsN.stage = "اختار المرحلة";
+    else if (!stageKnown(stageN)) errsN.stage = "المرحلة دي مش من مراحل المجموعة";
+    else if (sectorN && !stageAllowed(sectorN, stageN)) errsN.stage = "المرحلة دي مش من قطاع " + sectorN;
+    if (notesN.length > 200) errsN.notes = "الملاحظات أقصى ٢٠٠ حرف";
+    if (MEMBER_STATUS.indexOf(statusN) < 0) errsN.status = "الحالة لازم تكون: نشط أو مجمد أو محذوف";
+    if (nidN && doc.members.some((x) => nidDigits(x.nid || "") === nidN)) errsN.nid = "الرقم القومي ده مسجل بالفعل لفرد تاني";
+    if (sc && sectorN && sectorN !== sc) errsN.sector = "ممنوع — بتضيف بره قطاعك";
+    if (Object.keys(errsN).length) {
+      const fN = Object.keys(errsN)[0];
+      return json({ error: errsN[fN], field: fN, errors: errsN }, 400);
+    }
+    const nowN = (/* @__PURE__ */ new Date()).toISOString();
+    const whoN = String(sess.name || "الادمن").slice(0, 40);
+    const rosterN = doc.members.filter((x) => x.sector === sectorN).reduce((a, x) => Math.max(a, Number(x.roster_no || 0)), 0) + 1;
+    const idN = doc.members.reduce((a, x) => Math.max(a, Number(x.id || 0)), 0) + 1;
+    const mN = { id: idN, k: sectorN + "|" + rosterN, sector: sectorN, roster_no: String(rosterN), sheet_row: "",
+      name: nameN, stage: stageN, ps: "", phone1: String(b.phone1 || ""), sib: String(b.has_sib || ""), sib_name: String(b.sib_name || ""),
+      sib_sector: String(b.sib_sector || ""), p1: "0", p2: "0", p3: "0", sheet_paid: "0", lf: "", req: Number(b.req || 0),
+      health: String(b.health || ""), notes: notesN, nid: nidN, status: statusN, created_at: nowN, created_by: whoN };
+    doc.members.push(mN);
+    doc.updated_at = nowN;
+    docLog(doc, { at: nowN, actor: whoN, kind: "add", memberId: Number(idN), member: nameN, field: "فرد جديد",
+      before: "", after: [sectorN, stageN, statusN].join(" · "), note: "إضافة من التطبيق" });
+    await docSave(env, doc);
+    const warnN = sectorN && !stageAllowed(sectorN, stageN) ? ["المرحلة «" + stageN + "» مش في سلم قطاع " + sectorN + " — اتسجلت بتحذير"] : [];
+    return json({ ok: true, id: mN.id, key: mN.k, member: mN, warnings: warnN, src: "kv-doc" });
+  }
+  if (p === "/api/member/del" && req.method === "POST") {
+    if (!canWrite(sess, "edit")) return denyP("edit");
+    const b = await req.json().catch(() => ({}));
+    const doc = await docLoad(env);
+    const idD = Number(b.id || 0);
+    const keyD = String(b.key || "").trim();
+    const mD = idD ? doc.members.find((x) => Number(x.id) === idD) : keyD ? doc.members.find((x) => x.k === keyD) : null;
+    if (!mD) return bad("الفرد مش موجود", 404);
+    if (sc && mD.sector !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);
+    const beforeD = memberStatusOf(mD);
+    if (beforeD === "محذوف") return json({ ok: true, already: true, id: mD.id, status: "محذوف" });
+    const nowD = (/* @__PURE__ */ new Date()).toISOString();
+    const whoD = String(sess.name || "الادمن").slice(0, 40);
+    mD.status = "محذوف";
+    mD.deleted_at = nowD;
+    mD.deleted_by = whoD;
+    doc.updated_at = nowD;
+    docLog(doc, { at: nowD, actor: whoD, kind: "del", memberId: Number(mD.id), member: mD.name, field: "الحالة",
+      before: beforeD, after: "محذوف", note: "حذف من التطبيق — البيانات متسجلة والأثر باقي" });
+    await docSave(env, doc);
+    return json({ ok: true, id: mD.id, key: mD.k, status: "محذوف", soft: true, src: "kv-doc" });
+  }
   if (p === "/api/family") {
     const doc = await docLoad(env);
+    const qFam = String(u.searchParams.get("q") || "").trim();
+    if (qFam) {
+      // بحث الأسرة: بيدور في اسم الفرد وفي اسم الأخ/الأسرة وبيرجع كل مطابق.
+      const hitF = scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف" && ((m.name || "").indexOf(qFam) >= 0 || (m.sib_name || "").indexOf(qFam) >= 0));
+      const outF = hitF.slice(0, 200).map((m) => ({ id: m.id, key: m.k, name: m.name, sector: m.sector, stage: m.stage, roster_no: m.roster_no, sib_name: m.sib_name || "", status: memberStatusOf(m) }));
+      return json({ q: qFam, total: hitF.length, rows: outF, src: "kv-doc" });
+    }
     const idF = Number(u.searchParams.get("member") || u.searchParams.get("id") || 0);
     const keyF = String(u.searchParams.get("key") || "").trim();
     const m = idF ? doc.members.find((x) => x.id === idF) : keyF ? doc.members.find((x) => x.k === keyF) : null;
@@ -1965,9 +2092,11 @@ async function docRoute(p, req, env, sess, u) {
     const myLog = (doc.changes || []).filter((c) => c.memberId === m.id).slice(-10).reverse()
       .map((c) => ({ ts: c.at, who: c.actor, what: c.note || c.kind || "", field: c.field || "", before: c.before || "", after: c.after == null ? "" : String(c.after) }));
     const pd = docPaid(m, doc);
-    const member = maskMember(sess, Object.assign({}, m, { num: m.roster_no, paid: pd, left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid }));
+    const member = maskMember(sess, Object.assign({}, m, { num: m.roster_no, paid: pd, left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid, status: memberStatusOf(m), nid: m.nid || "" }));
+    const famCard = famList(m, doc);
     const out = {
       member,
+      family: famCard,
       money: { paid: pd, req: Number(m.req || 0), left: docLeft(m, doc), sheet_paid: Number(m.sheet_paid || 0), pay_sum: paySum, mode: "kv-doc", diff: pd - Number(m.sheet_paid || 0) },
       pays, paySum, camp: null,
       att: myAtt.length ? { total: myAtt.length, present: myAtt.filter((a) => a.status === "present").length } : null,
@@ -2202,7 +2331,11 @@ async function docRoute(p, req, env, sess, u) {
   }
   if (p === "/api/export/members") {
     const doc = await docLoad(env);
-    const rowsX = scoped(doc.members).slice().sort((a, b) => String(a.sector).localeCompare(String(b.sector)) || Number(a.roster_no || 0) - Number(b.roster_no || 0));
+    const stX = String(u.searchParams.get("status") || "").trim();
+    let baseX = scoped(doc.members);
+    if (stX && stX !== "الكل") baseX = baseX.filter((m) => memberStatusOf(m) === stX);
+    else if (!stX) baseX = baseX.filter((m) => memberStatusOf(m) !== "محذوف");
+    const rowsX = baseX.slice().sort((a, b) => String(a.sector).localeCompare(String(b.sector)) || Number(a.roster_no || 0) - Number(b.roster_no || 0));
     const phX = canSee(sess, "nid");
     const pdX = canSee(sess, "paid");
     const headX = ["id", "sector", "sheet_row", "roster_no", "name", "stage"].concat(phX ? ["phone1"] : []).concat(pdX ? ["req", "paid", "left_amt"] : []).concat(["notes"]);

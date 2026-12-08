@@ -3793,8 +3793,8 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const n = (v) => Number(v || 0).toLocaleString('en-US');
   const api = (u, b) => fetch(u, b ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) } : { cache: 'no-store' }).then((r) => r.json().catch(() => ({})));
-  const FIELDS = [['name', 'الاسم'], ['stage', 'المرحلة'], ['notes', 'ملاحظات']];
-  const G = { q: '', rows: [], sel: {}, page: 0, msg: '' };
+  const FIELDS = [['name', 'الاسم'], ['stage', 'المرحلة'], ['notes', 'ملاحظات'], ['status', 'الحالة'], ['nid', 'الرقم القومي']];
+  const G = { q: '', st: '', rows: [], sel: {}, page: 0, msg: '' };
   window.GRID = G;
   window.quickEdit = function (q) { G.q = q || ''; G.page = 0; G.sel = {}; try { if (typeof go === 'function') go('grid'); } catch (e) {} };
 
@@ -3811,8 +3811,8 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 
   S.grid = function (root) {
     const load = async function () {
-      const d = await api('/api/members?limit=60&offset=' + G.page * 60 + (G.q ? '&q=' + encodeURIComponent(G.q) : ''));
-      G.rows = (d.rows || []).map((m) => ({ id: m.id, key: (m.sector || '') + '|' + (m.roster_no || m.sheet_row || ''), sector: m.sector, name: m.name, stage: m.stage, notes: m.notes, no: m.roster_no || m.sheet_row }));
+      const d = await api('/api/members?limit=60&offset=' + G.page * 60 + (G.q ? '&q=' + encodeURIComponent(G.q) : '') + (G.st ? '&status=' + encodeURIComponent(G.st) : ''));
+      G.rows = (d.rows || []).map((m) => ({ id: m.id, key: (m.sector || '') + '|' + (m.roster_no || m.sheet_row || ''), sector: m.sector, name: m.name, stage: m.stage, notes: m.notes, status: m.status || 'نشط', nid: m.nid || '', no: m.roster_no || m.sheet_row }));
       draw();
     };
     const draw = function () {
@@ -3821,15 +3821,28 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           '<td><input type="checkbox" data-sel="' + esc(m.key) + '" ' + (G.sel[m.key] ? 'checked' : '') + '></td>' +
           '<td class="hint">' + esc(m.sector) + ' · ' + esc(m.no) + '</td>' +
           FIELDS.map((f) => '<td><input class="in cell" data-k="' + esc(m.key) + '" data-f="' + f[0] + '" value="' + esc(m[f[0]] || '') + '"></td>').join('') +
+          '<td><button class="btn ghost sm" data-del="' + esc(m.key) + '">حذف</button></td>' +
           '</tr>';
       }).join('');
       root.innerHTML = '<div class="card tight"><div class="row" style="gap:8px">' +
         '<input class="in" id="gq" placeholder="دوّر بالاسم…" value="' + esc(G.q) + '" style="flex:1">' +
+        '<select class="in" id="gst" style="width:110px">' + [['', 'كل الحالات'], ['نشط', 'نشط'], ['مجمد', 'مجمد'], ['محذوف', 'محذوف']].map((x) => '<option value="' + x[0] + '"' + (G.st === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>' +
         '<button class="btn ghost sm" id="gprev">السابق</button><button class="btn ghost sm" id="gnext">التالي</button></div>' +
+        '<div class="card tight" style="margin-top:8px"><div class="sec-h"><span class="sec-n">إضافة فرد</span></div>' +
+        '<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:6px">' +
+        '<input class="in" id="an" placeholder="الاسم (كلمتين على الأقل)" style="flex:2;min-width:170px">' +
+        '<select class="in" id="as" style="width:110px">' + ['براعم', 'أشبال', 'زهرات', 'كشافة', 'مرشدات', 'متقدم', 'رائدات', 'جوالة', 'مساعدين قادة', 'قادة'].map((s) => '<option>' + s + '</option>').join('') + '</select>' +
+        '<input class="in" id="at" placeholder="المرحلة" style="width:125px">' +
+        '<input class="in" id="ap" placeholder="تليفون" style="width:110px">' +
+        '<input class="in" id="aid" placeholder="رقم قومي (اختياري)" style="width:145px">' +
+        '<input class="in" id="ant" placeholder="ملاحظات" style="flex:1;min-width:110px">' +
+        '<select class="in" id="ast" style="width:90px"><option>نشط</option><option>مجمد</option></select>' +
+        '<button class="btn sm" id="gadd">أضف الفرد</button></div>' +
+        '<div class="hint" style="margin-top:4px">التحقق على السيرفر: رقم قومي ١٤ رقم غير مكرر، تليفون ١٠ أرقام على الأقل، والمرحلة تتبع القطاع.</div></div>' +
         '<div class="hint" style="margin-top:6px">بتعدّل في الخلية وبتحفظ لوحدها لما تخرج منها. كل تعديل بيمر على نفس بوابة السيرفر (تحقق + صلاحية + تدقيق قبل/بعد). صفحة ' + (G.page + 1) + '</div>' +
         (G.msg ? '<div class="notice" style="margin-top:6px">' + esc(G.msg) + '</div>' : '') + '</div>' +
         '<div class="card tight" style="overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">' +
-        '<thead><tr><th></th><th>القطاع</th>' + FIELDS.map((f) => '<th>' + f[1] + '</th>').join('') + '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
+        '<thead><tr><th></th><th>القطاع</th>' + FIELDS.map((f) => '<th>' + f[1] + '</th>').join('') + '<th></th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
         '<div class="card tight"><div class="sec-h"><span class="sec-n">تعديل جماعي للمحدد</span><span class="sec-c" id="gseln">' + Object.keys(G.sel).filter((k) => G.sel[k]).length + '</span></div>' +
         '<div class="row" style="gap:8px;margin-top:8px"><select class="in" id="gfield" style="flex:1">' + FIELDS.map((f) => '<option value="' + f[0] + '">' + f[1] + '</option>').join('') + '</select>' +
         '<input class="in" id="gval" placeholder="القيمة الجديدة" style="flex:1"><button class="btn sm" id="gapply">طبّق على المحدد</button></div>' +
@@ -3855,6 +3868,27 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           else { m[inp.dataset.f] = inp.value; }
         };
       });
+      const gst = root.querySelector('#gst');
+      if (gst) gst.onchange = function () { G.st = gst.value; G.page = 0; load(); };
+      root.querySelectorAll('[data-del]').forEach(function (b) {
+        b.onclick = async function () {
+          if (typeof window.confirm === 'function' && !window.confirm('تحذف الفرد ده؟ البيانات بتتحفظ في المستند والسجل بيسجل الحذف.')) return;
+          const r = await api('/api/member/del', { key: b.dataset.del });
+          if (r && r.ok) { if (typeof window.toast === 'function') window.toast('اتحذف واتسجل', 'ok'); load(); }
+          else if (typeof window.toast === 'function') window.toast((r && r.error) || 'مش قادر', 'bad');
+        };
+      });
+      const gadd = root.querySelector('#gadd');
+      if (gadd) gadd.onclick = async function () {
+        const v = function (id) { const el = root.querySelector(id); return el ? el.value : ''; };
+        const body = { name: v('#an'), sector: v('#as'), stage: v('#at'), phone1: v('#ap'), nid: v('#aid'), notes: v('#ant'), status: v('#ast') || 'نشط' };
+        const r = await api('/api/member/add', body);
+        if (r && r.ok) {
+          G.msg = 'اتضاف فرد جديد: ' + (r.key || '') + ((r.warnings && r.warnings.length) ? ' · ' + r.warnings.join(' · ') : '');
+          if (typeof window.toast === 'function') window.toast('اتضاف واتسجل', 'ok');
+          load();
+        } else if (typeof window.toast === 'function') window.toast((r && r.error) || 'مش قادر', 'bad');
+      };
       root.querySelector('#gapply').onclick = async function () {
         const ids = G.rows.filter((m) => G.sel[m.key]).map((m) => m.id);
         if (!ids.length) { if (typeof window.toast === 'function') window.toast('محددتش حد', 'bad'); return; }
