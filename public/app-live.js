@@ -794,7 +794,7 @@
         const d = await fetch('/api/pays').then((r) => r.json()).catch(() => ({ pays: [] }));
         const pays = (d.pays || []).filter((p) => !q || (Q.field === 'receipt' ? (p.receipt || '') : (p.name || '')).toLowerCase().includes(q.toLowerCase()));
         cnt = pays.length;
-        body = pays.slice(-20).reverse().map((p) => `<div class="v3"><div class="mhead"><b>${esc2(p.name || '')}</b><span class="chip paid">${n(p.amount)}</span></div><div class="mrow-s">${esc2(p.receipt || '')} · ${esc2(p.way || '')}</div></div>`).join('');
+        body = pays.slice(-20).reverse().map((p) => `<div class="v3"><div class="mhead"><b>${esc2(p.name || '')}</b><span class="chip paid">${n(p.amount)}</span></div><div class="mrow-s">${esc2(p.receipt || '')} · ${esc2(p.way || '')} · ${esc2(p.year || 'سنة غير محددة')}${p.bookName ? ' · ' + esc2(p.bookName) : ''}</div></div>`).join('');
       } else if (Q.scope === 'camps') {
         const evd = await fetch('/api/events').then((r) => r.json()).catch(() => ({ events: [] }));
         const camps = (evd.events || []).map((e) => ({ name: e.name, when: e.dates || e.kind })).filter((c) => !q || c.name.includes(q));
@@ -1261,6 +1261,8 @@
         <tr><td style="padding:6px 0;color:#667">طريقة الدفع</td><td style="text-align:end"><b>${esc2(p.way || '')}</b></td></tr>
         <tr><td style="padding:6px 0;color:#667">التاريخ</td><td style="text-align:end"><b>${esc2(dt(p.ts))}</b></td></tr>
         <tr><td style="padding:6px 0;color:#667">سجّلها</td><td style="text-align:end"><b>${esc2(p.actor || who())}</b></td></tr>
+        ${p.year ? `<tr><td style="padding:6px 0;color:#667">السنة</td><td style="text-align:end"><b>${esc2(p.year)}</b></td></tr>` : ''}
+        ${p.bookName || p.book ? `<tr><td style="padding:6px 0;color:#667">الخزنة</td><td style="text-align:end"><b>${esc2(p.bookName || p.book)}</b></td></tr>` : ''}
         <tr><td style="padding:6px 0;color:#667">النشاط</td><td style="text-align:end"><b>${esc2(p.activity || 'معسكر ٢٠٢٧')}</b></td></tr>
       </table></div>`;
     modal('إيصال ' + (p.receipt || ''), p.name || '', body, [
@@ -1278,8 +1280,12 @@
 
   // ===== دفعة في ثواني =====
   const PS = (window.PAYSHEET = window.PAYSHEET || { q: '', key: '', amt: '', way: 'Cash' });
-  window.paySheet = function (preKey) {
+  window.paySheet = async function (preKey) {
     PS.key = preKey || ''; PS.q = '';
+    const yrD = await fetch('/api/years', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({}));
+    const bkD = await fetch('/api/cash', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({}));
+    const YRS = (yrD.years || []).map((y) => y.label || y.name || '').filter(Boolean);
+    const BKS = (bkD.books || []).map((b) => ({ id: b.id, name: b.name || b.id }));
     const pick = (m) => {
       PS.key = m.k;
       const left = Number(m.leftNow || 0);
@@ -1288,12 +1294,17 @@
          <div class="chips" style="margin:6px 0 10px">${left > 0 ? `<button class="chip on" data-amt="${left}">الباقي كله ${n(left)}</button>` : ''}<button class="chip" data-amt="600">600</button><button class="chip" data-amt="1000">1000</button></div>
          <input class="in" id="psAmt" type="number" inputmode="numeric" placeholder="أو اكتب مبلغ" value="${left > 0 ? left : ''}">
          <div class="hint" style="margin-top:8px">الطريقة</div>
-         <select class="in" id="psWay" style="margin-top:6px"><option>Cash</option><option>Vodafone Cash</option><option>InstaPay</option><option>تحويل بنكي</option></select>`,
+         <select class="in" id="psWay" style="margin-top:6px"><option>Cash</option><option>Vodafone Cash</option><option>InstaPay</option><option>تحويل بنكي</option></select>
+         <div class="hint" style="margin-top:8px">السنة</div>
+         <input class="in" id="psYear" list="psYears" inputmode="numeric" placeholder="مثال: 2027" value="${YRS.length ? esc2(YRS[YRS.length - 1]) : ''}" style="margin-top:6px">
+         <datalist id="psYears">${YRS.map((y) => `<option value="${esc2(y)}">`).join('')}</datalist>
+         <div class="hint" style="margin-top:8px">الخزنة</div>
+         <select class="in" id="psBook" style="margin-top:6px">${BKS.map((b) => `<option value="${esc2(b.id)}"${b.id === 'camp2027' ? ' selected' : ''}>${esc2(b.name)}</option>`).join('')}</select>`,
         [{ label: 'سجّل الدفعة', cls: 'btn', onClick: async (mask) => {
             const amt = Number((document.getElementById('psAmt') || {}).value || 0);
             const way = (document.getElementById('psWay') || {}).value || 'Cash';
             if (!(amt > 0)) { toast('اكتب مبلغ', 'bad'); return false; }
-            const r = await post('/api/pay2', { key: m.k, amount: amt, way, actor: who(), name: m.name }).catch(() => null);
+            const r = await post('/api/pay2', { key: m.k, amount: amt, way, actor: who(), name: m.name, year: ((document.getElementById('psYear') || {}).value || '').trim(), book: (document.getElementById('psBook') || {}).value || '' }).catch(() => null);
             if (!r || !r.ok) { toast((r && r.error) || 'مش قادر أحفظ', 'bad'); return false; }
             (R.pays = R.pays || []).push(r.pay);
             await window.applyMoney();

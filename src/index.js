@@ -442,6 +442,22 @@ var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
     env.DB.prepare("INSERT INTO rel_payment(member_id, amount, kind, receipt, ts, voided, raw_key, actor, reflected, camp_id, year_id) VALUES(?,?,?,?,?,0,?,?,1, (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?), (SELECT c.year_id FROM rel_camp c WHERE c.id = (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?)))").bind(mem ? mem.id : null, amount, way, receipt, ts, String(o.key || "").slice(0, 120), actor, mem ? mem.id : -1, mem ? mem.id : -1),
     env.DB.prepare("INSERT INTO rel_cash(book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE receipt = ?").bind(o.book || "camp2027", ts, "in", amount, note, rawId, actor, receipt)
   ];
+  let yearId = null;
+  if (o.year) {
+    const yl = String(o.year).slice(0, 20);
+    try {
+      const y0 = await env.DB.prepare("SELECT id FROM lk_year WHERE label = ?").bind(yl).first();
+      if (y0) yearId = y0.id;
+      else {
+        await env.DB.prepare("INSERT INTO lk_year(label, price, closed_at, closed_by, people) VALUES(?,0,NULL,'',0)").bind(yl).run();
+        const y1 = await env.DB.prepare("SELECT id FROM lk_year WHERE label = ?").bind(yl).first();
+        yearId = y1 ? y1.id : null;
+      }
+    } catch (e) {
+      yearId = null;
+    }
+  }
+  if (yearId != null) stmts.push(env.DB.prepare("UPDATE rel_payment SET year_id = ? WHERE receipt = ?").bind(yearId, receipt));
   if (mem) stmts.push(env.DB.prepare("UPDATE members SET paid = paid + ?, left_amt = CASE WHEN req > 0 THEN MAX(req - (paid + ?), 0) ELSE 0 END, updated_at = ? WHERE id = ?").bind(amount, amount, ts, mem.id));
   (o.extra || []).forEach((x2) => stmts.push(x2));
   await env.DB.batch(stmts);
@@ -3969,6 +3985,27 @@ var index_default = {
           const raw = await env.SCOUT_KV.get("ledger");
           all = raw ? JSON.parse(raw) : [];
         }
+        if (src === "d1" && all.length) {
+          const ymap = {};
+          try {
+            const yr = await env.DB.prepare("SELECT r.id AS pid, (SELECT yy.label FROM lk_year yy WHERE yy.id = r.year_id) AS ylabel, (SELECT c.book FROM rel_cash c WHERE c.payment_id = r.id LIMIT 1) AS book FROM rel_payment r").all();
+            (yr.results || []).forEach((x) => { ymap[x.pid] = { year: x.ylabel || "", book: x.book || "" }; });
+          } catch (e) {
+          }
+          let bookName = {};
+          try {
+            const rawC2 = await env.SCOUT_KV.get("cash");
+            const books2 = rawC2 ? JSON.parse(rawC2) : [];
+            (books2 || []).forEach((b) => { bookName[String(b.id)] = String(b.name || b.id); });
+          } catch (e) {
+          }
+          all.forEach((x2) => {
+            const m2 = ymap[x2.id] || {};
+            x2.year = m2.year || "";
+            x2.book = m2.book || "";
+            x2.bookName = x2.book ? (bookName[x2.book] || x2.book) : "";
+          });
+        }
         const out = all.filter((x2) => !x2.voided);
         const voids = all.filter((x2) => x2.voided);
         return json({ count: out.length, pays: out, voids, src });
@@ -4038,6 +4075,9 @@ var index_default = {
         const amount = Number(b.amount || 0);
         const way = String(b.way || "Cash").slice(0, 20);
         const name = String(b.name || "").slice(0, 80);
+        const year = String(b.year || "").slice(0, 20).trim();
+        const book = String(b.book || "").slice(0, 40).trim();
+        const sc = scopeSectorOf(sess);
         if (!key || !(amount > 0)) return bad("\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
 
         if (sc && String(key).split("|")[0] !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);        try {
@@ -4055,7 +4095,7 @@ var index_default = {
           }
         } catch (e) {
         }
-        const res = await recordPayment(env, { key, name, amount, way, actor });
+        const res = await recordPayment(env, { key, name, amount, way, actor, year, book });
         if (res.error) return bad(res.error, res.code || 400);
         await logEdit(env, { who: actor, what: "\u062F\u0641\u0639\u0629", target: res.name || name, field: "\u0627\u0644\u0645\u0628\u0644\u063A", before: "", after: amount + " \u062C.\u0645 \xB7 " + way + " \xB7 " + res.receipt });
         return json({ ok: true, receipt: res.receipt, pay: res.pay, memberId: res.memberId, src: "d1" });
