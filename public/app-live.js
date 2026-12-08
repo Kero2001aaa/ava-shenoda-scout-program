@@ -419,14 +419,23 @@
   // ===== ٨. استيراد وتصدير: تعريف محدد =====
 
   // ===== ١١. الاجتياز بفلاتر قطاع ومجموعة + تسجيل اجتياز =====
-  let PS = { sector: '', group: '', rows: null, stats: null, key: '', stage: '', date: '', reason: '', msg: '', msgKind: '', up: '', upPrev: null, busy: false };
+  let PS = { sector: '', group: '', rows: null, stats: null, key: '', stage: '', date: '', reason: '', msg: '', msgKind: '', up: '', upPrev: null, busy: false, cat: null, grants: null, catName: '', catStage: '', catNote: '', msg2: '', msg2Kind: '', gKey: '', gCat: '', gWhy: '', gOk: false };
   const pApi = (p2, o) => fetch(p2, Object.assign({ cache: 'no-store' }, o || {})).then((r) => r.json());
   const pPost = (b) => pApi('/api/pass', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+  const pPost2 = (u, b) => pApi(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
   const today = () => { const d = new Date(); const m = String(d.getMonth() + 1).padStart(2, '0'); const dd = String(d.getDate()).padStart(2, '0'); return d.getFullYear() + '-' + m + '-' + dd; };
   async function passLoad() {
     try { const d = await pApi('/api/pass'); PS.rows = (d && d.pass) || []; PS.stats = (d && d.stats) || null; }
     catch (e) { PS.rows = []; PS.stats = null; }
+    try { const b = await pApi('/api/badges'); PS.cat = (b && b.catalog) || []; PS.grants = (b && b.badges) || []; }
+    catch (e) { PS.cat = PS.cat || []; PS.grants = PS.grants || []; }
   }
+  const elig = (m, c) => {
+    if (!c) return { ok: false, why: '' };
+    if (!c.stage) return { ok: true, why: 'مفيش شرط اجتياز — منح يدوي' };
+    const hit = (PS.rows || []).filter((x) => String(x.key) === String(m.k) && String(x.stage || '').indexOf(String(c.stage)) >= 0)[0];
+    return hit ? { ok: true, why: 'مستحق — عنده اجتياز: ' + c.stage } : { ok: false, why: 'مش مستحق — مفيش اجتياز: ' + c.stage };
+  };
   S.pass = function (root) {
     const secs = (R.sectors || []).map((s2) => s2.sector);
     if (!PS.sector && secs.length) PS.sector = secs[0];
@@ -457,10 +466,21 @@
         <button class="btn wide" id="pfSave" ${PS.busy ? 'disabled' : ''}>احفظ الاجتياز</button>
         ${PS.msg ? `<div class="empty" style="color:${PS.msgKind === 'err' ? '#b42318' : '#0E7A57'};margin-top:6px">${esc2(PS.msg)}</div>` : ''}
       `)}
+      ${C('كتالوج الشارات', `
+        ${(PS.cat || []).map((c) => `<div class="v3"><div class="mhead"><b>${esc2(c.name)}</b><button class="chip" data-cdel="${esc2(c.id)}">حذف</button></div><div class="mrow-s"><span class="chip none">${c.stage ? 'شرط: اجتياز ' + esc2(c.stage) : 'منح يدوي'}</span>${c.note ? ' <span class="chip read">' + esc2(c.note) + '</span>' : ''}</div></div>`).join('') || '<div class="empty">مفيش شارات في الكتالوج</div>'}
+        <div style="margin-top:8px"><div class="hint">شارة جديدة</div><input class="in" id="bcN" placeholder="اسم الشارة" value="${esc2(PS.catName)}"><input class="in" id="bcS" list="psStages" placeholder="شرط: المرحلة اللي لازم يتجاوزها (اختياري)" style="margin-top:6px" value="${esc2(PS.catStage)}"><input class="in" id="bcNote" placeholder="ملاحظة (اختياري)" style="margin-top:6px" value="${esc2(PS.catNote)}"><button class="btn ghost wide" id="bcAdd" style="margin-top:6px">أضف للكتالوج</button></div>
+        ${PS.msg2 ? `<div class="empty" style="margin-top:6px;color:${PS.msg2Kind === 'err' ? '#b42318' : '#0E7A57'}">${esc2(PS.msg2)}</div>` : ''}
+      `, n((PS.cat || []).length) + ' شارة')}
+      ${C('منح شارة', `
+        <div style="margin-top:4px"><div class="hint">الفرد</div><select class="in" id="bgM"><option value="">— اختار —</option>${inSec.map((m) => `<option value="${esc2(m.k)}" ${PS.gKey === m.k ? 'selected' : ''}>${esc2(m.name)}</option>`).join('')}</select></div>
+        <div style="margin-top:8px"><div class="hint">الشارة</div><select class="in" id="bgB"><option value="">— اختار —</option>${(PS.cat || []).map((c) => `<option value="${esc2(c.id)}" ${String(PS.gCat) === String(c.id) ? 'selected' : ''}>${esc2(c.name)}</option>`).join('')}</select></div>
+        ${PS.gWhy ? `<div class="empty" style="margin-top:6px;color:${PS.gOk ? '#0E7A57' : '#b42318'}">${esc2(PS.gWhy)}</div>` : ''}
+        <button class="btn wide" id="bgGo" style="margin-top:6px">امنح الشارة</button>
+      `)}
       ${C('الاجتياز — ' + esc2(PS.sector) + (PS.group ? ' · ' + esc2(PS.group) : ''), list.map((m) => {
         const s2 = stat(m);
         const rc = rec(m);
-        return `<div class="v3"><div class="mhead"><b>${esc2(m.name)}</b><span class="chip ${s2 === 'مجتاز' ? 'paid' : s2 === 'لسه' ? 'none' : 'due'}">${esc2(s2)}</span></div><div class="mrow-s">${rc ? `<span class="chip paid">مسجّل: ${esc2(rc.stage)} · ${esc2(rc.date)}</span> <button class="chip" data-pdel="${esc2(rc.id)}">حذف</button>` : '<span class="chip none">مفيش تسجيل</span>'} <button class="chip" data-psel="${esc2(m.k)}">سجّل</button></div></div>`;
+        return `<div class="v3"><div class="mhead"><b>${esc2(m.name)}</b><span class="chip ${s2 === 'مجتاز' ? 'paid' : s2 === 'لسه' ? 'none' : 'due'}">${esc2(s2)}</span></div><div class="mrow-s">${rc ? `<span class="chip paid">مسجّل: ${esc2(rc.stage)} · ${esc2(rc.date)}</span> <button class="chip" data-pdel="${esc2(rc.id)}">حذف</button>` : '<span class="chip none">مفيش تسجيل</span>'} <button class="chip" data-psel="${esc2(m.k)}">سجّل</button> ${(PS.grants || []).filter((g) => String(g.key) === String(m.k)).map((g) => `<span class="chip paid">${esc2(g.name)}</span>`).join(' ')}</div></div>`;
       }).join('') || '<div class="empty">مفيش أفراد</div>', n(list.length) + ' من ' + n(inSec.length))}
       <div class="card"><button class="btn wide" id="psUp">ارفع شيت اجتياز</button>${PS.up ? `
         <div style="margin-top:8px"><label>صفوف الشيت (كل سطر: كود الفرد أو اسمه ثم المرحلة)</div><textarea class="in" id="pfUp" rows="4" style="width:100%">${esc2(PS.up)}</textarea></div>
@@ -518,6 +538,45 @@
       const d = await pPost({ op: 'import', rows, preview: false });
       PS.msg = d && d.ok ? 'اتسجّل ' + n(d.added) + ' صف' : 'مش اتسجّل'; PS.msgKind = d && d.ok ? 'ok' : 'err';
       PS.up = ''; PS.upPrev = null; await passLoad(); S.pass(root);
+    };
+    const cn = $('#bcN'); if (cn) cn.oninput = () => { PS.catName = cn.value; };
+    const cs = $('#bcS'); if (cs) cs.oninput = () => { PS.catStage = cs.value; };
+    const cnote = $('#bcNote'); if (cnote) cnote.oninput = () => { PS.catNote = cnote.value; };
+    const ba = $('#bcAdd'); if (ba) ba.onclick = async () => {
+      PS.catName = (($('#bcN') || {}).value || '').trim();
+      PS.catStage = (($('#bcS') || {}).value || '').trim();
+      PS.catNote = (($('#bcNote') || {}).value || '').trim();
+      if (!PS.catName) { PS.msg2 = 'اكتب اسم الشارة'; PS.msg2Kind = 'err'; return S.pass(root); }
+      const d = await pPost2('/api/badges', { op: 'cat_add', name: PS.catName, stage: PS.catStage, note: PS.catNote });
+      if (d && d.ok) { PS.msg2 = 'اتضافت'; PS.msg2Kind = 'ok'; PS.catName = ''; PS.catStage = ''; PS.catNote = ''; await passLoad(); }
+      else { PS.msg2 = (d && (d.error || d.message)) || 'مش اتضافت'; PS.msg2Kind = 'err'; }
+      S.pass(root);
+    };
+    $$('[data-cdel]').forEach((b) => (b.onclick = async () => {
+      if (!confirm('أحذف الشارة من الكتالوج؟')) return;
+      const d = await pPost2('/api/badges', { op: 'cat_del', id: Number(b.dataset.cdel) });
+      PS.msg2 = d && d.ok ? 'اتحذفت' : (d && d.error) || 'مش اتحذفت'; PS.msg2Kind = d && d.ok ? 'ok' : 'err';
+      await passLoad(); S.pass(root);
+    }));
+    const gm = $('#bgM'); const gb = $('#bgB');
+    const recalc = () => {
+      const m = inSec.filter((x) => String(x.k) === String(PS.gKey))[0];
+      const c = (PS.cat || []).filter((x) => String(x.id) === String(PS.gCat))[0];
+      const e = m && c ? elig(m, c) : { ok: false, why: '' };
+      PS.gWhy = e.why; PS.gOk = e.ok;
+    };
+    if (gm) gm.onchange = () => { PS.gKey = gm.value; recalc(); S.pass(root); };
+    if (gb) gb.onchange = () => { PS.gCat = gb.value; recalc(); S.pass(root); };
+    const gg = $('#bgGo'); if (gg) gg.onclick = async () => {
+      const m = inSec.filter((x) => String(x.k) === String(PS.gKey))[0];
+      const c = (PS.cat || []).filter((x) => String(x.id) === String(PS.gCat))[0];
+      if (!m) { PS.msg2 = 'اختار الفرد'; PS.msg2Kind = 'err'; return S.pass(root); }
+      if (!c) { PS.msg2 = 'اختار الشارة'; PS.msg2Kind = 'err'; return S.pass(root); }
+      const e = elig(m, c);
+      if (!e.ok) { PS.msg2 = e.why; PS.msg2Kind = 'err'; return S.pass(root); }
+      const d = await pPost2('/api/badges', { op: 'add', key: PS.gKey, cat: c.id });
+      PS.msg2 = d && d.ok ? 'اتمنحت' : (d && d.error) || 'مش اتمنحت'; PS.msg2Kind = d && d.ok ? 'ok' : 'err';
+      await passLoad(); S.pass(root);
     };
     if (PS.rows === null) passLoad().then(() => S.pass(root));
   };

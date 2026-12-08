@@ -4969,18 +4969,84 @@ var index_default = {
       }
       if (p === "/api/badges") {
         const raw = await env.SCOUT_KV.get("badges");
-        let list = raw ? JSON.parse(raw) : [];
-        if (req.method === "GET") return json({ badges: list });
+        let list = [];
+        try { list = raw ? JSON.parse(raw) : []; } catch (e) { list = []; }
+        if (!Array.isArray(list)) list = [];
+        const rawC = await env.SCOUT_KV.get("badge_cat_v1");
+        let cat = [];
+        try { cat = rawC ? JSON.parse(rawC) : []; } catch (e) { cat = []; }
+        if (!Array.isArray(cat)) cat = [];
+        const scB = scopeSectorOf(sess);
+        if (req.method === "GET") {
+          const visB = list.filter((x) => !scB || String(x.key || "").split("|")[0] === scB);
+          return json({ badges: visB, catalog: cat, src: "kv-badges" });
+        }
         const b = await req.json().catch(() => ({}));
-        if (b.op === "add") {
-          if (!b.key || !b.name) return bad("\u0646\u0627\u0642\u0635 \u0628\u064A\u0627\u0646\u0627\u062A");
-
-          if (sc && String(b.key).split("|")[0] !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);          list.push({ id: Date.now(), key: String(b.key).slice(0, 120), name: String(b.name).slice(0, 80), year: Number(b.year || (/* @__PURE__ */ new Date()).getFullYear()), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
-        } else if (b.op === "del") list = list.filter((x2) => x2.id !== Number(b.id));
-        else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
-        await env.SCOUT_KV.put("badges", JSON.stringify(list));
-        await logEdit(env, { who: sess.name, what: b.op === "del" ? "\u062D\u0630\u0641 \u0634\u0627\u0631\u0629" : "\u0645\u0646\u062D \u0634\u0627\u0631\u0629", target: b.name || b.key || "", field: "\u0634\u0627\u0631\u0629", before: "", after: b.op === "del" ? "\u0645\u062D\u0630\u0648\u0641\u0629" : b.name || "" });
-        return json({ ok: true, badges: list });
+        const whoB = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
+        const nowB = (/* @__PURE__ */ new Date()).toISOString();
+        const opB = String(b.op || "");
+        if (opB === "cat_add" || opB === "cat_edit") {
+          const nm = String(b.name || "").trim().slice(0, 80);
+          if (!nm) return bad("\u0627\u0643\u062a\u0628 \u0627\u0633\u0645 \u0627\u0644\u0634\u0627\u0631\u0629");
+          const stg = String(b.stage || "").trim().slice(0, 60);
+          const note = String(b.note || "").trim().slice(0, 160);
+          if (opB === "cat_add") {
+            if (cat.some((c) => String(c.name) === nm)) return bad("\u0627\u0644\u0634\u0627\u0631\u0629 \u062f\u0647 \u0645\u0648\u062c\u0648\u062f\u0629 \u0628\u0627\u0644\u0641\u0639\u0644");
+            cat.push({ id: Date.now(), name: nm, stage: stg, note: note, by: whoB, ts: nowB });
+            await env.SCOUT_KV.put("badge_cat_v1", JSON.stringify(cat));
+            await logEdit(env, { who: whoB, what: "\u0625\u0636\u0627\u0641\u0629 \u0634\u0627\u0631\u0629 \u0644\u0644\u0643\u062a\u0627\u0644\u0648\u062c", target: nm, field: "\u0634\u0627\u0631\u0629", before: "", after: nm + (stg ? " \u00b7 " + stg : "") });
+            return json({ ok: true, catalog: cat, src: "kv-badges" });
+          }
+          const idE = Number(b.id || 0);
+          const cE = cat.find((c) => Number(c.id) === idE);
+          if (!cE) return bad("\u0627\u0644\u0634\u0627\u0631\u0629 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f\u0629", 404);
+          const beforeE = String(cE.name) + (cE.stage ? " \u00b7 " + cE.stage : "");
+          cE.name = nm; cE.stage = stg; cE.note = note;
+          await env.SCOUT_KV.put("badge_cat_v1", JSON.stringify(cat));
+          await logEdit(env, { who: whoB, what: "\u062a\u0639\u062f\u064a\u0644 \u0634\u0627\u0631\u0629", target: nm, field: "\u0634\u0627\u0631\u0629", before: beforeE, after: nm + (stg ? " \u00b7 " + stg : "") });
+          return json({ ok: true, catalog: cat, src: "kv-badges" });
+        }
+        if (opB === "cat_del") {
+          const idD = Number(b.id || 0);
+          const cD = cat.find((c) => Number(c.id) === idD);
+          if (!cD) return bad("\u0627\u0644\u0634\u0627\u0631\u0629 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f\u0629", 404);
+          const used = list.filter((x) => Number(x.cat) === idD).length;
+          if (used) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0634\u0627\u0631\u0629 \u0645\u0645\u0646\u0648\u062d\u0629 \u0644\u0640 " + used + " \u0641\u0631\u062f\u060c \u0627\u0634\u064a\u0644 \u0627\u0644\u0645\u0646\u062d \u0627\u0644\u0623\u0648\u0644");
+          cat = cat.filter((c) => Number(c.id) !== idD);
+          await env.SCOUT_KV.put("badge_cat_v1", JSON.stringify(cat));
+          await logEdit(env, { who: whoB, what: "\u062d\u0630\u0641 \u0634\u0627\u0631\u0629 \u0645\u0646 \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c", target: String(cD.name), field: "\u0634\u0627\u0631\u0629", before: String(cD.name), after: "\u0645\u062d\u0630\u0648\u0641\u0629 \u0645\u0646 \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c" });
+          return json({ ok: true, catalog: cat, src: "kv-badges" });
+        }
+        if (opB === "add") {
+          const kk = String(b.key || "").slice(0, 120);
+          if (!kk) return bad("\u0646\u0627\u0642\u0635 \u0628\u064a\u0627\u0646\u0627\u062a");
+          if (scB && String(kk).split("|")[0] !== scB) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062f \u062f\u0647 \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643", 403);
+          const docB = await docLoad(env);
+          const mB = (docB.members || []).find((x) => String(x.k) === kk);
+          if (!mB) return bad("\u0627\u0644\u0641\u0631\u062f \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
+          const catId = Number(b.cat || 0);
+          const cB = catId ? cat.find((c) => Number(c.id) === catId) : null;
+          if (catId && !cB) return bad("\u0627\u0644\u0634\u0627\u0631\u0629 \u0645\u0634 \u0641\u064a \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c", 404);
+          const nmB = String((cB && cB.name) || b.name || "").trim().slice(0, 80);
+          if (!nmB) return bad("\u0627\u062e\u062a\u0627\u0631 \u0634\u0627\u0631\u0629");
+          if (list.some((x) => String(x.key) === kk && String(x.name) === nmB)) return bad("\u0627\u0644\u0634\u0627\u0631\u0629 \u062f\u0647 \u0645\u0645\u0646\u0648\u062d\u0629 \u0644\u0644\u0641\u0631\u062f \u062f\u0647 \u0628\u0627\u0644\u0641\u0639\u0644");
+          const rowB = { id: Date.now(), key: kk, member: String(mB.name || ""), sector: String(mB.sector || ""), name: nmB, cat: catId || 0, date: String(b.date || nowB.slice(0, 10)).slice(0, 20), year: Number(b.year || (/* @__PURE__ */ new Date()).getFullYear()), by: whoB, ts: nowB };
+          list.push(rowB);
+          await env.SCOUT_KV.put("badges", JSON.stringify(list));
+          await logEdit(env, { who: whoB, what: "\u0645\u0646\u062d \u0634\u0627\u0631\u0629", target: String(mB.name || kk), field: "\u0634\u0627\u0631\u0629", before: "", after: nmB });
+          return json({ ok: true, item: rowB, badges: list, src: "kv-badges" });
+        }
+        if (opB === "del") {
+          const idX = Number(b.id || 0);
+          const rowX = list.find((x) => Number(x.id) === idX);
+          if (!rowX) return bad("\u0627\u0644\u0645\u0646\u062d \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
+          if (scB && String(rowX.key || "").split("|")[0] !== scB) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062f \u062f\u0647 \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643", 403);
+          list = list.filter((x) => Number(x.id) !== idX);
+          await env.SCOUT_KV.put("badges", JSON.stringify(list));
+          await logEdit(env, { who: whoB, what: "\u062d\u0630\u0641 \u0634\u0627\u0631\u0629", target: String(rowX.member || rowX.key), field: "\u0634\u0627\u0631\u0629", before: String(rowX.name || ""), after: "\u0645\u062d\u0630\u0648\u0641\u0629" });
+          return json({ ok: true, badges: list, src: "kv-badges" });
+        }
+        return bad("\u0639\u0645\u0644\u064a\u0629 \u063a\u064a\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
       }
       if (p === "/api/pass") {
         const docP = await docLoad(env);
