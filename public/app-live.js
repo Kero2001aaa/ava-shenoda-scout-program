@@ -2845,17 +2845,21 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 
 
 /* ===== real25.js ===== */
-// v27 — سجل التعديلات بفلاتر: مين عمل إيه، قبل وبعد، وفلتر بالتاريخ والشخص والنوع والبحث
+// v28 — سجل التعديلات وسجل الدخول والخروج في شاشة واحدة: مين عمل إيه، قبل وبعد، وفلتر بالتاريخ والشخص والنوع
 (function () {
   const S = window.SCREENS;
   const n = (v) => Number(v || 0).toLocaleString('en-US');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const C = (t, body, sub) => '<div class="card"><div class="sec-h"><span class="sec-n">' + t + '</span>' + (sub ? '<span class="sec-c">' + sub + '</span>' : '') + '</div>' + (body || '') + '</div>';
   const api = (p, o) => fetch(p, o).then((r) => r.json());
-  const when = (ts) => { try { const d = new Date(ts); return d.toLocaleDateString('ar-EG') + ' · ' + d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ts || ''; } };
-  const A = window.AUD = window.AUD || { from: '', to: '', who: '', what: '', q: '', data: null };
+  const when = (ts) => { try { const d = new Date(ts); return d.toLocaleDateString('ar-EG') + ' · ' + d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }); } catch (e) { return String(ts || ''); } };
+  const A = window.AUD = window.AUD || { tab: 'edits', from: '', to: '', who: '', what: '', q: '', data: null };
+  const L = window.LOG = window.LOG || { from: '', to: '', who: '', result: '', q: '', data: null };
+  const RES = { ok: 'دخول', wrong: 'كلمة سر غلط', unknown: 'حساب مش موجود', pending: 'مستني موافقة', off: 'موقوف', 'master-ok': 'دخول الأدمن', 'master-fail': 'كلمة سر الأدمن غلط', logout: 'خروج' };
+  const resLabel = (r) => RES[r] || (r ? String(r) : 'زيارة');
+  const resTone = (r) => (r === 'ok' || r === 'master-ok' ? 'read' : (r ? 'warn' : 'read'));
 
-  async function load() {
+  async function loadEdits() {
     const qs = [];
     if (A.from) qs.push('from=' + A.from);
     if (A.to) qs.push('to=' + A.to);
@@ -2865,10 +2869,24 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     A.data = await api('/api/audit' + (qs.length ? '?' + qs.join('&') : '')).catch(() => ({ rows: [], total: 0, whos: [], whats: [] }));
     return A.data;
   }
+  async function loadLogins() {
+    const qs = [];
+    if (L.from) qs.push('from=' + L.from);
+    if (L.to) qs.push('to=' + L.to);
+    if (L.who) qs.push('who=' + encodeURIComponent(L.who));
+    if (L.result) qs.push('result=' + encodeURIComponent(L.result));
+    if (L.q) qs.push('q=' + encodeURIComponent(L.q));
+    L.data = await api('/api/logins' + (qs.length ? '?' + qs.join('&') : '')).catch(() => ({ rows: [], total: 0, whos: [], results: [] }));
+    return L.data;
+  }
+  function csv(name, head, rows) {
+    const body = rows.map((r) => r.map((v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(',')).join('\n');
+    const url = URL.createObjectURL(new Blob(['\uFEFF' + head + '\n' + body], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = name; a.click();
+  }
 
-  S.audit = function (root) {
-    root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>';
-    load().then(function (d) {
+  function renderEdits(box, root) {
+    loadEdits().then(function (d) {
       const rows = d.rows || [];
       const chip = (k, v, label, cur) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-ak="' + k + '" data-av="' + esc(v) + '">' + esc(label) + '</button>';
       const listHtml = rows.length ? rows.map(function (r) {
@@ -2876,8 +2894,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         return '<div class="v3"><div class="mhead"><b>' + esc(r.what) + '</b><span class="chip read">' + esc(when(r.ts)) + '</span></div>' +
           '<div class="mrow-s">' + esc(r.who) + (r.target ? ' · ' + esc(r.target) : '') + (r.field ? ' · ' + esc(r.field) : '') + '</div>' + arrow + '</div>';
       }).join('') : '<div class="empty">مفيش تعديلات مطابقة للفلاتر دي</div>';
-
-      root.innerHTML =
+      box.innerHTML =
         C('فلتر السجل', `
           <div class="row" style="gap:8px"><div style="flex:1"><div class="hint">من تاريخ (سنة-شهر-يوم)</div><input class="in" id="aFrom" dir="ltr" placeholder="2026-12-01" value="${esc(A.from)}"></div>
           <div style="flex:1"><div class="hint">لتاريخ (سنة-شهر-يوم)</div><input class="in" id="aTo" dir="ltr" placeholder="2026-12-31" value="${esc(A.to)}"></div></div>
@@ -2888,21 +2905,61 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           <div class="chips" style="margin:4px 0 6px">${chip('what', '', 'الكل', A.what)}${(d.whats || []).slice(0, 12).map((w) => chip('what', w, w, A.what)).join('')}</div>
           <button class="btn ghost wide" id="aCsv" style="margin-top:6px" ${rows.length ? '' : 'disabled'}>نزّل السجل CSV</button>`, n((d.total || 0)) + ' تعديل') +
         C('التعديلات', listHtml, n(rows.length) + ' ظاهر') +
-        '<div class="card"><div class="hint">كل تعديل بيتسجل: مين، عمل إيه، على مين، الحقل، القيمة قبل وبعد، والوقت. السجل بيحفظ آخر 4,000 تعديل.</div></div>';
-
-      document.querySelectorAll('[data-ak]').forEach((b) => (b.onclick = () => { A[b.dataset.ak] = b.dataset.av; S.audit(root); }));
+        '<div class="card"><div class="hint">كل تعديل بيتسجل: مين، عمل إيه، على مين، الحقل، القيمة قبل وبعد، والوقت. السجل جوه المستند نفسه، إضافي وبس، وبيتكتب مع التعديل في نفس الحفظ فمستحيل تعديل يتسجل من غيره.</div></div>';
+      box.querySelectorAll('[data-ak]').forEach((b) => (b.onclick = () => { A[b.dataset.ak] = b.dataset.av; S.audit(root); }));
       const f = document.getElementById('aFrom'); if (f) f.onchange = () => { A.from = f.value; S.audit(root); };
       const t = document.getElementById('aTo'); if (t) t.onchange = () => { A.to = t.value; S.audit(root); };
       const q = document.getElementById('aQ'); if (q) q.onchange = () => { A.q = q.value; S.audit(root); };
-      const csv = document.getElementById('aCsv');
-      if (csv) csv.onclick = function () {
-        const head = 'time,who,what,target,field,before,after';
-        const body = rows.map((r) => [r.ts, r.who, r.what, r.target, r.field, r.before, r.after].map((v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(',')).join('\n');
-        const url = URL.createObjectURL(new Blob(['\uFEFF' + head + '\n' + body], { type: 'text/csv;charset=utf-8' }));
-        const a = document.createElement('a'); a.href = url; a.download = 'audit-log.csv'; a.click();
+      const c = document.getElementById('aCsv');
+      if (c) c.onclick = function () {
+        csv('audit-log.csv', 'time,who,what,target,field,before,after', rows.map((r) => [r.ts, r.who, r.what, r.target, r.field, r.before, r.after]));
         toast('اتحمّل ' + n(rows.length) + ' تعديل', 'ok');
       };
     });
+  }
+
+  function renderLogins(box, root) {
+    loadLogins().then(function (d) {
+      const rows = d.rows || [];
+      const chip = (k, v, label, cur) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-lk="' + k + '" data-lv="' + esc(v) + '">' + esc(label) + '</button>';
+      const listHtml = rows.length ? rows.map(function (r) {
+        return '<div class="v3"><div class="mhead"><b>' + esc(r.who || '—') + '</b><span class="chip ' + resTone(r.result) + '">' + esc(resLabel(r.result)) + '</span></div>' +
+          '<div class="mrow-s">' + esc(when(r.ts)) + (r.user ? ' · ' + esc(r.user) : '') + (r.dev ? ' · ' + esc(String(r.dev).slice(0, 40)) : '') + (r.ip ? ' · ' + esc(r.ip) : '') + '</div></div>';
+      }).join('') : '<div class="empty">مفيش دخول مطابق للفلاتر دي</div>';
+      box.innerHTML =
+        C('فلتر الدخول', `
+          <div class="row" style="gap:8px"><div style="flex:1"><div class="hint">من تاريخ</div><input class="in" id="lFrom" dir="ltr" placeholder="2026-12-01" value="${esc(L.from)}"></div>
+          <div style="flex:1"><div class="hint">لتاريخ</div><input class="in" id="lTo" dir="ltr" placeholder="2026-12-31" value="${esc(L.to)}"></div></div>
+          <input class="in" id="lQ" placeholder="دوّر بالاسم أو اسم المستخدم أو الجهاز…" value="${esc(L.q)}" style="margin-top:8px">
+          <div class="hint" style="margin-top:8px">مين</div>
+          <div class="chips" style="margin:4px 0 6px">${chip('who', '', 'الكل', L.who)}${(d.whos || []).map((w) => chip('who', w, w, L.who)).join('')}</div>
+          <div class="hint">النتيجة</div>
+          <div class="chips" style="margin:4px 0 6px">${chip('result', '', 'الكل', L.result)}${(d.results || []).map((w) => chip('result', w, resLabel(w), L.result)).join('')}</div>
+          <button class="btn ghost wide" id="lCsv" style="margin-top:6px" ${rows.length ? '' : 'disabled'}>نزّل سجل الدخول CSV</button>`, n((d.total || 0)) + ' دخول') +
+        C('الدخول والخروج', listHtml, n(rows.length) + ' ظاهر') +
+        '<div class="card"><div class="hint">كل محاولة دخول بتتسجل على السيرفر: الاسم، الوقت، النتيجة (دخل / كلمة سر غلط / حساب مش موجود / موقوف)، والجهاز. الدخول بكلمة سر الأدمن والخروج كمان بيتسجلو.</div></div>';
+      box.querySelectorAll('[data-lk]').forEach((b) => (b.onclick = () => { L[b.dataset.lk] = b.dataset.lv; S.audit(root); }));
+      const f = document.getElementById('lFrom'); if (f) f.onchange = () => { L.from = f.value; S.audit(root); };
+      const t = document.getElementById('lTo'); if (t) t.onchange = () => { L.to = t.value; S.audit(root); };
+      const q = document.getElementById('lQ'); if (q) q.onchange = () => { L.q = q.value; S.audit(root); };
+      const c = document.getElementById('lCsv');
+      if (c) c.onclick = function () {
+        csv('login-log.csv', 'time,who,user,result,device,ip', rows.map((r) => [r.ts, r.who, r.user, resLabel(r.result), r.dev, r.ip]));
+        toast('اتحمّل ' + n(rows.length) + ' دخول', 'ok');
+      };
+    });
+  }
+
+  S.audit = function (root) {
+    const tab = A.tab === 'logins' ? 'logins' : 'edits';
+    root.innerHTML = '<div class="seg" style="margin-bottom:10px">' +
+      '<button data-atab="edits" class="' + (tab === 'edits' ? 'on' : '') + '">تعديلات</button>' +
+      '<button data-atab="logins" class="' + (tab === 'logins' ? 'on' : '') + '">دخول وخروج</button></div>' +
+      '<div id="audBox"><div class="card"><div class="empty">بيحمّل…</div></div></div>';
+    root.querySelectorAll('[data-atab]').forEach((b) => (b.onclick = () => { A.tab = b.dataset.atab; S.audit(root); }));
+    const box = document.getElementById('audBox');
+    if (!box) return;
+    if (tab === 'logins') renderLogins(box, root); else renderEdits(box, root);
   };
 })();
 

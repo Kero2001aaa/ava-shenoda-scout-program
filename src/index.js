@@ -24,6 +24,58 @@ var logEdit = /* @__PURE__ */ __name(async (env, rec) => {
   } catch (e) {
   }
 }, "logEdit");
+var loginLog = /* @__PURE__ */ __name(async (env, rec) => {
+  try {
+    const raw = await env.SCOUT_KV.get("logins");
+    const list = raw ? JSON.parse(raw) : [];
+    list.push({
+      ts: (/* @__PURE__ */ new Date()).toISOString(),
+      who: String(rec.who || "").slice(0, 60),
+      user: String(rec.user || "").slice(0, 60),
+      result: String(rec.result || "").slice(0, 20),
+      ip: String(rec.ip || "").slice(0, 60),
+      dev: String(rec.dev || "").slice(0, 60)
+    });
+    while (list.length > 2e3) list.shift();
+    await env.SCOUT_KV.put("logins", JSON.stringify(list));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}, "loginLog");
+var AUD_KIND = { edit: "تعديل فرد", payment: "دفعة", att: "حضور", year: "انتقال سنة", store: "المخزن", att_contact: "تواصل", seed: "تهيئة", kv: "تعديل إعداد" };
+var auditRows = /* @__PURE__ */ __name(async (env) => {
+  const out = [];
+  let doc = null;
+  try {
+    doc = await docLoad(env);
+  } catch (e) {
+    doc = null;
+  }
+  let kvRows = [];
+  try {
+    const raw = await env.SCOUT_KV.get("audit_log");
+    kvRows = raw ? JSON.parse(raw) : [];
+  } catch (e) {
+    kvRows = [];
+  }
+  const sec = (ts) => String(ts || "").slice(0, 19);
+  const seen = {};
+  kvRows.forEach((r) => {
+    seen[String(r.who || "") + "|" + sec(r.ts)] = true;
+  });
+  const docCh = doc && Array.isArray(doc.changes) ? doc.changes : [];
+  docCh.forEach((c) => {
+    const who = String(c.actor || "");
+    if (c.kind === "kv" && seen[who + "|" + sec(c.at)]) return;
+    out.push({ ts: c.at || "", who, what: AUD_KIND[c.kind] || String(c.kind || ""), target: c.member || (c.memberId ? "#" + c.memberId : ""), field: c.field || "", before: c.before == null ? "" : String(c.before), after: c.after == null ? "" : String(c.after), note: c.note || "", src: "doc" });
+  });
+  kvRows.forEach((r) => {
+    out.push({ ts: r.ts || "", who: r.who || "", what: r.what || "", target: r.target || "", field: r.field || "", before: r.before == null ? "" : String(r.before), after: r.after == null ? "" : String(r.after), note: r.note || "", src: "kv" });
+  });
+  out.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  return out;
+}, "auditRows");
 var sha256hex = /* @__PURE__ */ __name(async (v) => {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v));
   return Array.from(new Uint8Array(b)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
@@ -755,7 +807,7 @@ var memberPatchCheck = /* @__PURE__ */ __name((patch) => {
   return errs;
 }, "memberPatchCheck");
 var MEMBER_FIELDS = {
-  name: { max: 60, check: /* @__PURE__ */ __name((v) => nameCheck(v) ? nameCheck(v) : "\u0627\u0644\u0627\u0633\u0645 \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0643\u0644\u0645\u062A\u064A\u0646 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644", "check") },
+  name: { max: 60, check: /* @__PURE__ */ __name((v) => nameCheck(v), "check") },
   stage: { max: 20, check: /* @__PURE__ */ __name((v) => String(v || "").trim() ? "" : "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0645\u0637\u0644\u0648\u0628\u0629", "check") },
   phone1: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
   phone2: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
@@ -1168,7 +1220,7 @@ var CACHE_PATHS = [
   "/api/summary", "/api/counts", "/api/alarms", "/api/pays", "/api/cash", "/api/money",
   "/api/att", "/api/badges", "/api/members", "/api/card", "/api/family", "/api/positions",
   "/api/structure", "/api/graph", "/api/report", "/api/store", "/api/settings", "/api/rules",
-  "/api/year", "/api/years", "/api/camp", "/api/events", "/api/freeze", "/api/act", "/api/logins"
+  "/api/year", "/api/years", "/api/camp", "/api/events", "/api/freeze", "/api/act"
 ];
 var stampReady = false;
 async function ensureStamp(env) {
@@ -2273,6 +2325,8 @@ var index_default = {
       const b = await req.json().catch(() => ({}));
       const pass = String(b.pass || "");
       const user = String(b.user || "").trim();
+      const ipL = String(req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "").slice(0, 60);
+      const uaL = String(req.headers.get("user-agent") || "").slice(0, 60);
       if (user) {
         const accounts = await kvJson(env, "accounts", []);
         let acc = accounts.find((a) => a.user === user) || accounts.find((a) => userNorm(a.user) === userNorm(user));
@@ -2280,12 +2334,12 @@ var index_default = {
           const digitsIn = String(user).replace(/\D/g, "");
           if (digitsIn.length === 14) acc = accounts.find((a) => String(a.nid || "").replace(/\D/g, "") === digitsIn);
         }
-        if (!acc) return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }, 401);
+        if (!acc) { await loginLog(env, { who: user, user: user, result: "unknown", ip: ipL, dev: uaL }); return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }, 401);; }
         const eff = await accEffective(env, acc);
-        if (eff === "pending") return json({ error: "\u062D\u0633\u0627\u0628\u0643 \u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646 \u2014 \u0644\u0648 \u0627\u0644\u0623\u062F\u0645\u0646 \u0641\u0639\u0651\u0644\u0643 \u0644\u0633\u0647\u060C \u0627\u0633\u062A\u0646\u0649 \u0644\u062D\u0638\u0629 \u0648\u062C\u0631\u0651\u0628 \u062A\u0627\u0646\u064A" }, 403);
-        if (eff === "off" || eff === "deleted") return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u0648\u0642\u0648\u0641" }, 403);
+        if (eff === "pending") { await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "pending", ip: ipL, dev: uaL }); return json({ error: "\u062D\u0633\u0627\u0628\u0643 \u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646 \u2014 \u0644\u0648 \u0627\u0644\u0623\u062F\u0645\u0646 \u0641\u0639\u0651\u0644\u0643 \u0644\u0633\u0647\u060C \u0627\u0633\u062A\u0646\u0649 \u0644\u062D\u0638\u0629 \u0648\u062C\u0631\u0651\u0628 \u062A\u0627\u0646\u064A" }, 403);; }
+        if (eff === "off" || eff === "deleted") { await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "off", ip: ipL, dev: uaL }); return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u0648\u0642\u0648\u0641" }, 403);; }
         const h = await hashPass(pass, acc.salt || "");
-        if (h !== acc.hash) return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);
+        if (h !== acc.hash) { await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "wrong", ip: ipL, dev: uaL }); return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);; }
         const tok = randHex(24);
         const sessions = await kvJson(env, "sessions", {});
         sessions[tok] = { uid: acc.id, ts: (/* @__PURE__ */ new Date()).toISOString() };
@@ -2294,12 +2348,14 @@ var index_default = {
         });
         await env.SCOUT_KV.put("sessions", JSON.stringify(sessions));
         await logEdit(env, { who: acc.name || acc.user, what: "\u062F\u062E\u0648\u0644 \u062D\u0633\u0627\u0628", target: acc.user, field: "\u062F\u0648\u0631", before: "", after: acc.roleId || "" });
+        await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "ok", ip: ipL, dev: uaL });
         return new Response(JSON.stringify({ ok: true, name: acc.name, role: acc.roleId || "" }), { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "set-cookie": "scout_sid=" + tok + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" } });
       }
       const recPass0 = await passRecord(env);
       if (!recPass0 && !String(env.SCOUT_PASS || "")) return json({ error: "\u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u0634 \u0645\u062A\u0638\u0628\u0637 \u2014 \u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u0645\u0634 \u0645\u062A\u0633\u062C\u0644\u0629" }, 503);
-      if (!(await masterVerify(env, pass))) return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);
+      if (!(await masterVerify(env, pass))) { await loginLog(env, { who: "الأدمن", user: "master", result: "master-fail", ip: ipL, dev: uaL }); return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);; }
       const val = await masterCookieVal(env);
+      await loginLog(env, { who: "الأدمن", user: "master", result: "master-ok", ip: ipL, dev: uaL });
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "set-cookie": "scout_auth=" + val + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" } });
     }
     if (p === "/api/logout") {
@@ -2307,8 +2363,15 @@ var index_default = {
       if (sid) {
         const sessions = await kvJson(env, "sessions", {});
         if (sessions[sid]) {
+          const uidL = sessions[sid].uid;
           delete sessions[sid];
           await env.SCOUT_KV.put("sessions", JSON.stringify(sessions));
+          try {
+            const accsL = await kvJson(env, "accounts", []);
+            const aL = (accsL || []).find((a) => a.id === uidL);
+            await loginLog(env, { who: aL ? aL.name || aL.user || "" : "", user: aL ? aL.user || "" : "", result: "logout", ip: String(req.headers.get("cf-connecting-ip") || "").slice(0, 60), dev: String(req.headers.get("user-agent") || "").slice(0, 60) });
+          } catch (e) {
+          }
         }
       }
       const h = new Headers({ "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -3623,16 +3686,36 @@ var index_default = {
         }
         const who = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
         const dev = String(b.device || "").slice(0, 60);
-        const raw = await env.SCOUT_KV.get("logins");
+        const raw = await env.SCOUT_KV.get("visits");
         const arr = raw ? JSON.parse(raw) : [];
         arr.push({ who, dev, ts: (/* @__PURE__ */ new Date()).toISOString() });
-        while (arr.length > 60) arr.shift();
-        await env.SCOUT_KV.put("logins", JSON.stringify(arr));
+        while (arr.length > 500) arr.shift();
+        await env.SCOUT_KV.put("visits", JSON.stringify(arr));
         return json({ ok: true, count: arr.length });
       }
       if (p === "/api/logins") {
+        const q = new URL(req.url).searchParams;
+        const from = q.get("from") || "";
+        const to = q.get("to") || "";
+        const who = q.get("who") || "";
+        const result = q.get("result") || "";
+        const text = q.get("q") || "";
+        const lim = Math.min(Number(q.get("limit") || 300), 1e3);
         const raw = await env.SCOUT_KV.get("logins");
-        return json({ rows: raw ? JSON.parse(raw) : [] });
+        const all = raw ? JSON.parse(raw) : [];
+        const day = (ts) => String(ts || "").slice(0, 10);
+        let list = all;
+        if (from) list = list.filter((r) => day(r.ts) >= from);
+        if (to) list = list.filter((r) => day(r.ts) <= to);
+        if (who) list = list.filter((r) => r.who === who);
+        if (result) list = list.filter((r) => String(r.result || "") === result);
+        if (text) {
+          const t = text.toLowerCase();
+          list = list.filter((r) => (r.who + " " + r.user + " " + r.result + " " + r.dev + " " + r.ip).toLowerCase().indexOf(t) >= 0);
+        }
+        const whos = Array.from(new Set(all.map((r) => r.who))).filter(Boolean).sort();
+        const results = Array.from(new Set(all.map((r) => String(r.result || "")))).filter(Boolean).sort();
+        return json({ rows: list.slice(-lim).reverse(), total: list.length, all: all.length, whos, results });
       }
       if (p === "/api/subs") {
         const raw = await env.SCOUT_KV.get("subs");
@@ -3892,6 +3975,7 @@ var index_default = {
         while (list.length > 14) list.shift();
         await env.SCOUT_KV.put("backups", JSON.stringify(list));
         await env.SCOUT_KV.put("backup:" + list[list.length - 1].id, JSON.stringify(snap));
+        await logEdit(env, { who: String(sess && sess.name || ""), what: "نسخة احتياطية", target: String(list[list.length - 1].id), field: "حجم", before: "", after: String(list[list.length - 1].bytes) });
         return json({ ok: true, backups: list });
       }
       if (p === "/api/backup" && req.method === "GET") {
@@ -4501,7 +4585,8 @@ var index_default = {
         const kept = list.filter((r) => r.who !== who);
         const removed = list.length - kept.length;
         await env.SCOUT_KV.put("audit_log", JSON.stringify(kept));
-        return json({ ok: true, removed });
+        await logEdit(env, { who: String(sess && sess.name || ""), what: "مسح سجل", target: who, field: "صفوف", before: String(removed), after: "0", note: "سجل المستند إضافي: صفوف المستند مش بتتمسح" });
+        return json({ ok: true, removed, kept: kept.length, note: "اتمسح من سجل KV. سجل المستند إضافي ومش بيتمسح." });
       }
       if (p === "/api/audit") {
         const q = new URL(req.url).searchParams;
@@ -4509,29 +4594,32 @@ var index_default = {
         const to = q.get("to") || "";
         const who = q.get("who") || "";
         const what = q.get("what") || "";
+        const field = q.get("field") || "";
+        const target = q.get("target") || "";
         const text = q.get("q") || "";
         const lim = Math.min(Number(q.get("limit") || 300), 1e3);
-        const raw = await env.SCOUT_KV.get("audit_log");
-        let list = raw ? JSON.parse(raw) : [];
+        const all = await auditRows(env);
         const day = /* @__PURE__ */ __name((ts) => String(ts || "").slice(0, 10), "day");
+        let list = all;
         if (from) list = list.filter((r) => day(r.ts) >= from);
         if (to) list = list.filter((r) => day(r.ts) <= to);
         if (who) list = list.filter((r) => r.who === who);
         if (what) list = list.filter((r) => r.what === what);
+        if (field) list = list.filter((r) => r.field === field);
+        if (target) list = list.filter((r) => String(r.target || "").indexOf(target) >= 0);
         if (text) {
           const t = text.toLowerCase();
-          list = list.filter((r) => (r.target + " " + r.field + " " + r.before + " " + r.after + " " + r.what + " " + r.who).toLowerCase().indexOf(t) >= 0);
+          list = list.filter((r) => (r.target + " " + r.field + " " + r.before + " " + r.after + " " + r.what + " " + r.who + " " + r.note).toLowerCase().indexOf(t) >= 0);
         }
-        const all = raw ? JSON.parse(raw) : [];
-        const whos = Array.from(new Set(all.map((r) => r.who))).filter(Boolean);
-        const whats = Array.from(new Set(all.map((r) => r.what))).filter(Boolean);
+        const whos = Array.from(new Set(all.map((r) => r.who))).filter(Boolean).sort();
+        const whats = Array.from(new Set(all.map((r) => r.what))).filter(Boolean).sort();
         let d1 = [];
         try {
           const rows = await env.DB.prepare("SELECT * FROM audit ORDER BY id DESC LIMIT 100").all();
           d1 = rows.results || [];
         } catch (e) {
         }
-        return json({ rows: list.slice(-lim).reverse(), total: list.length, whos, whats, d1 });
+        return json({ rows: list.slice(-lim).reverse(), total: list.length, all: all.length, whos, whats, d1 });
       }
       return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
     } catch (e) {
