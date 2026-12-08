@@ -4615,15 +4615,31 @@ var index_default = {
         return json(out);
       }
       if (p === "/api/rules") {
+        const RULE_DEFS = [
+          { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
+          { key: "custody_days", value: "14", kind: "num", label: "مدة العهدة (يوم)", note: "بعد كام يوم تتحول العهدة لتنبيه تأخير" },
+          { key: "signup_auto", value: "0", kind: "bool", label: "قبول الحسابات الجديدة تلقائيًا", note: "0 = بانتظار موافقة، 1 = قبول تلقائي" }
+        ];
         if (req.method === "GET") {
           const rows = await env.DB.prepare("SELECT key, value, kind, label, note, enabled, updated_at, updated_by FROM rules ORDER BY id").all();
-          return json({ rules: rows.results || [] });
+          const stored = (rows.results || []).map((r) => Object.assign({}, r, { source: "stored" }));
+          const have = {};
+          stored.forEach((r) => { have[String(r.key)] = 1; });
+          const missing = RULE_DEFS.filter((d) => !have[d.key]).map((d) => Object.assign({ enabled: 1, source: "default" }, d));
+          return json({ rules: stored.concat(missing) });
         }
         if (!canWrite(sess, "view")) return json({ error: "\u0627\u0644\u062A\u0639\u062F\u064A\u0644 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0639\u062F\u064A\u0644" }, 403);
         const b = await req.json().catch(() => ({}));
         const key = String(b.key || "").slice(0, 40);
         if (!key) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0633\u0645 \u0627\u0644\u0642\u0627\u0639\u062F\u0629");
-        const cur = await env.DB.prepare("SELECT * FROM rules WHERE key = ?").bind(key).first();
+        let cur = await env.DB.prepare("SELECT * FROM rules WHERE key = ?").bind(key).first();
+        if (!cur) {
+          const d0 = RULE_DEFS.find((x) => x.key === key);
+          if (!d0) return bad("القاعدة مش موجودة", 404);
+          await env.DB.prepare("INSERT INTO rules(key, value, kind, label, note, enabled, updated_at, updated_by) VALUES(?,?,?,?,?,1,?,?)").bind(key, d0.value, d0.kind, d0.label, d0.note, (/* @__PURE__ */ new Date()).toISOString(), String(sess.name || "النظام").slice(0, 40)).run();
+          cur = await env.DB.prepare("SELECT * FROM rules WHERE key = ?").bind(key).first();
+          if (!cur) return bad("مش قادر أضيف القاعدة", 500);
+        }
         if (!cur) return bad("\u0627\u0644\u0642\u0627\u0639\u062F\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
         if (b.op === "toggle") {
           const en = cur.enabled ? 0 : 1;
