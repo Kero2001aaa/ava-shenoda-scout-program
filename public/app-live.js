@@ -1667,6 +1667,23 @@
   const collected = (ev) => regRows(ev).reduce((a, m) => a + Number(m.paidNow || 0), 0);
   const spent = (ev) => (ev.expenses || []).reduce((a, e) => a + Number(e.amount || 0), 0);
 
+  const doneMissing = (ev, rg) => {
+    const miss = [];
+    if (!(Number(ev.price || 0) > 0)) miss.push('السعر');
+    if (!(Number(ev.days || 0) > 0)) miss.push('الأيام');
+    if (!((ev.buses || []).length)) miss.push('أتوبيس');
+    if (!((ev.rooms || []).length)) miss.push('أوض');
+    if (!((ev.sched || []).length)) miss.push('جدول');
+    if (!((ev.duty || []).length)) miss.push('مناوبات');
+    if (!((ev.teams || []).length)) miss.push('مسابقات');
+    if (!rg.length) miss.push('أفراد مسجلين');
+    return miss;
+  };
+  const donePct = (ev, rg) => {
+    const total = 8;
+    const miss = doneMissing(ev, rg).length;
+    return Math.round(((total - miss) / total) * 100);
+  };
   S.events = function (root) {
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>';
     api('/api/events').then(function (d) {
@@ -1675,10 +1692,13 @@
       const ev = cur();
       if (!ev) { root.innerHTML = '<div class="card"><div class="empty">مفيش فعاليات — ضيف واحدة</div></div>'; return; }
       const tabs = [['book', 'الحجز'], ['people', 'الأفراد'], ['meals', 'الوجبات'], ['bus', 'الأتوبيسات'], ['rooms', 'الأوض'], ['cash', 'المالية'], ['sched', 'الجدول'], ['duty', 'المناوبات'], ['comp', 'المسابقات'], ['occ', 'المناسبات']];
+      (ev.tabs || []).forEach((t2) => { if (t2 && t2.id && t2.name) tabs.push(['ct_' + t2.id, String(t2.name)]); });
       const b = {};
       const rg = regRows(ev);
       b.book = () => C('الحجز', row('محجوز', n(rg.length) + ' فرد') + row('دفعوا', n(rg.filter((m) => Number(m.paidNow || 0) > 0).length)) +
         row('سعر الفرد', n(ev.price) + ' جنيه') + row('المتوقع', n(rg.length * Number(ev.price || 0)) + ' جنيه') + row('المحصّل', n(collected(ev)) + ' جنيه') +
+        row('نسبة الاكتمال', n(donePct(ev, rg)) + '%') +
+        row('الناقص', doneMissing(ev, rg).join(' · ') || 'مفيش — كله تمام') +
         '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="evPrice" type="number" value="' + Number(ev.price || 0) + '" style="flex:1"><button class="btn sm" id="evPriceGo">حفظ السعر</button></div>', ev.closed ? 'مقفول' : 'مفتوح');
       b.people = () => {
         const secs = []; rg.forEach((m) => { if (secs.indexOf(m.s) < 0) secs.push(m.s); });
@@ -1701,6 +1721,10 @@
       b.cash = () => C('مالية الفعالية', row('المحصّل', n(collected(ev)) + ' جنيه') + row('المصروف', n(spent(ev)) + ' جنيه') + row('الباقي', n(collected(ev) - spent(ev)) + ' جنيه'), 'جوه الفعالية') +
         C('المصروفات', (ev.expenses || []).map((e, i2) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + esc2(e.what) + '</span><b>' + n(e.amount) + '</b><button class="btn ghost sm" data-ex="' + i2 + '">حذف</button></div>').join('') || '<div class="hint">مفيش مصروفات</div>') +
         '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="exWhat" placeholder="مصروف إيه" style="flex:2"><input class="in" id="exAmt" type="number" placeholder="المبلغ" style="flex:1"><button class="btn sm" id="exAdd">+</button></div>';
+      const tabRows = (t2) => ((ev['ct_' + t2.id] || []).map((x, i2) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + esc2(x.txt || x.what || '') + '</span><button class="chip" data-del="ct_' + esc2(t2.id) + ':' + i2 + '">حذف</button></div>').join('') || '<div class="empty">مفيش سطور</div>');
+      const customTab = (t2) => () => C(t2.name + ' · ' + ev.name, tabRows(t2) +
+        '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="ctIn_' + esc2(t2.id) + '" placeholder="اكتب سطر" style="flex:2"><button class="btn sm" data-addct="' + esc2(t2.id) + '">أضف</button></div>', (ev.tabs || []).length + ' تبويب مخصص');
+      (ev.tabs || []).forEach((t2) => { b['ct_' + t2.id] = customTab(t2); });
       const listTab = (title, key, fields) => () => C(title,
         ((ev[key] || []).map((x, i2) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + fields.map((f) => esc2(x[f])).filter(Boolean).join(' · ') + '</span><button class="btn ghost sm" data-del="' + key + ':' + i2 + '">حذف</button></div>').join('') || '<div class="hint">فاضي — ضيف أول سطر</div>') +
         '<div class="row" style="gap:8px;margin-top:10px">' + fields.map((f, i2) => '<input class="in" id="add_' + key + '_' + f + '" placeholder="' + (f === 't' ? 'الساعة' : f === 'what' ? 'الحاجة' : f === 'who' ? 'مين' : f === 'date' ? 'التاريخ' : 'التفاصيل') + '" style="flex:' + (i2 === 0 ? 1 : 2) + '">').join('') + '<button class="btn sm" data-addl="' + key + '">+</button></div>', 'جوه الفعالية');
@@ -1715,7 +1739,7 @@
       root.innerHTML = '<div class="card tight" style="padding:10px"><div class="row between"><b style="font-size:14px">الفعاليات</b><button class="btn ghost sm" id="evNew">+ فعالية</button></div><div class="chips" style="margin-top:8px">' +
         EV.list.map((x) => '<button class="chip ' + (x.id === ev.id ? 'on' : '') + '" data-ec="' + esc2(x.id) + '">' + esc2(x.name) + (x.closed ? ' · مقفول' : '') + '</button>').join('') + '</div></div>' +
         '<div class="card tight" style="padding:12px;margin-bottom:10px"><div class="row between"><b style="font-size:15px">' + esc2(ev.name) + '</b><span class="chip ' + (ev.closed ? 'none' : 'request') + '">' + esc2(ev.kind) + '</span></div><div class="hint">' + n(rg.length) + ' مسجل · محصّل ' + n(collected(ev)) + ' من ' + n(rg.length * Number(ev.price || 0)) + ' جنيه</div></div>' +
-        '<div class="tabs wrap">' + tabs.map((t) => '<button class="tab ' + (EV.tab === t[0] ? 'on' : '') + '" data-ev="' + t[0] + '">' + esc2(t[1]) + '</button>').join('') + '</div>' +
+        '<div class="tabs wrap">' + tabs.map((t) => '<button class="tab ' + (EV.tab === t[0] ? 'on' : '') + '" data-ev="' + t[0] + '">' + esc2(t[1]) + '</button>').join('') + '<button class="tab" id="evAddTab">+ تبويب</button></div>' +
         '<div id="evBody">' + (b[EV.tab] || b.book)() + '</div>';
       const re = () => S.events(root);
       root.querySelectorAll('[data-ec]').forEach((x) => (x.onclick = () => { EV.cur = x.dataset.ec; EV.tab = 'book'; re(); }));
@@ -1741,6 +1765,26 @@
         const p2 = x.dataset.del.split(':');
         const r = await post('/api/events', { op: 'remove', id: ev.id, list: p2[0], index: Number(p2[1]) });
         if (r.ok) { EV.list = r.events; re(); }
+      }));
+      const addTabBtn = root.querySelector('#evAddTab');
+      if (addTabBtn) addTabBtn.onclick = () => modal('تبويب مخصص', 'أي تبويب زيادة تحتاجه للفعالية',
+        '<input class="in" id="ntName" placeholder="اسم التبويب">',
+        [{ label: 'إضافة', cls: 'btn', onClick: async () => {
+            const nm = (document.getElementById('ntName') || {}).value || '';
+            if (!nm.trim()) { toast('اكتب الاسم', 'bad'); return false; }
+            const cur2 = (ev.tabs || []).slice();
+            cur2.push({ id: 't' + Date.now(), name: nm.trim().slice(0, 30) });
+            const r = await post('/api/events', { op: 'set', id: ev.id, patch: { tabs: cur2 } });
+            if (r.ok) { EV.list = r.events; toast('اتضاف التبويب', 'ok'); re(); return true; }
+            toast('مش قادر', 'bad'); return false;
+          } }, { label: 'إلغاء', cls: 'btn ghost' }]);
+      root.querySelectorAll('[data-addct]').forEach((x) => (x.onclick = async () => {
+        const tid = x.dataset.addct;
+        const inp = document.getElementById('ctIn_' + tid);
+        const txt = inp ? inp.value.trim() : '';
+        if (!txt) { toast('اكتب سطر', 'bad'); return; }
+        const r = await post('/api/events', { op: 'push', id: ev.id, list: 'ct_' + tid, item: { txt } });
+        if (r.ok) { EV.list = r.events; re(); } else toast((r && r.error) || 'مش قادر', 'bad');
       }));
       root.querySelectorAll('[data-addl]').forEach((x) => (x.onclick = async () => {
         const k = x.dataset.addl; const item = {};
