@@ -2498,11 +2498,15 @@ async function docRoute(p, req, env, sess, u) {
     const doc = await docLoad(env);
     const items = await kvJson(env, "store_items", []);
     const moves = await kvJson(env, "store_moves", []);
+    const daysS = Number(await ruleVal(env, "custody_days", 14)) || 14;
+    const daysOutOf = (x) => { const t = x && x.ts ? new Date(x.ts).getTime() : 0; if (!t) return 0; return Math.max(0, Math.floor((Date.now() - t) / 86400000)); };
     const outS = () => ({
       items: items.map((x) => ({ id: x.id, name: x.name, qty: Number(x.qty || 0), type: x.type || "بيرجع" })),
       moves: moves.map((x) => ({ id: x.id, itemId: x.itemId, name: x.name || "", qty: Number(x.qty || 0), who: x.who || "", member: x.member || "",
         sector: x.sector || "", activity: x.activity || "", note: x.note || "", ts: x.ts, state: x.state, type: x.type,
-        returnTs: x.returnTs || "", returnNote: x.returnNote || "" })),
+        returnTs: x.returnTs || "", returnNote: x.returnNote || "",
+        daysOut: daysOutOf(x), overdue: x.state === "عهدة" && daysOutOf(x) >= daysS })),
+      days: daysS,
       src: "kv-doc"
     });
     if (req.method === "GET") return json(outS());

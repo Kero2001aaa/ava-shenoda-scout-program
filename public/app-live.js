@@ -620,13 +620,19 @@
           <div class="stat bad"><div class="v">${n(pend.length)}</div><div class="l">مستني موافقة</div></div>
           <div class="stat ok"><div class="v">${n(done.length)}</div><div class="l">رجع سليم</div></div>
         </div>
+        <div class="card tight" style="padding:8px 12px"><div class="row between"><span class="hint">مدة التأخير: <b>${n(ST.days || 14)}</b> يوم</span>${lv === 'free' ? `<span><input class="in" id="stDays" type="number" style="width:70px;display:inline-block" value="${n(ST.days || 14)}"> <button class="chip" id="stDaysSave">احفظ</button></span>` : ''}</div></div>
         <div class="card tight" style="padding:8px 12px"><div class="row between"><span class="hint">صلاحيتك في المخزن: ${lv === 'free' ? 'تعديل مباشر' : lv === 'request' ? 'تعديل بموافقة' : 'قراءة بس'}</span><span class="chip ${lv === 'free' ? 'free' : lv === 'request' ? 'request' : 'read'}">${lv === 'free' ? 'تعديل' : lv === 'request' ? 'طلب' : 'قراءة'}</span></div></div>
         ${C('الأصناف', ST.items.map((it) => `<div class="v3"><div class="mhead"><b>${esc2(it.name)}</b><span class="chip ${it.type === 'بيرجع' ? 'read' : 'none'}">${esc2(it.type)}</span><span class="chip paid">${n(it.qty)}</span></div><div class="row" style="gap:6px;margin-top:6px"><button class="btn ghost sm" data-out="${it.id}">سحب</button>${lv === 'free' ? `<button class="btn ghost sm" data-edit="${it.id}">تعديل</button><button class="btn ghost sm" data-del="${it.id}">حذف</button>` : ''}</div></div>`).join(''), n(ST.items.length) + ' صنف')}
-        ${C('سجل العهد — مين سحب إيه ولامتى', out.map((m) => `<div class="v3"><div class="mhead"><b>${esc2(m.name)} × ${n(m.qty)}</b><span class="chip request">عهدة</span></div><div class="mrow-s">${esc2(m.who)} · ${esc2(m.activity)} · ${esc2(when(m.ts))}${m.note ? ' · ' + esc2(m.note) : ''}</div><div class="row" style="gap:6px;margin-top:6px"><button class="btn ghost sm" data-ret="${m.id}">اترجّع</button>${lv === 'free' ? `<button class="btn ghost sm" data-mvdel="${m.id}">شيل الحركة</button>` : ''}</div></div>`).join('') || '<div class="empty">مفيش عهد مفتوحة</div>', n(out.length) + ' مفتوحة')}
+        ${C('تقرير العهد المفتوحة — مين سحب إيه ولامتى', out.map((m) => `<div class="v3"><div class="mhead"><b>${esc2(m.name)} × ${n(m.qty)}</b><span class="chip ${m.overdue ? 'part' : 'request'}">${m.overdue ? 'متأخرة' : 'عهدة'}</span>${m.daysOut ? `<span class="chip none">${n(m.daysOut)} يوم</span>` : ''}</div><div class="mrow-s">${esc2(m.who)} · ${esc2(m.activity)} · ${esc2(when(m.ts))}${m.note ? ' · ' + esc2(m.note) : ''}</div><div class="row" style="gap:6px;margin-top:6px"><button class="btn ghost sm" data-ret="${m.id}">اترجّع</button>${lv === 'free' ? `<button class="btn ghost sm" data-mvdel="${m.id}">شيل الحركة</button>` : ''}</div></div>`).join('') || '<div class="empty">مفيش عهد مفتوحة</div>', n(out.length) + ' مفتوحة')}
         ${C('مرتجعات مستنية موافقة', pend.map((m) => `<div class="v3"><div class="mhead"><b>${esc2(m.name)} × ${n(m.qty)}</b><span class="chip part">مستني موافقة</span></div><div class="mrow-s">${esc2(m.who)} · رجع ${esc2(when(m.retTs))}${m.retNote ? ' · ' + esc2(m.retNote) : ''}</div><div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" data-ok="${m.id}">رجع سليم</button><button class="btn ghost sm" data-rej="${m.id}">ناقص — يفضل عهدة</button></div></div>`).join('') || '<div class="empty">مفيش مرتجعات مستنية</div>', n(pend.length) + ' مستنية')}
         <div class="card"><button class="btn wide" id="stAdd">${lv === 'free' ? '+ صنف جديد' : 'اطلب إضافة صنف'}</button><div class="hint" style="margin-top:8px">الصنف مش بيرجع للعدد غير لما ترجع وتتوافق عليها سليمة. لحد ساعتها بيفضل عهدة على اللي سحبه.</div></div>`;
 
-      $$('[data-out]').forEach((b) => (b.onclick = () => {
+      const dSave = $('#stDaysSave'); if (dSave) dSave.onclick = async () => {
+      const v = ($('#stDays') || {}).value || '';
+      const r = await fetch('/api/rules', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'custody_days', value: String(v) }) }).then((x) => x.json()).catch(() => ({}));
+      if (r && r.ok) { ST.loaded = false; toast('اتحفظت مدة التأخير', 'ok'); S.store(root); } else toast((r && r.error) || 'مش اتحفظت', 'bad');
+    };
+    $$('[data-out]').forEach((b) => (b.onclick = () => {
         const it = ST.items.find((x) => x.id === Number(b.dataset.out));
         modal('سحب: ' + it.name, 'الكمية المتاح ' + it.qty,
           `<input class="in" id="sq2" type="number" placeholder="الكمية"><input class="in" id="sw" placeholder="مين سحب" style="margin-top:8px">
@@ -637,7 +643,7 @@
               if (!(q > 0) || !who) { toast('اكتب الكمية والاسم', 'bad'); return false; }
               const r = await post({ op: 'out', id: it.id, qty: q, who, activity: act, note });
               if (!r || !r.ok) { toast((r && r.error) || 'مش قادر أحفظ', 'bad'); return false; }
-              ST.items = r.items; ST.moves = r.moves; toast('اتسجلت العهدة على ' + who, 'ok'); S.store(root); return true;
+              ST.items = r.items; ST.moves = r.moves; ST.days = r.days || ST.days; toast('اتسجلت العهدة على ' + who, 'ok'); S.store(root); return true;
             } }, { label: 'إلغاء', cls: 'btn ghost' }]);
       }));
       $$('[data-ret]').forEach((b) => (b.onclick = () => {
@@ -647,21 +653,21 @@
           [{ label: 'اطلب الموافقة', cls: 'btn', onClick: async () => {
               const r = await post({ op: 'return', moveId: m.id, note: $('#rn').value.trim() });
               if (!r || !r.ok) { toast('مش قادر', 'bad'); return false; }
-              ST.items = r.items; ST.moves = r.moves; toast('مستني موافقة الاستلام', 'ok'); S.store(root); return true;
+              ST.items = r.items; ST.moves = r.moves; ST.days = r.days || ST.days; toast('مستني موافقة الاستلام', 'ok'); S.store(root); return true;
             } }, { label: 'إلغاء', cls: 'btn ghost' }]);
       }));
       $$('[data-mvdel]').forEach((b) => (b.onclick = async () => {
         const r = await post({ op: 'move.del', moveId: Number(b.dataset.mvdel) });
-        if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; toast('اتشالت من السجل', 'ok'); S.store(root); }
+        if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; ST.days = r.days || ST.days; toast('اتشالت من السجل', 'ok'); S.store(root); }
         else toast((r && r.error) || 'مش قادر', 'bad');
       }));
       $$('[data-ok]').forEach((b) => (b.onclick = async () => {
         const r = await post({ op: 'approve', moveId: Number(b.dataset.ok) });
-        if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; toast('اتوافق — رجع للعدد', 'ok'); S.store(root); }
+        if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; ST.days = r.days || ST.days; toast('اتوافق — رجع للعدد', 'ok'); S.store(root); }
       }));
       $$('[data-rej]').forEach((b) => (b.onclick = async () => {
         const r = await post({ op: 'reject', moveId: Number(b.dataset.rej) });
-        if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; toast('فضل عهدة على اللي سحبه', 'ok'); S.store(root); }
+        if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; ST.days = r.days || ST.days; toast('فضل عهدة على اللي سحبه', 'ok'); S.store(root); }
       }));
       $$('[data-edit]').forEach((b) => (b.onclick = () => {
         const it = ST.items.find((x) => x.id === Number(b.dataset.edit));
@@ -669,13 +675,13 @@
           `<input class="in" id="eq" type="number" value="${it.qty}"><select class="in" id="et" style="margin-top:8px"><option ${it.type === 'بيرجع' ? 'selected' : ''}>بيرجع</option><option ${it.type === 'مستهلك' ? 'selected' : ''}>مستهلك</option></select>`,
           [{ label: 'حفظ', cls: 'btn', onClick: async () => {
               const r = await post({ op: 'item.edit', id: it.id, qty: Number($('#eq').value || 0), type: $('#et').value });
-              if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; toast('اتحفظ', 'ok'); S.store(root); return true; }
+              if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; ST.days = r.days || ST.days; toast('اتحفظ', 'ok'); S.store(root); return true; }
               toast((r && r.error) || 'مش قادر', 'bad'); return false;
             } }, { label: 'إلغاء', cls: 'btn ghost' }]);
       }));
       $$('[data-del]').forEach((b) => (b.onclick = async () => {
         const r = await post({ op: 'item.del', id: Number(b.dataset.del) });
-        if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; toast('اتحذف', 'ok'); S.store(root); }
+        if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; ST.days = r.days || ST.days; toast('اتحذف', 'ok'); S.store(root); }
         else toast((r && r.error) || 'مش قادر أحذف', 'bad');
       }));
       $('#stAdd').onclick = () => {
@@ -685,14 +691,14 @@
           [{ label: 'حفظ', cls: 'btn', onClick: async () => {
               const nm = $('#nn').value.trim(); if (!nm) { toast('اكتب الاسم', 'bad'); return false; }
               const r = await post({ op: 'item.add', name: nm, qty: Number($('#nq').value || 0), type: $('#nt').value });
-              if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; toast('اتضاف', 'ok'); S.store(root); return true; }
+              if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; ST.days = r.days || ST.days; toast('اتضاف', 'ok'); S.store(root); return true; }
               toast('مش قادر', 'bad'); return false;
             } }, { label: 'إلغاء', cls: 'btn ghost' }]);
       };
     };
     if (ST.loaded) return draw();
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل المخزن…</div></div>';
-    api('/api/store').then((d) => { ST.items = d.items || []; ST.moves = d.moves || []; ST.loaded = true; draw(); })
+    api('/api/store').then((d) => { ST.items = d.items || []; ST.moves = d.moves || []; ST.days = d.days || 14; ST.loaded = true; draw(); })
       .catch(() => { root.innerHTML = '<div class="card"><div class="empty">مش قادر أجيب المخزن</div></div>'; });
   };
 
