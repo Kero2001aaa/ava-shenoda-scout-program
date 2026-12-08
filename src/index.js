@@ -4,6 +4,12 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
 var json = /* @__PURE__ */ __name((o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } }), "json");
 var bad = /* @__PURE__ */ __name((m, s = 400) => json({ error: m }, s), "bad");
 var n2 = /* @__PURE__ */ __name((v) => Number(v || 0).toLocaleString("en-US"), "n2");
+var logVal = /* @__PURE__ */ __name((v) => {
+  if (v === void 0 || v === null) return "";
+  const s = typeof v === "string" ? v : JSON.stringify(v);
+  if (s == null) return "";
+  return s.length <= 200 ? s : ("تغيّر " + s.length + " بايت");
+}, "logVal");
 var logEdit = /* @__PURE__ */ __name(async (env, rec) => {
   try {
     const raw = await env.SCOUT_KV.get("audit_log");
@@ -15,8 +21,8 @@ var logEdit = /* @__PURE__ */ __name(async (env, rec) => {
       what: String(rec.what || "").slice(0, 60),
       target: String(rec.target || "").slice(0, 120),
       field: String(rec.field || "").slice(0, 40),
-      before: rec.before == null ? "" : String(rec.before).slice(0, 200),
-      after: rec.after == null ? "" : String(rec.after).slice(0, 200),
+      before: logVal(rec.before),
+      after: logVal(rec.after),
       note: String(rec.note || "").slice(0, 200)
     });
     while (list.length > 4e3) list.shift();
@@ -537,7 +543,8 @@ var cardDrop = /* @__PURE__ */ __name(async (env, id) => {
 /* جلسة قراءة عامة: أي GET من غير تسجيل دخول بياخدها، وكل الكتابة محتاجة جلسة حقيقية */
 var PUBLIC_SESSION = {
   kind: "public", uid: "guest", user: "guest", name: "\u0632\u0627\u0626\u0631", role: "\u0642\u0631\u0627\u0621\u0629 \u0641\u0642\u0637", roleId: "", sector: "",
-  perms: { view: "view", edit: "view", add: "view", del: "view", money: "view", paid: "view", export: "none", nid: "view", health: "view", accounts: "none", struct: "view", settings: "view" }
+  // nid = التليفونات والرقم القومي، health = الأمراض: الاتنين مش قراءة عامة. الباقي زي ما هو.
+  perms: { view: "view", edit: "view", add: "view", del: "view", money: "view", paid: "view", export: "none", nid: "none", health: "none", accounts: "none", struct: "view", settings: "view" }
 };
 function publicSessionFor(req) {
   return req && req.method === "GET" ? PUBLIC_SESSION : null;
@@ -591,7 +598,12 @@ var lv = /* @__PURE__ */ __name((sess, act) => {
 var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts"];
 var canSee = /* @__PURE__ */ __name((sess, act) => {
   if (!sess) return false;
-  if (sess.kind === "public") return true;
+  // الزائر بياخد صلاحياته من perms بتاعته بالظبط، مش "أي حاجة": التليفونات والرقم القومي
+  // والأمراض والتصدير مش قراءة عامة. (قبل كده كان أي حد من غير تسجيل دخول بيشوف كل حاجة.)
+  if (sess.kind === "public") {
+    const p0 = (sess.perms || {})[KNOWN_ACTS.indexOf(act) >= 0 ? act : "view"] || "none";
+    return p0 === "view" || p0 === "edit";
+  }
   const a0 = KNOWN_ACTS.indexOf(act) >= 0 ? act : "view";
   const l0 = lv(sess, a0);
   return l0 === "view" || l0 === "edit";
@@ -1415,8 +1427,13 @@ async function docSave(env, doc) {
 }
 // ===== مرآة المستند: أي كتابة على أي مفتاح KV بتتحفظ جوه المستند وبتتسجل في سجل التغييرات =====
 var MIR = { actor: "app" };
+// مفاتيح داخلية البرنامج بيكتبها لوحده (عداد الزيارات، سجل الدخول، فهرس النسخ، سجل التدقيق القديم).
+// مش تعديلات بيعملها حد، فمش بتتحفظ في المستند ولا بتظهر كـ«تعديل إعداد» في سجل التعديلات.
+var MIR_INTERNAL = ["visits", "logins", "backups", "audit_log"];
 function mirSkip(k) {
   if (k === DOC_KEY || k === "real_data" || k === "sessions") return true;
+  if (MIR_INTERNAL.indexOf(k) >= 0) return true;
+  if (k.indexOf("backup:") === 0) return true;
   if (k.indexOf("auth:") === 0) return true;
   if (k.indexOf("c:") === 0 || k.indexOf("last:") === 0 || k.indexOf("map:") === 0) return true;
   return false;
@@ -1425,7 +1442,7 @@ function mirBrief(v) {
   if (v === void 0 || v === null) return "";
   var t = typeof v === "string" ? v : JSON.stringify(v);
   if (t == null) return "";
-  return t.length <= 400 ? t : ("bytes=" + t.length + " head=" + t.slice(0, 160));
+  return t.length <= 400 ? t : ("تغيّر " + t.length + " بايت");
 }
 function kvMirrorEnv(env0) {
   var st = { loaded: false, doc: null };
@@ -2723,7 +2740,7 @@ var index_default = {
     if (isPublicRead) {
       sess = {
         kind: "public", uid: "guest", user: "guest", name: "\u0632\u0627\u0626\u0631", role: "\u0642\u0631\u0627\u0621\u0629 \u0641\u0642\u0637", roleId: "", sector: "",
-        perms: { view: "view", edit: "view", add: "view", del: "view", money: "view", paid: "view", export: "none", nid: "view", health: "view", accounts: "none", struct: "view", settings: "view" }
+        perms: { view: "view", edit: "view", add: "view", del: "view", money: "view", paid: "view", export: "none", nid: "none", health: "none", accounts: "none", struct: "view", settings: "view" }
       };
       ok = true;
     }
