@@ -990,7 +990,7 @@ button{width:100%;margin-top:12px;padding:13px;border:0;border-radius:12px;backg
 <body><div class="box"><h1>\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u062C\u0645\u0648\u0639\u0629 \u0623\u06A4\u0627 \u0634\u0646\u0648\u062F\u0629</h1><p>\u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u0642\u0641\u0648\u0644 \u2014 \u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645 \u0648\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631.</p>
 <input id="u" type="text" placeholder="\u0627\u0633\u0645 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645 (\u0633\u064A\u0628\u0647 \u0641\u0627\u0636\u064A \u0644\u0644\u0623\u062F\u0645\u0646)" autocomplete="username" style="margin-bottom:8px">
 <input id="p" type="password" placeholder="\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631" autocomplete="current-password">
-<button id="b">\u062F\u062E\u0648\u0644</button><div class="err" id="e"></div><div style="margin-top:12px;text-align:center"><a href="/signup" style="color:#1c2f6b;font-size:13px">\u0645\u0639\u0646\u062F\u0643\u0634 \u062D\u0633\u0627\u0628\u061F \u0633\u062C\u0651\u0644 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F</a> \u00B7 <a href="/forgot" style="color:#1c2f6b;font-size:13px">\u0646\u0633\u064A\u062A \u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631</a></div></div>
+<button id="b">\u062F\u062E\u0648\u0644</button><div class="err" id="e"></div><div style="margin-top:12px;text-align:center"><a href="/signup" style="color:#1c2f6b;font-size:13px">\u0645\u0639\u0646\u062F\u0643\u0634 \u062D\u0633\u0627\u0628\u061F \u0633\u062C\u0651\u0644 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F</a><div style="margin-top:8px;color:#5a6480;font-size:12.5px">\u0628\u0639\u062F \u0627\u0644\u062F\u062E\u0648\u0644: \u062A\u063A\u064A\u064A\u0631 \u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u0645\u0646 <a href="/account" style="color:#1c2f6b;font-size:12.5px">\u0634\u0627\u0634\u0629 \u0627\u0644\u062D\u0633\u0627\u0628</a></div> \u00B7 <a href="/forgot" style="color:#1c2f6b;font-size:13px">\u0646\u0633\u064A\u062A \u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631</a></div></div>
 <script>
 document.getElementById('b').onclick=async function(){
   var v=document.getElementById('p').value;
@@ -2633,7 +2633,8 @@ var index_default = {
       return json({ ok: true });
     }
     if (p === "/login") {
-      if (ok) return Response.redirect(u.origin + "/", 302);
+      // الجلسة العامة (قراءة فقط) مش بتتحسب: لازم الزائر يشوف شاشة الدخول نفسها
+      if (ok && sess && sess.kind !== "public") return Response.redirect(u.origin + "/", 302);
       return new Response(LOGIN_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (!ok) {
