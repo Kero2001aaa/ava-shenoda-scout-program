@@ -2411,6 +2411,8 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       .replace(/\{\{المرحلة\}\}/g, m.st || '')
       .replace(/\{\{الباقي\}\}/g, String(m.leftNow || 0))
       .replace(/\{\{المدفوع\}\}/g, String(m.paidNow || 0));
+    const waPhone = (raw) => { let d = String(raw || '').replace(/[^0-9]/g, ''); if (!d) return ''; if (d.indexOf('00') === 0) d = d.slice(2); if (d.charAt(0) === '0') d = '20' + d.slice(1); return d.length >= 10 ? d : ''; };
+    const waLink = (m, tpl) => { const ph = waPhone(m.ph || m.phone1 || m.p1 || ''); if (!ph) return ''; return 'https://wa.me/' + ph + '?text=' + encodeURIComponent(render(m, tpl)); };
     const draw = () => {
       const list = apply();
       document.getElementById('gcount').textContent = n(list.length) + ' مستلم';
@@ -2425,6 +2427,14 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         '<div class="chips" style="margin-top:8px">' + ['{{الاسم}}', '{{القطاع}}', '{{المرحلة}}', '{{الباقي}}', '{{المدفوع}}'].map((f) => '<button class="chip" data-gf="' + esc(f) + '">' + esc(f) + '</button>').join('') + '</div>' +
         '<div class="hint" style="margin-top:8px">دوس على الحقل يتحط في آخر النص، والبرنامج بيبدّله ببيانات كل فرد.</div>') +
       C('معاينة أول ٣', '<div id="gprev"></div>', 'معاينة') +
+      C('روابط واتساب جاهزة', (() => {
+        const withPh = list.filter((m) => waPhone(m.ph || m.phone1 || m.p1 || ''));
+        const rowsL = withPh.slice(0, 50).map((m) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(m.name) + ' · ' + esc(m.s) + '</span><a class="chip paid" href="' + esc(waLink(m, G.text)) + '" target="_blank" rel="noopener">افتح واتساب</a></div>').join('');
+        return row('عندهم تليفون', n(withPh.length) + ' من ' + n(list.length)) + row('من غير تليفون', n(list.length - withPh.length)) +
+          (rowsL || '<div class="empty">مفيش مستلمين بتليفون في الفلتر ده</div>') +
+          (withPh.length > 50 ? '<div class="hint" style="margin-top:6px">أول ٥٠ بس معروضين — ضيّق الفلتر عشان تشوف الباقي</div>' : '') +
+          '<div class="hint" style="margin-top:6px">الرابط بيفتح واتساب برقم الفرد ونص الرسالة بعد ما اسمه يتحط — الإرسال بإيدك.</div>';
+      })(), 'كل مستلم برابطه') +
       C('التنفيذ', '<button class="btn wide" id="gexp">نزّل قايمة المستلمين (CSV)</button><div class="hint" style="margin-top:8px">الإرسال نفسه مش متوصل بواتساب لحد ما تقرر رقم/طريقة الإرسال — دلوقتي بيطلعلك المستلمين ونص كل واحد جاهز.</div>');
     draw();
     const t = document.getElementById('gtext');
