@@ -2430,7 +2430,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       C('روابط واتساب جاهزة', (() => {
         const L2 = apply();
         const withPh = L2.filter((m) => waPhone(m.ph || m.phone1 || m.p1 || ''));
-        const rowsL = withPh.slice(0, 50).map((m) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(m.name) + ' · ' + esc(m.s) + '</span><a class="chip paid" href="' + esc(waLink(m, G.text)) + '" target="_blank" rel="noopener">افتح واتساب</a></div>').join('');
+        const rowsL = withPh.slice(0, 50).map((m) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(m.name) + ' · ' + esc(m.s) + '</span><a class="chip paid" data-wa="' + esc(m.k) + '" href="' + esc(waLink(m, G.text)) + '" target="_blank" rel="noopener">افتح واتساب</a></div>').join('');
         return row('عندهم تليفون', n(withPh.length) + ' من ' + n(L2.length)) + row('من غير تليفون', n(L2.length - withPh.length)) +
           (rowsL || '<div class="empty">مفيش مستلمين بتليفون في الفلتر ده</div>') +
           (withPh.length > 50 ? '<div class="hint" style="margin-top:6px">أول ٥٠ بس معروضين — ضيّق الفلتر عشان تشوف الباقي</div>' : '') +
@@ -2439,7 +2439,14 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       C('التنفيذ', '<button class="btn wide" id="gexp">نزّل قايمة المستلمين (CSV)</button><div class="hint" style="margin-top:8px">الإرسال نفسه مش متوصل بواتساب لحد ما تقرر رقم/طريقة الإرسال — دلوقتي بيطلعلك المستلمين ونص كل واحد جاهز.</div>');
     draw();
     const t = document.getElementById('gtext');
-    t.oninput = (e) => { G.text = e.target.value; draw(); };
+    t.oninput = (e) => {
+      G.text = e.target.value;
+      draw();
+      root.querySelectorAll('[data-wa]').forEach((a) => {
+        const m = (R.rows || []).filter((x) => String(x.k) === String(a.getAttribute('data-wa')))[0];
+        if (m) { const lk = waLink(m, G.text); if (lk) a.setAttribute('href', lk); }
+      });
+    };
     document.getElementById('gq').oninput = (e) => { G.q = e.target.value; draw(); };
     root.querySelectorAll('[data-gs]').forEach((b) => (b.onclick = () => { G.sector = b.dataset.gs; S.messages(root); }));
     root.querySelectorAll('[data-gt]').forEach((b) => (b.onclick = () => { G.stage = b.dataset.gt; S.messages(root); }));
