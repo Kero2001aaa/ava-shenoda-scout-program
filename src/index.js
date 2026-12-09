@@ -386,7 +386,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
-var BUILD_STAMP = "2026-12-09-rules-table-2";
+var BUILD_STAMP = "2026-12-09-selftest90-3";
 var RULES_KEY = "rules_v1";
 var RULE_DEFS = [
   { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
@@ -5606,7 +5606,14 @@ var FN = {
     return { v: bad2 };
   }, "noNames"),
   chain: /* @__PURE__ */ __name(async (env) => {
-    const one = /* @__PURE__ */ __name(async (q) => Number((await env.DB.prepare(q).first()).v || 0), "one");
+    const one = /* @__PURE__ */ __name(async (q) => {
+      try {
+        const r = await env.DB.prepare(q).first();
+        return r && r.v != null ? Number(r.v) : null;
+      } catch (e) {
+        return null;
+      }
+    }, "one");
     const tot = await one("SELECT count(*) v FROM members");
     const bySec = await one("SELECT sum(n) v FROM (SELECT count(*) n FROM members GROUP BY sector)");
     const byStage = await one("SELECT sum(n) v FROM (SELECT count(*) n FROM members GROUP BY sector, stage)");
@@ -5615,6 +5622,7 @@ var FN = {
     const att = await one("SELECT count(*) v FROM members m WHERE EXISTS (SELECT 1 FROM rel_attendance a WHERE a.member_id = m.id)");
     const noatt = await one("SELECT count(*) v FROM members m WHERE NOT EXISTS (SELECT 1 FROM rel_attendance a WHERE a.member_id = m.id)");
     let bad2 = 0;
+    for (const vv of [tot, bySec, byStage, paidN, unpaidN, att, noatt]) if (vv === null) bad2++;
     if (bySec !== tot) bad2++;
     if (byStage !== tot) bad2++;
     if (paidN + unpaidN !== tot) bad2++;
