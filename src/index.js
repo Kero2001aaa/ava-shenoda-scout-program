@@ -4801,6 +4801,13 @@ var index_default = {
         await logEdit(env, { who: String(sess && sess.name || ""), what: "نسخة احتياطية", target: String(list[list.length - 1].id), field: "حجم", before: "", after: String(list[list.length - 1].bytes) });
         return json({ ok: true, backups: list });
       }
+      if (p === "/api/backup" && req.method === "GET" && u.searchParams.get("id")) {
+        if (!canAccounts(sess)) return json({ error: "ممنوع" }, 403);
+        const idB = String(u.searchParams.get("id")).replace(/[^0-9]/g, "");
+        const snapB = await env.SCOUT_KV.get("backup:" + idB);
+        if (!snapB) return bad("النسخة مش موجودة", 404);
+        return new Response(snapB, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+      }
       if (p === "/api/backup" && req.method === "GET") {
         const raw = await env.SCOUT_KV.get("backups");
         return json({ backups: raw ? JSON.parse(raw) : [] });
