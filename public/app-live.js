@@ -526,7 +526,7 @@
       PS.busy = true; S.pass(root);
       const d = await pPost({ op: 'add', key: PS.key, stage: PS.stage, date: PS.date, reason: PS.reason });
       PS.busy = false;
-      if (d && d.ok) { PS.msg = 'اتسجّل'; PS.msgKind = 'ok'; PS.stage = ''; PS.reason = ''; await passLoad(); }
+      if (d && d.ok) { PS.msg = 'اتسجّل'; PS.msgKind = 'ok'; PS.stage = ''; PS.reason = ''; await passLoad(); const mm = (R.byKey || {})[PS.key]; if (mm) mm.ps = 'مجتاز'; }
       else { PS.msg = (d && (d.error || d.message)) || 'مش اتسجّل'; PS.msgKind = 'err'; }
       S.pass(root);
     };

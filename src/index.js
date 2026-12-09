@@ -5711,6 +5711,10 @@ var index_default = {
           const rowP = { id: Date.now(), key: kk, member: String(mP.name || ""), sector: String(mP.sector || ""), stage: stageP, date: dateP, reason: reasonP, by: whoP, ts: nowP };
           listP.push(rowP);
           await env.SCOUT_KV.put("pass_v1", JSON.stringify(listP));
+          if (String(mP.ps || "") !== "\u0645\u062c\u062a\u0627\u0632") {
+            mP.ps = "\u0645\u062c\u062a\u0627\u0632";
+            await docSave(env, docP);
+          }
           await logEdit(env, { who: whoP, what: "\u062a\u0633\u062c\u064a\u0644 \u0627\u062c\u062a\u064a\u0627\u0632", target: String(mP.name || kk), field: "\u0627\u0644\u0627\u062c\u062a\u064a\u0627\u0632", before: "", after: stageP + " \u00b7 " + dateP });
           return json({ ok: true, item: rowP, stats: statsP(), src: "kv-pass" });
         }
