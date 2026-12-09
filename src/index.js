@@ -839,7 +839,8 @@ var feesSave = /* @__PURE__ */ __name(async (env, f) => {
 var feesRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
   const f = await feesLoad(env);
   const doc = await docLoad(env);
-  const members = Array.isArray(doc.members) ? doc.members : [];
+  // المحذوف/المؤرشف مش بيتحسب في فئات الأسعار — بيظهر في الأرشيف بس.
+  const members = (Array.isArray(doc.members) ? doc.members : []).filter((m) => memberStatusOf(m) !== "محذوف");
   const catById = (id) => f.cats.find((c) => Number(c.id) === Number(id)) || null;
   const priceOf = (catId, year) => {
     const r = f.prices.find((x) => Number(x.cat_id) === Number(catId) && String(x.year) === String(year));
