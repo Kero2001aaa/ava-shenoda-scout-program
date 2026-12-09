@@ -2223,6 +2223,16 @@ async function docRoute(p, req, env, sess, u) {
       await docSave(env, doc);
       return json({ ok: true, meetingId: mk.id, src: "kv-doc" });
     }
+    if (opA === "meeting.del") {
+      const idM = parseInt(b.id || "0", 10);
+      const mm = doc.meetings.find((x) => x.id === idM);
+      if (!mm) return bad("الاجتماع مش موجود", 404);
+      if (doc.att.some((x) => x.event === mm.name && x.ts === mm.date)) return bad("الاجتماع عليه حضور مسجل — امسح الحضور الأول", 409);
+      doc.meetings = doc.meetings.filter((x) => x.id !== idM);
+      docLog(doc, { at: (/* @__PURE__ */ new Date()).toISOString(), actor: whoA, kind: "att", field: "اجتماع", before: mm.name + " · " + mm.date, after: "محذوف", note: "حذف اجتماع فاضي" });
+      await docSave(env, doc);
+      return json({ ok: true, src: "kv-doc" });
+    }
     if (opA === "meetings") {
       const ms = doc.meetings.slice().sort((a, b2) => String(b2.date || "").localeCompare(String(a.date || ""))).map((m) => ({ id: m.id, name: m.name, meeting_date: m.date, n: doc.att.filter((a) => a.event === m.name && a.ts === m.date).length }));
       return json({ meetings: ms, src: "kv-doc" });
@@ -2663,16 +2673,19 @@ async function docRoute(p, req, env, sess, u) {
     const attC = (doc.att || []).slice().sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
     const datesC = [];
     attC.forEach((a) => { if (a.ts && datesC.indexOf(a.ts) < 0) datesC.push(a.ts); });
-    const byKey = {};
-    attC.forEach((a) => { (byKey[a.key] = byKey[a.key] || []).push(a); });
+    datesC.sort((x, y) => String(y).localeCompare(String(x)));
+    const presentBy = {};
+    attC.forEach((a) => { if (String(a.status) === "present") (presentBy[a.key] = presentBy[a.key] || {})[a.ts] = 1; });
     const contacts = {};
     (doc.changes || []).forEach((c) => { if (c.kind === "att_contact" && c.memberId) contacts[c.memberId] = c.at; });
     const streaks = [];
-    Object.keys(byKey).forEach((k) => {
-      const list = byKey[k];
+    // الغياب = اجتماع متسجل مفيش للفرد فيه حضور. بنعدّ الاجتماعات المتتالية الأخيرة اللي فاتته لحد أول حضور.
+    if (datesC.length) doc.members.forEach((m) => {
+      if (memberStatusOf(m) !== "نشط") return;
+      const pb = presentBy[m.k] || {};
       let run = 0;
-      for (const a of list) { if (String(a.status) !== "present") run++; else break; }
-      if (run > 0) streaks.push({ key: k, run, last: list[0] ? list[0].ts : "" });
+      for (const d of datesC) { if (pb[d]) break; run++; }
+      if (run > 0) streaks.push({ key: m.k, run, last: datesC[0] || "" });
     });
     const flagged = streaks.filter((x) => x.run >= limit && (!sc || String(x.key || "").split("|")[0] === sc)).slice(0, 40).map((x) => {
       const mF = doc.members.find((y) => y.k === x.key) || {};
