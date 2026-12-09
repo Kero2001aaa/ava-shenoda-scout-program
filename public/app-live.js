@@ -257,7 +257,25 @@
       <div class="card"><button class="btn wide" id="atAdd">تسجيل حضور اجتماع</button><div class="hint" style="margin-top:8px">تعلّم مين حاضر في الاجتماع وبيتحفظ باسمك ووقته.</div></div>`;
     $$('[data-att]').forEach((b) => (b.onclick = () => { ATT.sector = b.dataset.att; S.attendance(root); }));
     $$('[data-grp]').forEach((b) => (b.onclick = () => modal(b.dataset.grp, 'حضور المجموعة', '<div class="hint">هنا تعلّم الحاضر والغايب لكل فرد في المجموعة</div>', [{ label: 'تمام', cls: 'btn' }])));
-    $('#atAdd').onclick = () => toast('اتفتح تسجيل حضور ' + ATT.sector, 'ok');
+    $('#atAdd').onclick = () => {
+      const secA = ATT.sector || '';
+      const dd = new Date();
+      const today = dd.getFullYear() + '-' + String(dd.getMonth() + 1).padStart(2, '0') + '-' + String(dd.getDate()).padStart(2, '0');
+      modal('تسجيل حضور اجتماع', 'الاجتماع اللي هيتسجل عليه الحضور',
+        '<input class="in" id="mtName" placeholder="اسم الاجتماع" value="اجتماع ' + esc2(secA || 'المجموعة') + '">' +
+        '<input class="in" id="mtDate" type="date" value="' + today + '" style="margin-top:8px">',
+        [{ label: 'إضافة', cls: 'btn', onClick: async () => {
+            const nmA = ((document.getElementById('mtName') || {}).value || '').trim();
+            const dtA = (document.getElementById('mtDate') || {}).value || today;
+            if (!nmA) { toast('اكتب اسم الاجتماع', 'bad'); return false; }
+            const r = await fetch('/api/att', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'meeting.add', event: nmA, date: dtA }) }).then((x) => x.json()).catch(() => ({ ok: false }));
+            if (!r.ok) { toast('مش قادر', 'bad'); return false; }
+            window.MEET = { name: nmA, date: dtA, sector: secA };
+            toast('اتفتح اجتماع ' + nmA, 'ok');
+            S.attendance(root);
+            return true;
+          } }, { label: 'إلغاء', cls: 'btn ghost' }]);
+    };
   };
 
   // ===== ٥. سجل التعديلات: حقيقي =====
@@ -2057,7 +2075,9 @@
       const list = (R.rows || []).filter((m) => !sec || m.s === sec).slice(0, 60);
       const box = document.createElement('div');
       box.id = 'attCard';
-      box.innerHTML = C('تسجيل حضور حقيقي' + (sec ? ' — ' + esc(sec) : ''),
+      const MT = (window.MEET && window.MEET.sector === sec) ? window.MEET : null;
+      box.innerHTML = C('تسجيل حضور حقيقي' + (sec ? ' — ' + esc(sec) : '') + (MT ? ' · ' + esc(MT.name) + ' · ' + esc(MT.date) : ''),
+        (MT ? '<div class="hint" style="font-weight:700;color:#1f7a4d">الحضور هيتسجل على اجتماع «' + esc(MT.name) + '» بتاريخ ' + esc(MT.date) + '</div>' : '<div class="hint">من غير اختيار اجتماع، التسجيل بيروح على «اجتماع ' + esc(sec || 'المجموعة') + '» النهاردة زي الأول.</div>') +
         '<div class="hint">اختار مين حاضر النهاردة (أول ٦٠ في القطاع)</div>' +
         list.map((m) => '<label style="display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid #f1f2f6;width:100%;box-sizing:border-box"><input type="checkbox" data-at="' + esc(m.k) + '" style="flex:0 0 auto;width:18px;height:18px;margin:0"><span style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere;text-align:start"><b style="font-size:13px;display:block;line-height:1.35">' + esc(m.name) + '</b><span class="hint" style="display:block">' + esc(m.s) + '</span></span></label>').join('') +
         '<button class="btn wide" id="attSave" style="margin-top:10px">سجّل الحضور</button>' +
@@ -2067,7 +2087,7 @@
       if (sv) sv.onclick = async function () {
         const keys = [].slice.call(document.querySelectorAll('[data-at]')).filter((c) => c.checked).map((c) => c.dataset.at);
         if (!keys.length) { toast('اختار حد الأول', 'bad'); return; }
-        const r = await post('/api/att', { op: 'mark', keys, event: 'اجتماع ' + (sec || 'المجموعة'), who: who() });
+        const r = await post('/api/att', Object.assign({ op: 'mark', keys, who: who() }, MT ? { event: MT.name, date: MT.date } : { event: 'اجتماع ' + (sec || 'المجموعة') }));
         if (r.ok) { toast('اتسجل حضور ' + keys.length, 'ok'); ST.att = (await api('/api/att')).att; S.attendance(root); } else toast('مش قادر', 'bad');
       };
     });
