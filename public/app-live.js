@@ -4930,7 +4930,8 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const pays = d.pays || [];
       const payRows = pays.length
         ? pays.map(function (p, i) {
-            return '<button class="v3" data-cpay="' + i + '" style="width:100%;text-align:start"><div class="mhead"><b>' + esc(p.receipt || '') + '</b><span class="chip paid">' + money(p.amount) + '</span></div><div class="mrow-s">' + esc(String(p.ts || '').slice(0, 10)) + ' · ' + esc(p.kind || '') + ' · اضغط للإيصال</div></button>';
+            return '<div class="v3"><button class="v3" data-cpay="' + i + '" style="width:100%;text-align:start;border:0;background:none"><div class="mhead"><b>' + esc(p.receipt || '') + '</b><span class="chip paid">' + money(p.amount) + '</span></div><div class="mrow-s">' + esc(String(p.ts || '').slice(0, 10)) + ' · ' + esc(p.kind || '') + '</div></button>' +
+              '<div class="row" style="gap:6px;margin-top:6px"><button class="btn ghost sm" data-cvoid="' + i + '">\u0627\u0644\u063a\u0650 \u0627\u0644\u062f\u0641\u0639\u0629</button></div></div>';
           }).join('')
         : '<div class="hint">مفيش دفعات</div>';
       const auditRows = (d.audit || []).map(function (a) {
@@ -5001,6 +5002,21 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       if (bFull) bFull.onclick = function () { if (typeof LEGACY === 'function') LEGACY(key || m.id); };
       const bBack = document.getElementById('cBack');
       if (bBack) bBack.onclick = function () { try { history.back(); } catch (e) {} };
+      root.querySelectorAll('[data-cvoid]').forEach(function (b) {
+        b.onclick = async function () {
+          const p = pays[Number(b.dataset.cvoid)];
+          if (!p) return;
+          if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = '\u0645\u062a\u0623\u0643\u062f\u061f \u0627\u0636\u063a\u0637 \u062a\u0627\u0646\u064a'; return; }
+          b.disabled = true;
+          const r = await fetch('/api/pay2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ void: p.receipt, actor: '\u0623\u062f\u0645\u0646' }) }).then(function (x) { return x.json(); }).catch(function () { return null; });
+          if (!r || !r.ok) { b.disabled = false; b.dataset.armed = ''; b.textContent = '\u0627\u0644\u063a\u0650 \u0627\u0644\u062f\u0641\u0639\u0629'; if (typeof window.toast === 'function') window.toast((r && r.error) || '\u0645\u0634 \u0642\u0627\u062f\u0631 \u0623\u0644\u063a\u064a', 'bad'); return; }
+          const msg = '\u0627\u062a\u0644\u063a\u062a \u00b7 \u0625\u064a\u0635\u0627\u0644 \u0627\u0633\u062a\u0631\u062f\u0627\u062f ' + (r.refund_receipt || '') + (r.slot_cleared ? ' · \u0641\u0636\u0651\u0649 \u062e\u0627\u0646\u0629 \u0627\u0644\u0642\u0633\u0637 ' + r.slot_cleared : '');
+          if (typeof window.toast === 'function') window.toast(msg, 'ok');
+          if (typeof window.openReceipt === 'function') window.openReceipt({ receipt: r.refund_receipt || '', amount: r.amount, way: '\u0627\u0633\u062a\u0631\u062f\u0627\u062f', ts: new Date().toISOString(), name: m.name || '' });
+          if (key) window.__CARD_KEY = key; else if (m.id) window.__CARD_ID = String(m.id);
+          S.card(root);
+        };
+      });
       root.querySelectorAll('[data-cpay]').forEach(function (b) {
         b.onclick = function () {
           const p = pays[Number(b.dataset.cpay)];

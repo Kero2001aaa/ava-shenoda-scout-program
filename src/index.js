@@ -4473,7 +4473,20 @@ var index_default = {
             if (!isAdminMoney(sess)) return json({ error: "ممنوع" }, 403);
             if (pV.voided) return json({ ok: true, already: true, receipt: pV.receipt, src: "kv-doc" });
             const tsV = new Date().toISOString();
+            // D6: void clears the instalment slot the payment filled, and issues a refund receipt
+            // (same shape as a payment receipt) that is written to the audit log. Nothing is overwritten.
+            let clearedSlot = 0;
+            const mV = (docV.members || []).find(function (x) { return x.id === pV.memberId || (pV.key && x.k === pV.key); });
+            if (mV) {
+              const wantSlot = Number(pV.slot || 0);
+              const trySlot = (n0) => Number(mV['p' + n0] || 0) > 0 && Math.abs(Number(mV['p' + n0]) - Number(pV.amount || 0)) < 0.005;
+              let slotV = wantSlot && trySlot(wantSlot) ? wantSlot : 0;
+              if (!slotV) { for (const n2 of [1, 2, 3]) { if (trySlot(n2)) { slotV = n2; break; } } }
+              if (slotV) { mV['p' + slotV] = 0; delete mV['p' + slotV + 'w']; delete mV['p' + slotV + 'd']; clearedSlot = slotV; }
+            }
+            const refundReceipt = 'RF' + String(++docV.seq);
             pV.voided = true; pV.voidedBy = actor; pV.voidedAt = tsV;
+            pV.refundReceipt = refundReceipt; pV.refundAt = tsV; pV.refundAmount = Number(pV.amount || 0);
             let reversed = 0;
             try {
               const rawV = await env.SCOUT_KV.get("cash");
@@ -4489,9 +4502,10 @@ var index_default = {
               if (reversed) await env.SCOUT_KV.put("cash", JSON.stringify(booksV));
             } catch (e) {
             }
+            docLog(docV, { at: tsV, actor: actor, kind: "refund", memberId: pV.memberId, member: pV.name, field: "\u0625\u064a\u0635\u0627\u0644 \u0627\u0633\u062a\u0631\u062f\u0627\u062f", before: pV.receipt, after: refundReceipt, receipt: refundReceipt, amount: Number(pV.amount || 0), note: "\u0627\u0633\u062a\u0631\u062f\u0627\u062f \u062f\u0641\u0639\u0629 " + pV.receipt + " \u2014 " + Number(pV.amount || 0) + " \u062c.\u0645" + (clearedSlot ? " \u00b7 \u0641\u0636\u064a \u062e\u0627\u0646\u0629 \u0627\u0644\u0642\u0633\u0637 " + clearedSlot : "") });
             docLog(docV, { at: tsV, actor: actor, kind: "payvoid", memberId: pV.memberId, member: pV.name, field: "الإيصال", before: pV.receipt, after: "ملغي", receipt: pV.receipt, note: "إلغاء دفعة (الإيصال فاضل ظاهر ملغي)" });
             await docSave(env, docV);
-            return json({ ok: true, voided: pV.receipt, amount: pV.amount, cash_reversed: reversed, src: "kv-doc" });
+            return json({ ok: true, voided: pV.receipt, amount: pV.amount, cash_reversed: reversed, refund_receipt: refundReceipt, slot_cleared: clearedSlot, src: "kv-doc" });
           }
           const res2 = await voidPayment(env, String(b.void), actor);
           if (res2.error) return bad(res2.error, res2.code || 400);
@@ -4550,7 +4564,7 @@ var index_default = {
             mP["p" + slotP + "d"] = dateP;
             const receiptP = "R" + String(++docP.seq);
             docLog(docP, { at: nowP.toISOString(), actor: actor, kind: "payment", memberId: mP.id, member: mP.name, field: "p" + slotP, before: 0, after: amount, receipt: receiptP, way: way, note: "\u062F\u0641\u0639\u0629 \u0645\u0633\u062C\u0644\u0629 \u0645\u0646 \u0627\u0644\u062A\u0637\u0628\u064A\u0642" });
-            docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowP.toISOString(), receipt: receiptP, voided: false,
+            docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowP.toISOString(), receipt: receiptP, slot: slotP, voided: false,
               over_reason: amount > leftP + 0.001 ? overP : "", over_amount: amount > leftP + 0.001 ? Number((amount - leftP).toFixed(2)) : 0 });
             if (amount > leftP + 0.001) docLog(docP, { at: nowP.toISOString(), actor: actor, kind: "overpay", memberId: mP.id, member: mP.name, field: "دفعة أكبر من الباقي", before: leftP, after: amount, receipt: receiptP, note: "سبب الزيادة: " + overP });
             await docSave(env, docP);
