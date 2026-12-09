@@ -386,7 +386,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
-var BUILD_STAMP = "2026-12-09-cash-8";
+var BUILD_STAMP = "2026-12-09-camp-9";
 var RULES_KEY = "rules_v1";
 var RULE_DEFS = [
   { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
@@ -1837,16 +1837,32 @@ function docAppPaid(doc, m) {
   (doc && doc.payments || []).forEach((p) => { if (!p.voided && p.memberId === m.id) t += Number(p.amount || 0); });
   return t;
 }
+function docCampCharge(m) { return (Array.isArray(m.camp_charges) ? m.camp_charges : []).reduce((a, c) => a + Number(c.amount || 0), 0); }
+function docReq(m) { return Number(m.req || 0) + docCampCharge(m); }
+async function campCharge(env, a, key, op, actor) {
+  const doc = await docLoad(env);
+  const m = doc.members.find((x) => x.k === key);
+  if (!m) return;
+  let price = a.price;
+  if (price == null) { try { const rc = await env.SCOUT_KV.get("camp"); price = rc ? Number(JSON.parse(rc).price || 1800) : 1800; } catch (e) { price = 1800; } }
+  m.camp_charges = Array.isArray(m.camp_charges) ? m.camp_charges : [];
+  const had = m.camp_charges.some((c) => c.id === a.id);
+  if (op === "add" && !had) m.camp_charges.push({ id: a.id, name: a.name, amount: Number(price || 0) });
+  else if (op === "del" && had) m.camp_charges = m.camp_charges.filter((c) => c.id !== a.id);
+  else return;
+  docLog(doc, { at: (new Date()).toISOString(), actor, kind: "campcharge", memberId: m.id, member: m.name, field: "مطلوب المعسكر", before: "", after: (op === "add" ? "+" : "-") + String(price) + " " + a.name, note: "تسجيل في معسكر" });
+  await docSave(env, doc);
+}
 function docPaid(m, doc) { return Number(m.sheet_paid || 0) + docAppPaid(doc, m); }
-function docLeft(m, doc) { const l = Number(m.req || 0) - docPaid(m, doc); return l > 0 ? l : 0; }
+function docLeft(m, doc) { const l = docReq(m) - docPaid(m, doc); return l > 0 ? l : 0; }
 function docRowOut(m, doc) {
   return { k: m.k, s: m.sector, n: m.roster_no, name: m.name, st: m.stage, ps: m.ps, ph: m.phone1,
     sib: m.sib, sibn: m.sib_name, sibs: m.sib_sector,
-    p1: m.p1, p2: m.p2, p3: m.p3, pd: docPaid(m, doc), lf: m.lf, rq: m.req, h: m.health, nt: m.notes };
+    p1: m.p1, p2: m.p2, p3: m.p3, pd: docPaid(m, doc), lf: m.lf, rq: docReq(m), h: m.health, nt: m.notes };
 }
 function docMemberOut(m, doc) {
   return { id: m.id, sector: m.sector, roster_no: m.roster_no, sheet_row: m.sheet_row, name: m.name, stage: m.stage,
-    phone1: m.phone1, p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: m.req, left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid };
+    phone1: m.phone1, p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: docReq(m), camp_req: docCampCharge(m), left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid };
 }
 // أسرة الفرد: الإخوات المسجلين بنفس اسم الأخ أو بنفس المفتاح المربوط.
 function famList(m, doc) {
@@ -1870,7 +1886,7 @@ function docSectorAgg(list, doc) {
     const k = m.sector || "";
     by[k] = by[k] || { sector: k, n: 0, paid: 0, req: 0, left_amt: 0, paid_n: 0 };
     const o = by[k];
-    o.n++; o.paid += docPaid(m, doc); o.req += Number(m.req || 0); o.left_amt += docLeft(m, doc);
+    o.n++; o.paid += docPaid(m, doc); o.req += docReq(m); o.left_amt += docLeft(m, doc);
     if (docPaid(m, doc) > 0) o.paid_n++;
   });
   return Object.keys(by).map((k) => by[k]);
@@ -2457,7 +2473,7 @@ async function docRoute(p, req, env, sess, u) {
     const out = {
       member,
       family: famCard,
-      money: { paid: pd, req: Number(m.req || 0), left: docLeft(m, doc), sheet_paid: Number(m.sheet_paid || 0), pay_sum: paySum, mode: "kv-doc", diff: pd - Number(m.sheet_paid || 0) },
+      money: { paid: pd, req: docReq(m), left: docLeft(m, doc), sheet_paid: Number(m.sheet_paid || 0), pay_sum: paySum, mode: "kv-doc", diff: pd - Number(m.sheet_paid || 0) },
       pays, paySum, camp: null,
       att: myAtt.length ? { total: myAtt.length, present: myAtt.filter((a) => a.status === "present").length } : null,
       audit: myLog, at: doc.updated_at, cached: false, src: "kv-doc"
@@ -2467,9 +2483,12 @@ async function docRoute(p, req, env, sess, u) {
   }
   if (p === "/api/campfin") {
     const doc = await docLoad(env);
-    const evs = Array.isArray(doc.kv && doc.kv.events) ? doc.kv.events : [];
-    const kvCamp = doc.kv && doc.kv.camp ? doc.kv.camp : null;
-    const campList = evs.length ? evs : (kvCamp ? [{ id: "camp", name: "المعسكر", price: kvCamp.price, days: kvCamp.days, regs: [] }] : []);
+    let actsL = [];
+    try { const ra = await env.SCOUT_KV.get("acts"); actsL = ra ? JSON.parse(ra) : []; } catch (e) {}
+    let campPrice = 1800;
+    try { const rc = await env.SCOUT_KV.get("camp"); if (rc) campPrice = Number(JSON.parse(rc).price || 1800); } catch (e) {}
+    if (!actsL.length) actsL = [{ id: "camp2027", name: "معسكر ٢٠٢٧", kind: "معسكر", regs: [] }];
+    const campList = actsL.filter((a) => a.kind === "معسكر").map((a) => ({ id: a.id, name: a.name, price: a.price != null ? a.price : campPrice, days: a.days || 5, regs: a.regs || [] }));
     const camps = campList.map((c) => {
       const regs = Array.isArray(c.regs) ? c.regs.length : 0;
       const price = Number(c.price || 0);
@@ -4335,6 +4354,28 @@ var index_default = {
           const mP = docP.members.find(function (x) { return x.k === key && memberStatusOf(x) !== "\u0645\u062D\u0630\u0648\u0641"; });
           if (mP) {
             if (sc && mP.sector !== sc) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062F \u062F\u0647 \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643", 403);
+            if (b.campId) {
+              const rawA = await env.SCOUT_KV.get("acts");
+              const actA = (rawA ? JSON.parse(rawA) : []).find(function (x) { return x.id === String(b.campId); });
+              if (!actA || (actA.regs || []).indexOf(mP.k) < 0) return bad("الفرد مش مسجل في المعسكر ده", 400);
+              const nowC = new Date();
+              const receiptC = "R" + String(++docP.seq);
+              docLog(docP, { at: nowC.toISOString(), actor: actor, kind: "payment", memberId: mP.id, member: mP.name, field: "معسكر", before: 0, after: amount, receipt: receiptC, way: way, note: "دفعة معسكر " + actA.name });
+              docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowC.toISOString(), receipt: receiptC, voided: false, campId: actA.id });
+              await docSave(env, docP);
+              let cashC = 0;
+              try {
+                const rawK = await env.SCOUT_KV.get("cash");
+                let bks = rawK ? JSON.parse(rawK) : [];
+                let bkK = bks.find(function (x) { return String(x.id) === "camp2027"; }) || bks.find(function (x) { return String(x.kind) === "معسكر"; });
+                if (!bkK) { bkK = { id: "camp2027", name: "خزنة المعسكر", kind: "معسكر", entries: [] }; bks.push(bkK); }
+                bkK.entries = bkK.entries || [];
+                bkK.entries.push({ id: Date.now(), dir: "in", amount: amount, note: "دفعة معسكر " + mP.name + " — إيصال " + receiptC, who: actor, ts: nowC.toISOString(), receipt: receiptC, memberId: mP.id, campId: actA.id });
+                await env.SCOUT_KV.put("cash", JSON.stringify(bks));
+                cashC = 1;
+              } catch (e) {}
+              return json({ ok: true, receipt: receiptC, camp: actA.id, memberId: mP.id, member: docMemberOut(mP, docP), cash: cashC, src: "kv-doc" });
+            }
             const slotP = !(mP.p1 > 0) ? 1 : !(mP.p2 > 0) ? 2 : !(mP.p3 > 0) ? 3 : 0;
             if (!slotP) return bad("\u0627\u0644\u062A\u0644\u0627\u062A\u0629 \u0623\u0642\u0633\u0627\u0637 \u0645\u0644\u064A\u0627\u0646\u064A\u0646 \u2014 \u0645\u062D\u062A\u0627\u062C \u0645\u0628\u0644\u063A \u0632\u064A\u0627\u062F\u0629");
             const nowP = /* @__PURE__ */ new Date();
@@ -4614,15 +4655,20 @@ var index_default = {
         const b = await req.json().catch(() => ({}));
         const a = list.find((x2) => x2.id === b.id);
         if (b.op === "add") {
-          list.push({ id: "a" + Date.now(), name: String(b.name || "\u0646\u0634\u0627\u0637").slice(0, 60), kind: String(b.kind || "\u0646\u0634\u0627\u0637").slice(0, 20), closed: false, regs: [] });
+          list.push({ id: "a" + Date.now(), name: String(b.name || "\u0646\u0634\u0627\u0637").slice(0, 60), kind: String(b.kind || "\u0646\u0634\u0627\u0637").slice(0, 20), closed: false, regs: [], price: Number(b.price || 0) });
         } else if (!a) return bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
         else if (b.op === "register") {
           if (!a.regs.includes(String(b.key))) a.regs.push(String(b.key));
+          if (a.kind === "معسكر") await campCharge(env, a, String(b.key), "add", String(sess.name || "أدمن"));
         } else if (b.op === "unregister") {
           a.regs = a.regs.filter((k) => k !== String(b.key));
+          if (a.kind === "معسكر") await campCharge(env, a, String(b.key), "del", String(sess.name || "أدمن"));
         } else if (b.op === "close") a.closed = true;
         else if (b.op === "open") a.closed = false;
-        else if (b.op === "remove") list = list.filter((x2) => x2.id !== b.id);
+        else if (b.op === "remove") {
+          if (a.kind === "معسكر") { for (const k2 of (a.regs || [])) await campCharge(env, a, k2, "del", String(sess.name || "أدمن")); }
+          list = list.filter((x2) => x2.id !== b.id);
+        }
         else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
         await env.SCOUT_KV.put("acts", JSON.stringify(list));
         return json({ ok: true, acts: list });
