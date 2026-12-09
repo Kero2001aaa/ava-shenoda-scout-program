@@ -1208,19 +1208,32 @@
         (m.h ? `<div class="notice bad" style="margin-top:8px">صحي: ${esc2(m.h)}</div>` : '')) +
       C('الاشتراك السنوي', row('الحالة', R.subs[key] ? '<span style="color:#0E7A57">مسدد</span>' : '<span style="color:#B42318">لسه متسددش</span>')) +
       C('الأنشطة المفتوحة', regs.length ? regs.map((a) => row(esc2(a.name), '<span class="chip request">مسجّل</span>')).join('') : '<div class="hint">مش مسجّل في أي نشاط مفتوح</div>') +
-      C('المعسكر', '<div id="mkBox"><div class="hint">بيتحسب…</div></div>') +
+      C('المبلغ المطلوب', '<div id="reqBox"><div class="hint">بيتحسب…</div></div>') +
       C('الفلوس', money),
       actions);
 
     // خطوة ٢٨: حالة المعسكر من السيرفر — «مش مسجل في معسكر» بدل صفر مخترع
     api('/api/money?key=' + encodeURIComponent(key), { cache: 'no-store' }).then(function (d) {
       const mm = d && d.member;
-      const box = document.getElementById('mkBox');
+      const box = document.getElementById('reqBox');
       if (!box || !mm) return;
-      box.innerHTML =
-        (Number(mm.reg || 0) === 0 ? '<div class="hint"><b>مش مسجل في معسكر</b> — مفيش مطلوب عليه</div>' : '') +
-        row('مطلوب المعسكر', n(mm.req)) + row('مدفوع المعسكر', n(mm.paid)) + row('الباقي', n(mm.left_amt)) +
-        (Number(mm.req_sheet || 0) > 0 ? '<div class="hint" style="margin-top:6px">مرجع نسخة الشيت: ' + n(mm.req_sheet) + ' جنيه (للقراءة بس)</div>' : '');
+      const rr = Array.isArray(mm.req_rows) ? mm.req_rows : [];
+      const leftRows = rr.filter(function (x) { return Number(x.left || 0) > 0; });
+      let html;
+      if (!leftRows.length) {
+        html = '<div class="hint">\u0644\u0627 \u064a\u0648\u062c\u062f \u0645\u0628\u0627\u0644\u063a \u0645\u0637\u0644\u0648\u0628\u0629</div>';
+      } else {
+        html = row('\u0627\u0644\u0625\u062c\u0645\u0627\u0644\u064a \u0627\u0644\u0645\u0637\u0644\u0648\u0628', n(mm.req_left) + ' \u062c\u0646\u064a\u0647') +
+          (Number(mm.req_sub_left || 0) > 0 ? row('\u0627\u0634\u062a\u0631\u0627\u0643 \u0633\u0646\u0648\u064a ' + esc2(mm.req_year || ''), n(mm.req_sub_left) + ' \u062c\u0646\u064a\u0647') : '') +
+          (Number(mm.req_act_left || 0) > 0 ? row('\u0623\u0646\u0634\u0637\u0629', n(mm.req_act_left) + ' \u062c\u0646\u064a\u0647') : '') +
+          '<div class="hint" style="margin-top:10px">\u0627\u0644\u0623\u0633\u0628\u0627\u0628:</div>' +
+          leftRows.map(function (x, i) {
+            return row(n(i + 1) + '. ' + n(x.left) + ' \u062c\u0646\u064a\u0647', '\u0627\u0644\u0633\u0628\u0628: ' + esc2(x.label || ''));
+          }).join('');
+      }
+      if (!mm.req_has_act) html += '<div class="hint" style="margin-top:8px">\u0645\u0634 \u0645\u0633\u062c\u0644 \u0641\u064a \u0645\u0639\u0633\u0643\u0631</div>';
+      if (leftRows.length && Number(mm.req_sheet || 0) > 0) html += '<div class="hint" style="margin-top:6px">\u0645\u0631\u062c\u0639 \u0646\u0633\u062e\u0629 \u0627\u0644\u0634\u064a\u062a: ' + n(mm.req_sheet) + ' \u062c\u0646\u064a\u0647 (\u0644\u0644\u0642\u0631\u0627\u0621\u0629 \u0628\u0633)</div>';
+      box.innerHTML = html;
     }).catch(function () {});
 
     document.querySelectorAll('[data-reg]').forEach((b) => (b.onclick = async () => {
@@ -4923,13 +4936,23 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const auditRows = (d.audit || []).map(function (a) {
         return '<div class="kv"><span>' + esc(a.what || '') + ' · ' + esc(a.field || '') + '</span><b>' + esc(String(a.after || '').slice(0, 24)) + '</b></div>';
       }).join('') || '<div class="hint">مفيش تعديلات</div>';
+      const rqRows = Array.isArray(m.req_rows) ? m.req_rows : [];
+      const rqLeft = rqRows.filter(function (x) { return Number(x.left || 0) > 0; });
+      const reqBlock = rqLeft.length
+        ? '<div class="card"><div class="cardhead"><b>\u0627\u0644\u0645\u0628\u0644\u063a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</b></div>' +
+          '<div class="kv"><span>\u0627\u0644\u0625\u062c\u0645\u0627\u0644\u064a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</span><b>' + money(m.req_left) + '</b></div>' +
+          (Number(m.req_sub_left || 0) > 0 ? '<div class="kv"><span>\u0627\u0634\u062a\u0631\u0627\u0643 \u0633\u0646\u0648\u064a ' + esc(m.req_year || '') + '</span><b>' + money(m.req_sub_left) + '</b></div>' : '') +
+          (Number(m.req_act_left || 0) > 0 ? '<div class="kv"><span>\u0623\u0646\u0634\u0637\u0629</span><b>' + money(m.req_act_left) + '</b></div>' : '') +
+          rqLeft.map(function (x, i) { return '<div class="kv"><span>' + n(i + 1) + '. ' + esc(x.label || '') + '</span><b>' + money(x.left) + '</b></div>'; }).join('') +
+          '</div>'
+        : '<div class="card"><div class="cardhead"><b>\u0627\u0644\u0645\u0628\u0644\u063a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</b></div><div class="hint">\u0644\u0627 \u064a\u0648\u062c\u062f \u0645\u0628\u0627\u0644\u063a \u0645\u0637\u0644\u0648\u0628\u0629</div></div>';
+
       root.innerHTML =
         '<div class="card"><div class="cardhead"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
-        (m.num ? '<div class="kv"><span>رقم العضوية</span><b dir="ltr">' + esc(m.num) + '</b></div>' : '') +
-        '<div class="kv"><span>المطلوب</span><b>' + (Number(m.req) > 0 ? money(m.req) : 'مش محدد') + '</b></div>' +
-        '<div class="kv"><span>المدفوع (المسجّل في الكشف)</span><b>' + money(m.paid) + '</b></div>' +
-        '<div class="kv"><span>الباقي</span><b>' + (Number(m.req) > 0 && m.left_amt != null ? money(m.left_amt) : '—') + '</b></div>' +
-        (d.paySum != null ? '<div class="kv"><span>إجمالي الدفعات السارية في البرنامج</span><b>' + money(d.paySum) + '</b></div>' : '') +
+        (m.num ? '<div class="kv"><span>\u0631\u0642\u0645 \u0627\u0644\u0639\u0636\u0648\u064a\u0629</span><b dir="ltr">' + esc(m.num) + '</b></div>' : '') +
+        reqBlock +
+        (Number(m.paid) > 0 ? '<div class="kv"><span>\u0627\u0644\u0645\u062f\u0641\u0648\u0639 (\u0627\u0644\u0645\u0633\u062c\u0651\u0644 \u0641\u064a \u0627\u0644\u0643\u0634\u0641)</span><b>' + money(m.paid) + '</b></div>' : '') +
+        (Number(d.paySum) > 0 ? '<div class="kv"><span>إجمالي الدفعات السارية في البرنامج</span><b>' + money(d.paySum) + '</b></div>' : '') +
         (Number(m.req) === 0 && Number(d.paySum) > 0 ? '<div class="hint">فئة الرسم مش محددة للفرد ده، فالمطلوب والمدفوع في الكشف بيطلعوا صفر — الدفعات نفسها مسجّلة تحت.</div>' : '') +
         '<div class="chips" style="margin-top:10px">' +
         (m.sector ? '<button class="chip" id="cSec">قطاع ' + esc(m.sector) + ' ←</button>' : '') +
@@ -4937,7 +4960,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         '<button class="chip" id="cBack">رجوع</button>' +
         '</div></div>' +
         '<div class="card"><div class="cardhead"><b>آخر الدفعات</b></div>' + payRows + '</div>' +
-        '<div class="card"><div class="cardhead"><b>المعسكر</b></div>' + (d.camp ? '<div class="kv"><span>' + esc(d.camp.camp_name || '') + '</span><b>' + (d.camp.camp_price != null ? money(d.camp.camp_price) : '') + '</b></div>' : '<div class="hint">مش مسجل في معسكر</div>') + '</div>' +
+        (d.camp ? '<div class="card"><div class="cardhead"><b>\u0627\u0644\u0645\u0639\u0633\u0643\u0631</b></div><div class="kv"><span>' + esc(d.camp.camp_name || '') + '</span><b>' + (d.camp.camp_price != null ? money(d.camp.camp_price) : '') + '</b></div></div>' : (rqRows.some(function (x) { return x.kind === 'act'; }) ? '' : '<div class="card"><div class="cardhead"><b>\u0627\u0644\u0645\u0639\u0633\u0643\u0631</b></div><div class="hint">\u0645\u0634 \u0645\u0633\u062c\u0644 \u0641\u064a \u0645\u0639\u0633\u0643\u0631</div></div>')) +
         '<div class="card"><div class="cardhead"><b>الحضور</b></div>' + (d.att ? '<div class="kv"><span>حضر</span><b>' + n(d.att.present) + ' من ' + n(d.att.total) + '</b></div>' : '<div class="hint">مفيش سجل حضور</div>') + '</div>' +
         '<div class="card"><div class="cardhead"><b>آخر التعديلات</b></div>' + auditRows + '</div>';
 

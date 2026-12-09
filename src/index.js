@@ -1878,6 +1878,28 @@ async function campCharge(env, a, key, op, actor) {
   docLog(doc, { at: (new Date()).toISOString(), actor, kind: "campcharge", memberId: m.id, member: m.name, field: "مطلوب المعسكر", before: "", after: (op === "add" ? "+" : "-") + String(price) + " " + a.name, note: "تسجيل في معسكر" });
   await docSave(env, doc);
 }
+// D1/D3: rows for "required amount" - one row for the year's subscription, one per registered activity.
+// Subscription and camp stay separate entities: no row overwrites another, and the year lives on the row
+// so any unpaid past year stays visible and renewal is automatic.
+function docReqRows(m, doc) {
+  const year = String((doc && doc.season) || (/* @__PURE__ */ new Date()).getFullYear());
+  const rows = [];
+  let paidLeft = docPaid(m, doc);
+  const take = (amt) => { const p = Math.min(Math.max(paidLeft, 0), amt); paidLeft -= p; return p; };
+  const sub = Number(m.req || 0);
+  if (sub > 0) rows.push({ kind: "sub", year: year, label: "\u0627\u0634\u062a\u0631\u0627\u0643 \u0633\u0646\u0648\u064a " + year, amount: sub, paid: take(sub) });
+  (Array.isArray(m.camp_charges) ? m.camp_charges : []).forEach((c) => {
+    const amt = Number(c.amount || 0);
+    if (amt > 0) rows.push({ kind: "act", id: c.id, year: year, label: String(c.name || "\u0646\u0634\u0627\u0637"), amount: amt, paid: take(amt) });
+  });
+  rows.forEach((r) => { r.left = Math.max(0, Math.round((r.amount - r.paid) * 100) / 100); });
+  const sum = (arr, f) => arr.reduce((a, r) => a + Number(r[f] || 0), 0);
+  const subRows = rows.filter((r) => r.kind === "sub");
+  const actRows = rows.filter((r) => r.kind !== "sub");
+  return { year: year, rows: rows, total: sum(rows, "amount"), paid_total: sum(rows, "paid"),
+    left_total: sum(rows, "left"), sub_left: sum(subRows, "left"), act_left: sum(actRows, "left"),
+    has_act: actRows.length > 0 };
+}
 function docPaid(m, doc) { return Number(m.sheet_paid || 0) + docAppPaid(doc, m); }
 function docLeft(m, doc) { const l = docReq(m) - docPaid(m, doc); return l > 0 ? l : 0; }
 function docRowOut(m, doc) {
@@ -1888,7 +1910,10 @@ function docRowOut(m, doc) {
 function docMemberOut(m, doc) {
   return { id: m.id, sector: m.sector, roster_no: m.roster_no, sheet_row: m.sheet_row, name: m.name, stage: m.stage,
     phone1: m.phone1, notes: m.notes || "", p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: docReq(m), camp_req: docCampCharge(m), left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid,
-    overpaid: docReq(m) > 0 ? Math.max(0, Number((docPaid(m, doc) - docReq(m)).toFixed(2))) : 0 };
+    overpaid: docReq(m) > 0 ? Math.max(0, Number((docPaid(m, doc) - docReq(m)).toFixed(2))) : 0,
+    req_rows: docReqRows(m, doc).rows, req_year: docReqRows(m, doc).year, req_total: docReqRows(m, doc).total,
+    req_left: docReqRows(m, doc).left_total, req_sub_left: docReqRows(m, doc).sub_left, req_act_left: docReqRows(m, doc).act_left,
+    req_has_act: docReqRows(m, doc).has_act };
 }
 // أسرة الفرد: الإخوات المسجلين بنفس اسم الأخ أو بنفس المفتاح المربوط.
 function famList(m, doc) {
@@ -2538,7 +2563,10 @@ async function docRoute(p, req, env, sess, u) {
     const myLog = (doc.changes || []).filter((c) => c.memberId === m.id).slice(-10).reverse()
       .map((c) => ({ ts: c.at, who: c.actor, what: c.note || c.kind || "", field: c.field || "", before: c.before || "", after: c.after == null ? "" : String(c.after) }));
     const pd = docPaid(m, doc);
-    const member = maskMember(sess, Object.assign({}, m, { num: m.roster_no, paid: pd, left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid, status: memberStatusOf(m), nid: m.nid || "" }));
+    const reqD = docReqRows(m, doc);
+    const member = maskMember(sess, Object.assign({}, m, { num: m.roster_no, paid: pd, left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid, status: memberStatusOf(m), nid: m.nid || "",
+      req_rows: reqD.rows, req_year: reqD.year, req_total: reqD.total, req_left: reqD.left_total, req_sub_left: reqD.sub_left,
+      req_act_left: reqD.act_left, req_has_act: reqD.has_act }));
     const famCard = famList(m, doc);
     const out = {
       member,
