@@ -1,0 +1,40 @@
+name: daily-backup
+
+# A free daily copy of the program's data, kept as a workflow artifact so it
+# does not depend on anyone pressing a button, and does not live only inside
+# the app's own storage.
+on:
+  schedule:
+    - cron: '17 1 * * *'   # 03:17 Cairo time, quiet hour
+  workflow_dispatch: {}
+
+concurrency:
+  group: daily-backup
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Take one copy through the app's own backup endpoint
+        env:
+          # Secrets, set in the repository settings. Never values in this file.
+          SCOUT_BASE_URL: ${{ secrets.SCOUT_BASE_URL }}
+          SCOUT_BACKUP_USER: ${{ secrets.SCOUT_BACKUP_USER }}
+          SCOUT_BACKUP_PASS: ${{ secrets.SCOUT_BACKUP_PASS }}
+        run: |
+          # Render's free web service sleeps when idle. The script allows up to
+          # 180s per call and retries the login six times, so a cold start ends
+          # as a slow run, not a silent failure.
+          bash scripts/backup.sh "backup-$(date -u +%F).json"
+
+      - name: Keep the file for 90 days
+        uses: actions/upload-artifact@v4
+        with:
+          name: scout-backup-${{ github.run_id }}
+          path: backup-*.json
+          retention-days: 90
+          if-no-files-found: error
