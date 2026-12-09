@@ -4602,9 +4602,19 @@ var index_default = {
           }
         } catch (e) {
         }
+        // D5 (دفعة سريعة / مسار d1): نفس قاعدة الباقي — مفيش زيادة من غير سبب مكتوب، والحساب من نفس مصدر المطلوب
+        const overReasonQ = String(b.over_reason || "").trim().slice(0, 200);
+        let leftQ = 0;
+        try {
+          const dq = await docLoad(env);
+          const mq = (dq.members || []).find((x) => String(x.k) === String(key));
+          if (mq) leftQ = Number(docLeft(mq, dq) || 0);
+        } catch (e) {
+        }
+        if (amount > leftQ + 0.001 && !overReasonQ) return json({ error: "المبلغ أكبر من الباقي (" + leftQ + " ج.م) — محتاج تأكيد وسبب مكتوب", need_over_reason: true, left: leftQ, over: Number((amount - leftQ).toFixed(2)), code: 409 }, 409);
         const res = await recordPayment(env, { key, name, amount, way, actor, year, book });
         if (res.error) return bad(res.error, res.code || 400);
-        await logEdit(env, { who: actor, what: "\u062F\u0641\u0639\u0629", target: res.name || name, field: "\u0627\u0644\u0645\u0628\u0644\u063A", before: "", after: amount + " \u062C.\u0645 \xB7 " + way + " \xB7 " + res.receipt });
+        await logEdit(env, { who: actor, what: "\u062F\u0641\u0639\u0629", target: res.name || name, field: "\u0627\u0644\u0645\u0628\u0644\u063A", before: "", after: amount + " \u062C.\u0645 \xB7 " + way + " \xB7 " + res.receipt, note: overReasonQ ? "سبب الزيادة: " + overReasonQ : "" });
         return json({ ok: true, receipt: res.receipt, pay: res.pay, memberId: res.memberId, src: "d1" });
       }
       if (p === "/api/visit" && req.method === "POST") {

@@ -1486,7 +1486,17 @@
             const amt = Number((document.getElementById('psAmt') || {}).value || 0);
             const way = (document.getElementById('psWay') || {}).value || 'Cash';
             if (!(amt > 0)) { toast('اكتب مبلغ', 'bad'); return false; }
-            const r = await post('/api/pay2', { key: m.k, amount: amt, way, actor: who(), name: m.name, year: ((document.getElementById('psYear') || {}).value || '').trim(), book: (document.getElementById('psBook') || {}).value || '' }).catch(() => null);
+            // D5: نفس قاعدة كارت الفرد — أي مبلغ أكبر من الباقي محتاج تأكيد صريح وسبب مكتوب
+            let overReasonQ = '';
+            const leftQ = Number(m.leftNow || 0);
+            if (amt > leftQ + 0.001) {
+              const diffQ = Math.round((amt - leftQ) * 100) / 100;
+              if (!window.confirm('إنت هتدفع أكتر من الباقي.\nالباقي: ' + leftQ + ' ج.م\nالزيادة: ' + diffQ + ' ج.م\n\nمتأكد إنك عايز تكمل؟')) { toast('اتلغى — مفيش دفعة اتسجلت', 'bad'); return false; }
+              const whyQ = window.prompt('سبب الزيادة (إجباري — بيتسجل مع الدفعة وفي سجل التعديلات):', '');
+              if (whyQ == null || !String(whyQ).trim()) { toast('السبب مطلوب — الدفعة الزيادة ما اتسجلتش', 'bad'); return false; }
+              overReasonQ = String(whyQ).trim().slice(0, 200);
+            }
+            const r = await post('/api/pay2', { key: m.k, amount: amt, way, actor: who(), name: m.name, year: ((document.getElementById('psYear') || {}).value || '').trim(), book: (document.getElementById('psBook') || {}).value || '', over_reason: overReasonQ }).catch(() => null);
             if (!r || !r.ok) { toast((r && r.error) || 'مش قادر أحفظ', 'bad'); return false; }
             if (r.pay) (R.pays = R.pays || []).push(r.pay);
             await window.applyMoney();
