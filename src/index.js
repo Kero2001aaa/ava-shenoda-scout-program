@@ -4791,7 +4791,13 @@ var index_default = {
         const raw = await env.SCOUT_KV.get("backups");
         const list = raw ? JSON.parse(raw) : [];
         const snap = {};
-        for (const k of ["ledger", "subs", "logins", "freezes", "acts", "camp", "seq", "store", "cash", "events", DOC_KEY]) {
+        const keysB = ["ledger", "subs", "logins", "freezes", "acts", "camp", "seq", "store", "cash", "events", DOC_KEY];
+        try {
+          const docB = await docLoad(env);
+          Object.keys(docB.kv || {}).forEach((kk) => { if (keysB.indexOf(kk) < 0 && !mirSkip(kk)) keysB.push(kk); });
+        } catch (e) {
+        }
+        for (const k of keysB) {
           snap[k] = await env.SCOUT_KV.get(k);
         }
         list.push({ id: Date.now(), ts: (/* @__PURE__ */ new Date()).toISOString(), bytes: JSON.stringify(snap).length });
