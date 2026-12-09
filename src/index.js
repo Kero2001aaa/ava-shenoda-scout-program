@@ -2086,7 +2086,7 @@ async function docRoute(p, req, env, sess, u) {
   // قفل القراءة العامة على مسار المستند: نفس سلوك مسار الجداول (الحي) — أي قراءة
   // من غير جلسة بتترفض 401، ما عدا مسارات الدخول والتسجيل اللي لازم تفضل مفتوحة.
   const PUB_OK = ["/api/me", "/api/login", "/api/logout", "/api/signup", "/api/sectors-public", "/api/health", "/api/version"];
-  if ((!sess || sess.kind === "public") && PUB_OK.indexOf(p) < 0) {
+  if ((!sess || sess.kind === "public") && p.indexOf("/api/") === 0 && PUB_OK.indexOf(p) < 0) {
     return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
   }
   // بوابة الصلاحيات لمسارات المستند: الشاشات دي بتتنفذ قبل بوابة المسارات القديمة،
