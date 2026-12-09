@@ -386,7 +386,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
-var BUILD_STAMP = "2026-12-09-count-11";
+var BUILD_STAMP = "2026-12-09-abs-12";
 var RULES_KEY = "rules_v1";
 var RULE_DEFS = [
   { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },

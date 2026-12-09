@@ -2022,26 +2022,21 @@
     });
   };
 
-  // ===== تنبيه الغياب في الرئيسية =====
+  // ===== تنبيه الغياب في الرئيسية: بعدد الاجتماعات المتتالية، من نفس قاعدة «حد الغياب» =====
   const prevHome = S.home;
   S.home = function (root) {
     prevHome(root);
     loadAll().then(function () {
       const ex = document.getElementById('absCard'); if (ex) ex.remove();
-      api('/api/settings').catch(() => null).then(function (d) {
+      api('/api/att/chain').catch(() => null).then(function (d) {
         if (typeof CUR !== 'undefined' && CUR !== 'home') return;
-        const th = ((d && d.settings) || {}).absDays || 21;
-        const now = Date.now();
-        const late = [];
-        (R.rows || []).forEach((m) => {
-          const l = lastFor(m.k);
-          if (!l) return;
-          const days = Math.floor((now - new Date(l.ts).getTime()) / 86400000);
-          if (days >= th) late.push({ m, days });
-        });
+        if (!d || d.error) return;
+        const th = Number(d.limit || 0);
+        const late = d.flagged || [];
         const box = document.createElement('div');
         box.id = 'absCard';
-        box.innerHTML = C('غياب طويل', (late.length ? late.slice(0, 15).map((x) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(x.m.name) + '<span class="hint" style="display:block">' + esc(x.m.s) + '</span></span><b style="color:#B42318;font-size:12px">غايب ' + n(x.days) + ' يوم</b></div>').join('') : '<div class="hint">مفيش حد عدّى الحد (' + n(th) + ' يوم) على أساس الحضور المسجل</div>') +
+        box.innerHTML = C('غياب طويل', (late.length ? late.slice(0, 15).map((x) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(x.name) + '<span class="hint" style="display:block">' + esc(x.sector) + '</span></span><b>' + n(x.run) + ' اجتماع متتالي</b></div>').join('') :
+          '<div class="hint">مفيش حد عدّى الحد (' + n(th) + ' اجتماعات متتالية) على أساس الحضور المسجل</div>') +
           '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="absTh" type="number" value="' + n(th) + '" style="flex:1"><button class="btn sm" id="absGo">حفظ الحد</button></div>', n(late.length) + ' تنبيه');
         const prevBox = document.getElementById('absCard'); if (prevBox) prevBox.remove();
         const st = root.querySelector('.stats');
@@ -2049,9 +2044,9 @@
         const g = document.getElementById('absGo');
         if (g) g.onclick = async function () {
           const v = Number(document.getElementById('absTh').value || 0);
-          if (!(v > 0)) { toast('اكتب عدد أيام', 'bad'); return; }
-          const r = await post('/api/settings', { op: 'set', patch: { absDays: v } });
-          if (r.ok) { toast('اتحفظ الحد', 'ok'); S.home(root); }
+          if (!(v > 0)) { toast('اكتب عدد اجتماعات', 'bad'); return; }
+          const r = await post('/api/rules', { op: 'set', key: 'absence_limit', value: String(v) });
+          if (r && r.ok) { toast('اتحفظ الحد', 'ok'); S.home(root); } else toast('مش قادر أحفظ', 'bad');
         };
       });
     });
