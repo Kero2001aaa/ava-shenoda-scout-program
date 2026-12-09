@@ -4645,7 +4645,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     const ad = root.querySelector('#feAdd');
     if (ad) ad.onclick = async () => {
       const nm = (root.querySelector('#feName') || {}).value || '';
-      if (!nm.trim()) return;
+      if (!nm.trim()) { FE.msg = 'اكتب اسم الفئة الأول'; go('fees'); return; }
       ad.disabled = true;
       const r = await post({ op: 'add', name: nm });
       ad.disabled = false;
