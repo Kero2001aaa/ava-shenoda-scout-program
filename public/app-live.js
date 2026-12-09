@@ -4225,7 +4225,8 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     }).catch(function () {});
   };
   window.__paintCounts = paint;
-  const NAMES = { home: 'المجموعة', members: 'الأعضاء', org: 'الهيكل', more: 'المزيد', money: 'الفلوس', finance: 'الفلوس', sheets: 'الشيتات', events: 'الفعاليات', titles: 'المسميات', freeze: 'التجميد والطلبات', year: 'نهاية السنة', rules: 'القواعد', reports: 'التقارير', audit: 'السجل', perms: 'الصلاحيات', settings: 'الإعدادات', store: 'المخزن', reqs: 'الطلبات', messages: 'الرسائل', backup: 'النسخ', struct: 'استيراد الهيكل', imp: 'استيراد', tpl: 'القوالب', attendance: 'الحضور', pass: 'الاجتياز', search: 'البحث', app: 'البرنامج', depts: 'الإدارات', grid: 'جريد التعديل', fees: 'فئات الأسعار', map: 'خريطة العلاقات' };
+  const NAMES = {
+    events_fin: 'مالية الفعاليات', home: 'المجموعة', members: 'الأعضاء', org: 'الهيكل', more: 'المزيد', money: 'الفلوس', finance: 'الفلوس', sheets: 'الشيتات', events: 'الفعاليات', titles: 'المسميات', freeze: 'التجميد والطلبات', year: 'نهاية السنة', rules: 'القواعد', reports: 'التقارير', audit: 'السجل', perms: 'الصلاحيات', settings: 'الإعدادات', store: 'المخزن', reqs: 'الطلبات', messages: 'الرسائل', backup: 'النسخ', struct: 'استيراد الهيكل', imp: 'استيراد', tpl: 'القوالب', attendance: 'الحضور', pass: 'الاجتياز', search: 'البحث', app: 'البرنامج', depts: 'الإدارات', grid: 'جريد التعديل', fees: 'فئات الأسعار', map: 'خريطة العلاقات' };
   const fixTitle = function (id) {
     const el = document.getElementById('title');
     if (!el || !id) return;
