@@ -386,7 +386,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
-var BUILD_STAMP = "2026-12-09-rules-table-1";
+var BUILD_STAMP = "2026-12-09-rules-table-2";
 var RULES_KEY = "rules_v1";
 var RULE_DEFS = [
   { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
@@ -433,7 +433,6 @@ async function rulesTableEnsure(env) {
       await env.DB.prepare("INSERT INTO rules (key, value, kind, label, note, enabled, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (key) DO NOTHING").bind(row[0], row[1], row[2], row[3], row[4], row[5], new Date().toISOString(), "migration").run();
     }
   } catch (e) {
-    rulesEnsured = false;
   }
 }
 
@@ -4791,6 +4790,9 @@ var index_default = {
         if (what === "subs" || what === "all") out.subs = await g("subs");
         if (what === "logins" || what === "all") out.logins = await g("logins");
         return json(out);
+      }
+      if (p === "/api/build" || p.indexOf("/api/") === 0) {
+        await rulesTableEnsure(env);
       }
       if (p === "/api/build") {
         var EN = (typeof process !== "undefined" && process && process.env) ? process.env : {};
