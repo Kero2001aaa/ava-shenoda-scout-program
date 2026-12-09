@@ -3399,6 +3399,24 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     const base = window.go;
     window.go = function (id) {
       try {
+        const acctBlocked = function (sid) {
+          try {
+            if (sid !== 'perms') return false;
+            if (!PS.loaded || !PS.serverMe) return false;
+            if (PS.serverMe.kind === 'master') return false;
+            return String((PS.serverMe.perms || {}).accounts || 'none') !== 'edit';
+          } catch (e) { return false; }
+        };
+        if (acctBlocked(id)) {
+          CUR = id;
+          if (typeof setActionBar === 'function') setActionBar('');
+          if (typeof renderTabs === 'function') renderTabs();
+          if (typeof headerFor === 'function') headerFor(id);
+          const page0 = document.getElementById('page');
+          if (page0) page0.innerHTML = '<div class="card"><div class="empty">الشاشة دي مش مسموحة لدور «' + esc((me().role && me().role.name) || me().label) + '».</div></div>';
+          window.scrollTo({ top: 0, behavior: 'auto' });
+          return;
+        }
         if (PS.loaded && typeof window.screenGuard === 'function' && !window.screenGuard(id)) {
           CUR = id;
           if (typeof setActionBar === 'function') setActionBar('');
@@ -3540,9 +3558,13 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     const m = me();
     const roles = PS.roles;
     const exs = PS.exceptions || [];
-    const chips = (rid, perms) => '<div class="chips" style="margin-top:6px">' + ACTS.map(function (a) {
+    // v20: دور من غير صلاحية إدارة الحسابات بيشوف المصفوفة للقراءة بس — مفيش أزرار تعديل
+    const ro = !canAccts();
+    const chips = (rid, perms, readonly) => '<div class="chips" style="margin-top:6px">' + ACTS.map(function (a) {
       const lv = (perms || {})[a[0]] || 'none';
-      return '<button class="chip ' + (lv === 'edit' ? 'paid' : lv === 'view' ? 'read' : '') + '" data-rp="' + esc(rid) + '|' + a[0] + '">' + esc(a[1]) + ': ' + LVC[lv] + '</button>';
+      const cls = 'chip ' + (lv === 'edit' ? 'paid' : lv === 'view' ? 'read' : '');
+      return readonly ? '<span class="' + cls + '">' + esc(a[1]) + ': ' + LVC[lv] + '</span>'
+        : '<button class="' + cls + '" data-rp="' + esc(rid) + '|' + a[0] + '">' + esc(a[1]) + ': ' + LVC[lv] + '</button>';
     }).join('') + '</div>';
 
     root.innerHTML =
@@ -3554,14 +3576,14 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       }).join('') + '</div><div class="hint" style="margin-top:8px">شغال دلوقتي كـ <b>' + esc(m.label) + '</b> — أي شاشة مش مسموحة للدور ده بتتقفل على طول.</div>', 'الصلاحية سارية')) +
       (canAccts() ? '<div id="acctCard"></div>' : '') +
       C('الأدوار', roles.map(function (r) {
-        return '<div class="v3"><div class="mhead"><input class="in" data-rn="' + esc(r.id) + '" value="' + esc(r.name) + '" style="flex:1;max-width:170px"><button class="btn ghost sm" data-rdel="' + esc(r.id) + '">حذف</button></div>' + chips(r.id, r.perms) + '</div>';
-      }).join('') + '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="newRole" placeholder="اسم الدور الجديد" style="flex:2"><button class="btn sm" id="addRole">+ دور جديد</button></div><div class="hint" style="margin-top:8px">دوس على أي صلاحية تتنقل: ممنوع ← قراءة ← كامل. أي تغيير بيتحفظ وبيتسجل في سجل التعديلات باسمك.</div>', n(roles.length) + ' دور') +
+        return '<div class="v3"><div class="mhead">' + (ro ? '<b style="flex:1">' + esc(r.name) + '</b>' : '<input class="in" data-rn="' + esc(r.id) + '" value="' + esc(r.name) + '" style="flex:1;max-width:170px"><button class="btn ghost sm" data-rdel="' + esc(r.id) + '">حذف</button>') + '</div>' + chips(r.id, r.perms, ro) + '</div>';
+      }).join('') + (ro ? '' : '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="newRole" placeholder="اسم الدور الجديد" style="flex:2"><button class="btn sm" id="addRole">+ دور جديد</button></div>') + '<div class="hint" style="margin-top:8px">' + (ro ? 'الصلاحيات دي معروضة للقراءة بس — تغييرها محتاج صلاحية إدارة الحسابات.' : 'دوس على أي صلاحية تتنقل: ممنوع ← قراءة ← كامل. أي تغيير بيتحفظ وبيتسجل في سجل التعديلات باسمك.') + '</div>', n(roles.length) + ' دور') +
       C('استثناء لشخص بعينه',
-        '<div class="row" style="gap:8px;flex-wrap:nowrap"><input class="in" id="exq" placeholder="اكتب اسم الفرد…" style="flex:1;min-width:0"><button class="btn sm" id="exSearch" style="flex:0 0 auto;white-space:nowrap;min-width:70px">دوّر</button></div><div id="exRes" style="margin-top:8px"></div>' +
+        (ro ? '' : '<div class="row" style="gap:8px;flex-wrap:nowrap"><input class="in" id="exq" placeholder="اكتب اسم الفرد…" style="flex:1;min-width:0"><button class="btn sm" id="exSearch" style="flex:0 0 auto;white-space:nowrap;min-width:70px">دوّر</button></div><div id="exRes" style="margin-top:8px"></div>') +
         (exs.length ? '<div style="margin-top:10px">' + exs.map(function (x) {
           const role = PS.roles.find(function (r) { return r.id === x.role || r.name === x.role; }) || {};
           const diffs = ACTS.filter(function (a) { return (x.perms || {})[a[0]]; }).map(function (a) { return a[1] + ': ' + LVC[(x.perms || {})[a[0]]]; }).join(' · ');
-          return '<div class="v3"><div class="mhead"><b>' + esc(x.name || x.key) + '</b><span class="chip read">' + esc(role.name || x.role) + '</span><button class="btn ghost sm" data-exdel="' + esc(x.key) + '">شيل</button></div><div class="mrow-s">' + esc(diffs || 'زي الدور بالظبط') + '</div></div>';
+          return '<div class="v3"><div class="mhead"><b>' + esc(x.name || x.key) + '</b><span class="chip read">' + esc(role.name || x.role) + '</span>' + (ro ? '' : '<button class="btn ghost sm" data-exdel="' + esc(x.key) + '">شيل</button>') + '</div><div class="mrow-s">' + esc(diffs || 'زي الدور بالظبط') + '</div></div>';
         }).join('') + '</div>' : '<div class="hint" style="margin-top:8px">مفيش استثناءات — كل واحد على صلاحية دوره.</div>'), exs.length + ' استثناء') +
       C('إزاي بتتحسب', '<div class="hint">الصلاحية = صلاحية الدور، والاستثناء بيغيّر حقل أو أكتر لشخص واحد بس. تغيير صلاحية دور بيقفل الشاشات الممنوعة عليه فوراً، وكل تعديل هنا بيتسجل في سجل التعديلات بالاسم والوقت والقيمة القديمة والجديدة.</div>', 'قاعدة واحدة');
 
@@ -4949,6 +4971,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       }).join('') || '<div class="hint">مفيش تعديلات</div>';
       const rqRows = Array.isArray(m.req_rows) ? m.req_rows : [];
       const rqLeft = rqRows.filter(function (x) { return Number(x.left || 0) > 0; });
+      const moneySee = function () { try { const p = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(p.paid || 'none') !== 'none' || String(p.money || 'none') !== 'none'; } catch (e) { return false; } };
       const reqBlock = rqLeft.length
         ? '<div class="card"><div class="cardhead"><b>\u0627\u0644\u0645\u0628\u0644\u063a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</b></div>' +
           '<div class="kv"><span>\u0627\u0644\u0625\u062c\u0645\u0627\u0644\u064a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</span><b>' + money(m.req_left) + '</b></div>' +
@@ -4961,7 +4984,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       root.innerHTML =
         '<div class="card"><div class="cardhead"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
         (m.num ? '<div class="kv"><span>\u0631\u0642\u0645 \u0627\u0644\u0639\u0636\u0648\u064a\u0629</span><b dir="ltr">' + esc(m.num) + '</b></div>' : '') +
-        reqBlock +
+        (moneySee() ? reqBlock : '<div class="card"><div class="cardhead"><b>المبلغ المطلوب</b></div><div class="hint">الأرقام المالية مش متاحة لصلاحيتك.</div></div>') +
         (Number(m.paid) > 0 ? '<div class="kv"><span>\u0627\u0644\u0645\u062f\u0641\u0648\u0639 (\u0627\u0644\u0645\u0633\u062c\u0651\u0644 \u0641\u064a \u0627\u0644\u0643\u0634\u0641)</span><b>' + money(m.paid) + '</b></div>' : '') +
         (Number(d.paySum) > 0 ? '<div class="kv"><span>إجمالي الدفعات السارية في البرنامج</span><b>' + money(d.paySum) + '</b></div>' : '') +
         (Number(m.req) === 0 && Number(d.paySum) > 0 ? '<div class="hint">فئة الرسم مش محددة للفرد ده، فالمطلوب والمدفوع في الكشف بيطلعوا صفر — الدفعات نفسها مسجّلة تحت.</div>' : '') +
@@ -5270,4 +5293,65 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     setTimeout(ensure, 1400);
     setTimeout(ensure, 2400);
   };
+})();
+
+/* ===== v20: بوابة الصلاحيات — أي زرار مش من صلاحية الدور ميبانش خالص =====
+   قاعدة أڤا: لو الدور مالوش صلاحية على حاجة، الزرار بتاعها ميتعرضش أصلاً —
+   مش يتعطل، ومش يتخفي بلون. الكود هنا بيشيله من العرض على طول، والسيرفر كمان
+   بيرفض العملية نفسها لو حد ناداها من بره الشاشة. */
+(function () {
+  var GATED = [
+    { p: 'accounts', sel: '#acctCard,#approveHost,[data-approve],[data-reject],[data-ok],[data-no],[data-pd],[data-vf],[data-acdel],[data-apass],[data-aact],[data-role],#acAdd,#addRole,#newRole,#exq,#exSearch,[data-rp],[data-rdel],[data-rn],[data-exdel]' },
+    { p: 'money', sel: '#payAmt,#payWay,#psAmt,#psWay,#psNote,#homePay,#moneyPay' },
+    { p: 'del', sel: '[data-del]' },
+    { p: 'edit', sel: '[data-edit],[data-add],#absGo,#ofAdd,#attSave,#pfSave,#bcAdd,#bgGo,#psUp,#yRun,#yRunAll,#yAll,#yNone,#gapply,#gfile,#fzGo,#shSync,#gadd,#gpvSave,#gundo,#stAdd' },
+    { p: 'export', sel: '#rpEx,#gexp,#fzCsv,#bkNow' },
+    { p: 'edit', sel: '#yGo,#yrGo,#yrNewGo' },
+    { p: 'add', sel: '#feAdd' }
+  ];
+  var TEXTS = [
+    { p: 'money', re: /^(سجّل الدفعة|فك الدفعة \(رجوع\)|الغِ الاشتراك السنوي|علّم الاشتراك السنوي مسدد)$/ },
+    { p: 'del', re: /^(حذف|امسح)$/ },
+    { p: 'edit', re: /^(تعديل كامل|تعديل سريع|نهاية السنة|حفظ|احفظ)$/ },
+    { p: 'accounts', re: /^(الموافقة على الحساب|رفض الحساب|أيوه، وافق|أيوه، ارفض)$/ },
+    { p: 'accounts', re: /^الصلاحيات/ }
+  ];
+  function permsOf() { try { var m = window.mePerms ? window.mePerms() : null; return (m && m.perms) || {}; } catch (e) { return {}; } }
+  function isMaster() { try { var s = window.PS && window.PS.serverMe; return !!(s && s.kind === 'master'); } catch (e) { return false; } }
+  function ready() { try { return !!(window.PS && window.PS.loaded && window.PS.serverMe); } catch (e) { return false; } }
+  function can(p) { if (!ready()) return true; if (isMaster()) return true; return String(permsOf()[p] || 'none') === 'edit'; }
+  window.canPerm = can;
+  function stamp(el, hide) {
+    if (hide) { if (!el.hasAttribute('data-noperm')) el.setAttribute('data-noperm', '1'); }
+    else if (el.hasAttribute('data-noperm')) el.removeAttribute('data-noperm');
+  }
+  function apply() {
+    if (!ready()) return;
+    var i, k, els, allow;
+    for (i = 0; i < GATED.length; i++) {
+      allow = can(GATED[i].p);
+      try { els = document.querySelectorAll(GATED[i].sel); } catch (e) { els = []; }
+      for (k = 0; k < els.length; k++) stamp(els[k], !allow);
+    }
+    els = document.querySelectorAll('#page button, #page a.btn, .modal button, #approveHost button');
+    for (k = 0; k < els.length; k++) {
+      var t = (els[k].textContent || '').replace(/\s+/g, ' ').trim();
+      if (!t) continue;
+      for (i = 0; i < TEXTS.length; i++) {
+        if (!can(TEXTS[i].p) && TEXTS[i].re.test(t)) { stamp(els[k], true); break; }
+      }
+    }
+  }
+  function flush() { try { apply(); } catch (e) {} }
+  var st = document.createElement('style');
+  st.id = 'nopermCss';
+  st.textContent = '[data-noperm]{display:none !important}';
+  (document.head || document.documentElement).appendChild(st);
+  try {
+    new MutationObserver(flush).observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
+  setInterval(flush, 300);
+  document.addEventListener('DOMContentLoaded', flush);
+  window.addEventListener('load', flush);
+  flush();
 })();

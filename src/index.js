@@ -786,7 +786,7 @@ var actFor = /* @__PURE__ */ __name((p, method, sess) => {
 var ROUTE_ACT = {
   "/api/members": "view", "/api/family": "view", "/api/search": "view", "/api/positions": "view", "/api/summary": "view",
   "/api/counts": "view", "/api/alarms": "view", "/api/report": "view", "/api/badges": "view", "/api/act": "view", "/api/data": "view",
-  "/api/card": "edit", "/api/member": "edit", "/api/member/edit": "edit", "/api/member/add": "edit", "/api/member/del": "edit",
+  "/api/card": "view", "/api/member": "view", "/api/member/edit": "edit", "/api/member/add": "edit", "/api/member/del": "edit",
   "/api/pays": "money", "/api/pay": "money", "/api/pay2": "money", "/api/cash": "money", "/api/money": "money",
   "/api/fees": "money", "/api/subs": "money", "/api/sub": "money", "/api/campfin": "money", "/api/camp": "money", "/api/events": "money",
   "/api/export": "export", "/api/export/full": "export", "/api/export/csv": "export", "/api/export/doc": "export",
@@ -2093,7 +2093,8 @@ async function docRoute(p, req, env, sess, u) {
   // فبتقفل هنا بنفس القاعدة: none ممنوع، view قراءة، edit تعديل.
   const moneyRead = () => canSee(sess, "money") || canSee(sess, "paid");
   const denyP = (act) => json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062d\u064a\u0629 \u00ab" + act + "\u00bb", need: act, code: 403 }, 403);
-  if ((p === "/api/card" || p === "/api/member") && !canSee(sess, "edit")) return denyP("edit");
+  if ((p === "/api/card" || p === "/api/member") && !canSee(sess, "view")) return denyP("view");
+  if ((p === "/api/card" || p === "/api/member") && req.method !== "GET" && !canWrite(sess, "edit")) return denyP("edit");
   if (req.method !== "GET") {
     if ((p === "/api/member/edit" || p === "/api/att" || p === "/api/store" || p === "/api/structure" || p === "/api/years/plan") && !canWrite(sess, "edit")) return denyP("edit");
     if (p === "/api/pay" && !canWrite(sess, "money")) return denyP("money");
