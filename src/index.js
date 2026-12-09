@@ -386,7 +386,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
-var BUILD_STAMP = "2026-12-09-camp-9";
+var BUILD_STAMP = "2026-12-09-count-10";
 var RULES_KEY = "rules_v1";
 var RULE_DEFS = [
   { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
@@ -2056,7 +2056,7 @@ async function docRoute(p, req, env, sess, u) {
   }
   if (p === "/api/counts") {
     const doc = await docLoad(env);
-    const list = scoped(doc.members);
+    const list = scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف");
     const out = { members: list.length, paid_n: 0, req: 0, no_reg: 0, src: "kv-doc", at: doc.updated_at };
     list.forEach((m) => { if (docPaid(m, doc) > 0) out.paid_n++; out.req += Number(m.req || 0); });
     if (!paid) { out.paid_n = 0; out.req = 0; }
@@ -2064,7 +2064,7 @@ async function docRoute(p, req, env, sess, u) {
   }
   if (p === "/api/summary") {
     const doc = await docLoad(env);
-    const secs = docSectorAgg(scoped(doc.members), doc);
+    const secs = docSectorAgg(scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف"), doc);
     const tot = { n: 0, paid: 0, req: 0, left_amt: 0 };
     secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; });
     if (!paid) return json({ sectors: secs.map((x) => ({ sector: x.sector, n: x.n })), totals: { n: tot.n }, edits: 0, moneyHidden: true, src: "kv-doc" });
@@ -2741,7 +2741,7 @@ async function docRoute(p, req, env, sess, u) {
       if (!m) return bad("الفرد مش موجود", 404);
       return json({ member: Object.assign(docMemberOut(m, doc), { req_sheet: m.req, reg: 0 }), rule, src: "kv-doc" });
     }
-    const secs = docSectorAgg(scoped(doc.members), doc);
+    const secs = docSectorAgg(scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف"), doc);
     const tot = { n: 0, paid: 0, req: 0, left_amt: 0 };
     secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; });
     return json({ sectors: secs, totals: sc ? (secs[0] || {}) : tot, recon: null, rule, src: "kv-doc" });
