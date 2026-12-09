@@ -5223,6 +5223,19 @@ var index_default = {
         const keyR = String(bR.key || "").slice(0, 40);
         const defR = RULE_DEFS.find((x) => x.key === keyR);
         if (!defR) return bad("\u0627\u0644\u0642\u0627\u0639\u062f\u0629 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f\u0629", 404);
+        if (bR.op === "toggle") {
+          const kvT = await rulesLoad(env);
+          const curT = kvT[keyR] ? kvT[keyR].enabled !== false : true;
+          kvT[keyR] = {
+            value: kvT[keyR] ? String(kvT[keyR].value) : String(defR.value),
+            enabled: !curT,
+            at: (/* @__PURE__ */ new Date()).toISOString(),
+            by: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40)
+          };
+          await rulesSave(env, kvT);
+          await logEdit(env, { who: sess.name, what: "\u062a\u0634\u063a\u064a\u0644/\u0625\u064a\u0642\u0627\u0641 \u0642\u0627\u0639\u062f\u0629", target: defR.label || keyR, field: keyR, before: curT ? "\u0634\u063a\u0627\u0644\u0629" : "\u0645\u0642\u0641\u0648\u0644\u0629", after: curT ? "\u0645\u0642\u0641\u0648\u0644\u0629" : "\u0634\u063a\u0627\u0644\u0629" });
+          return json({ ok: true, key: keyR, enabled: !curT, src: "kv-rules" });
+        }
         const valR = String(bR.value == null ? "" : bR.value).trim().slice(0, 60);
         if (defR.kind === "num") {
           if (!/^-?\d+(\.\d+)?$/.test(valR)) return bad("\u0627\u0644\u0642\u064a\u0645\u0629 \u0644\u0627\u0632\u0645 \u0631\u0642\u0645");
