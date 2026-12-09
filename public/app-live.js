@@ -1595,6 +1595,7 @@
     if (!card) return;
     card.insertAdjacentHTML('afterend', `<button class="btn wide" id="repPrint" style="margin-bottom:10px">اطبع الكشف ده</button>`);
     document.getElementById('repPrint').onclick = () => {
+      if (!exportOk()) return;
       const rows = [...root.querySelectorAll('.row.between')].map((r) => r.innerText.split('\n').filter(Boolean));
       const html = `<table><tr><th>البند</th><th>العدد</th></tr>${rows.map((r) => `<tr><td>${esc2(r[0] || '')}</td><td>${esc2(r[1] || '')}</td></tr>`).join('')}</table>`;
       window.printDoc('تقرير — أعداد بس', 'مفيش أسماء ولا تليفونات في الكشف', html);
@@ -2510,6 +2511,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       if (!card) return;
       card.insertAdjacentHTML('beforeend', '<button class="btn ghost sm" id="mExp" style="margin-top:8px">نزّل نتيجة الفلاتر CSV</button>');
       document.getElementById('mExp').onclick = function () {
+      if (!exportOk()) return;
         const F = window.MF || {};
         const list = (R.rows || []).filter((m) => {
           if (F.sector && m.s !== F.sector) return false;
@@ -2596,6 +2598,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       S.messages(root);
     }));
     document.getElementById('gexp').onclick = () => {
+      if (!exportOk()) return;
       const list = apply();
       const csv = 'name,sector,stage,message\n' + list.map((m) => [m.name, m.s, m.st, render(m, G.text).replace(/,/g, ' ')].join(',')).join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/plain;charset=utf-8' }));
@@ -2749,6 +2752,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       await load(); draw(root);
     };
     document.getElementById('fzCsv').onclick = function () {
+      if (!exportOk()) return;
       const l = pick();
       const csv = '\uFEFFname,sector,stage,paid,left,annual_sub\n' + l.map((m) => [m.name, m.s, m.st || '', m.paidNow || 0, m.leftNow || 0, (R.subs || {})[m.k] ? 'yes' : 'no'].join(',')).join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -3214,9 +3218,10 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         '<div class="card"><div class="sec-h"><span class="sec-n">حضور</span></div>' + (((att.att || []).length) ? kv('سجلات الحضور', nums((att.att || []).length)) : '<div class="empty">مفيش سجلات حضور لحد الآن</div>') + '</div>' +
         '<div class="card"><div class="sec-h"><span class="sec-n">شارات واجتياز</span></div>' + kv('شارات في الكتالوج', nums((bad.catalog || []).length)) + kv('منح شارات', nums((bad.badges || []).length)) + kv('اجتيازات مسجّلة', nums((pas.pass || []).length)) + '</div>';
       const pb = root.querySelector('#repPrint');
-      if (pb) pb.onclick = () => { try { window.print(); } catch (e) {} };
+      if (pb) pb.onclick = () => { if (!exportOk()) return; try { window.print(); } catch (e) {} };
       const cb = root.querySelector('#repCsv');
       if (cb) cb.onclick = () => {
+        if (!exportOk()) return;
         const L = [];
         L.push(['التقرير', 'البند', 'القيمة']);
         L.push(['إحصائي', 'إجمالي الأفراد', String(rep.n || rep.base || 0)]);
@@ -3310,6 +3315,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const q = document.getElementById('aQ'); if (q) q.onchange = () => { A.q = q.value; S.audit(root); };
       const c = document.getElementById('aCsv');
       if (c) c.onclick = function () {
+      if (!exportOk()) return;
         csv('audit-log.csv', 'time,who,what,target,field,before,after', rows.map((r) => [r.ts, r.who, r.what, r.target, r.field, r.before, r.after]));
         toast('اتحمّل ' + n(rows.length) + ' تعديل', 'ok');
       };
@@ -3342,6 +3348,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const q = document.getElementById('lQ'); if (q) q.onchange = () => { L.q = q.value; S.audit(root); };
       const c = document.getElementById('lCsv');
       if (c) c.onclick = function () {
+      if (!exportOk()) return;
         csv('login-log.csv', 'time,who,user,result,device,ip', rows.map((r) => [r.ts, r.who, r.user, resLabel(r.result), r.dev, r.ip]));
         toast('اتحمّل ' + n(rows.length) + ' دخول', 'ok');
       };
@@ -5394,6 +5401,33 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   function isMaster() { try { var s = window.PS && window.PS.serverMe; return !!(s && s.kind === 'master'); } catch (e) { return false; } }
   function ready() { try { return !!(window.PS && window.PS.loaded && window.PS.serverMe); } catch (e) { return false; } }
   function can(p) { if (!ready()) return true; if (isMaster()) return true; return String(permsOf()[p] || 'none') === 'edit'; }
+
+  // ===== بوابة التصدير: أي ملف أو طباعة بتطلع من بيانات محمّلة في المتصفح لازم صلاحية «تصدير» =====
+  // قبل كده الأزرار دي كانت بتعمل ملف من غير أي نداء للسيرفر، فمصفوفة الصلاحيات مكانتش بتتطبق عليها.
+  function exportOk() {
+    if (typeof can !== 'function') return true;
+    if (can('export')) return true;
+    if (typeof toast === 'function') toast('التصدير والطباعة مقفولين لصلاحيتك — محتاج صلاحية «تصدير» من الأدمن.', 'bad');
+    return false;
+  }
+  (function hideExportUi() {
+    if (typeof can !== 'function' || can('export')) return;
+    var st = document.createElement('style');
+    st.textContent = '#mExp,#gexp,#fzCsv,#aCsv,#lCsv,#repCsv,#repPrint,#prGo,[data-print],[data-exp]{display:none!important}';
+    document.head.appendChild(st);
+    var put = function () {
+      var host = document.getElementById('page');
+      if (!host || document.getElementById('expGateNote')) return;
+      var b = document.createElement('div');
+      b.id = 'expGateNote';
+      b.className = 'card';
+      b.innerHTML = '<div class="hint">التصدير والطباعة مقفولين لصلاحيتك — محتاج صلاحية «تصدير» من الأدمن.</div>';
+      host.insertBefore(b, host.firstChild);
+    };
+    put();
+    try { new MutationObserver(put).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+    try { setInterval(put, 1200); } catch (e) {}
+  })();
   window.canPerm = can;
   function stamp(el, hide) {
     if (hide) { if (!el.hasAttribute('data-noperm')) el.setAttribute('data-noperm', '1'); }

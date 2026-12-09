@@ -473,7 +473,7 @@
       }
       page.appendChild(wrap);
       const pr = document.getElementById('printRc');
-      if (pr) pr.onclick = function () { window.print(); };
+      if (pr) pr.onclick = function () { if (typeof can === 'function' && !can('export')) { if (window.toast) window.toast('الطباعة مقفولة لصلاحيتك — محتاج صلاحية «تصدير» من الأدمن.', 'bad'); return; } window.print(); };
     }, 500);
   };
 
