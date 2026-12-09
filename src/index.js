@@ -709,6 +709,7 @@ var canWrite = /* @__PURE__ */ __name((sess, act) => {
 var maskMember = /* @__PURE__ */ __name((sess, o) => {
   if (!o) return o;
   const c = Object.assign({}, o);
+  if (c.ph == null && c.phone1 != null) c.ph = c.phone1;
   if (!canSee(sess, "nid")) { delete c.phone1; delete c.phone2; delete c.phone3; delete c.nid; delete c.ph; }
   if (!canSee(sess, "health")) { delete c.health; delete c.h; }
   if (!canSee(sess, "paid")) { delete c.paid; delete c.req; delete c.left_amt; delete c.sheet_paid; delete c.pd; delete c.lf; delete c.rq; }
@@ -2471,6 +2472,26 @@ async function docRoute(p, req, env, sess, u) {
       if (!(canSee(sess, "money") || canSee(sess, "paid"))) { out.pays = []; out.total = out.members.length + out.camps.length + out.custody.length; }      out.total = out.members.length + out.pays.length + out.camps.length + out.custody.length;
     }
     return json(out);
+  }
+  if (p === "/api/member" && req.method === "GET") {
+    const docM = await docLoad(env);
+    const kkM = String(u.searchParams.get("key") || "");
+    const cidM = parseInt(u.searchParams.get("id") || "0", 10);
+    let mM = cidM ? docM.members.find((x) => x.id === cidM) : null;
+    if (!mM && kkM) {
+      mM = docM.members.find((x) => x.k === kkM);
+      if (!mM) {
+        const pM = kkM.split("|");
+        const sM = pM[0] || "";
+        const rM = Number(pM[1] || 0);
+        mM = docM.members.find((x) => x.sector === sM && (x.roster_no === rM || x.sheet_row === rM));
+      }
+    }
+    if (!mM) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+    if (sc && mM.sector !== sc) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062F \u062F\u0647 \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643", 403);
+    const audM = (docM.changes || []).filter((c) => c.memberId === mM.id).slice(-20).reverse()
+      .map((c) => ({ ts: c.at, actor: c.actor, field: c.field || "", before: c.before || "", after: c.after == null ? "" : String(c.after), what: c.note || c.kind || "" }));
+    return json({ member: maskMember(sess, docMemberOut(mM, docM)), audit: audM, src: "kv-doc" });
   }
   if (p === "/api/card" && req.method === "GET") {
     const doc = await docLoad(env);

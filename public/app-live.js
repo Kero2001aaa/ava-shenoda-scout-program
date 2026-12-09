@@ -139,7 +139,7 @@
       row('مدفوع المعسكر', '<span id="mkPaid">' + n(m.paidNow) + '</span>') + row('باقي المعسكر', '<span id="mkLeft">' + n(m.leftNow) + '</span>') + row('مطلوب المعسكر', '<span id="mkReq">' + n(m.rq) + '</span>') +
       row('الاشتراك السنوي', R.subs[key] ? '<span style="color:#0E7A57">مسدد</span>' : '<span style="color:#B42318">لسه متسددش</span>') +
       row('الرقم القومي', (['أدمن', 'قائد المجموعة', 'قائد مجموعة'].indexOf(typeof viewerName === 'function' ? viewerName() : '') >= 0) ? (m.nid || 'فاضي — لسه متسجلش') : 'مخفي عن صلاحيتك') +
-      row('التليفون', m.ph ? `<span dir="ltr">${esc2(m.ph)}</span>` : '') +
+      row('التليفون', m.ph ? `<span dir="ltr">${esc2(m.ph)}</span>` : ((typeof canId === 'function' && canId()) ? 'فاضي — لسه متسجلش' : 'مخفي عن صلاحيتك')) +
       (m.sib ? row('إخوات', esc2(m.sibn) + ' · ' + esc2(m.sibs)) : '') +
       (m.h ? `<div class="notice bad" style="margin-top:8px">صحي: ${esc2(m.h)}</div>` : '') +
       `<div class="hint" style="margin-top:10px">قسط 1: ${m.p1 ? n(m.p1) : 'فاضي'} · قسط 2: ${m.p2 ? n(m.p2) : 'فاضي'} · قسط 3: ${m.p3 ? n(m.p3) : 'فاضي'}</div>` +
@@ -1180,7 +1180,7 @@
       C('البيانات الأساسية',
         row('رقم الفرد', n(m.n)) + row('القطاع', esc2(m.s)) + row('المرحلة', esc2(m.st || '')) +
         row('الاجتياز', esc2(m.ps || '')) +
-        row('التليفون', m.ph ? `<span dir="ltr">${esc2(m.ph)}</span>` : '') +
+        row('التليفون', m.ph ? `<span dir="ltr">${esc2(m.ph)}</span>` : ((typeof canId === 'function' && canId()) ? 'فاضي — لسه متسجلش' : 'مخفي عن صلاحيتك')) +
         row('الرقم القومي', canId() ? esc2(m.nid || 'فاضي — لسه متسجلش') : 'مخفي عن صلاحيتك') +
         (m.sib ? row('إخوات', esc2(m.sibn || '') + ' · ' + esc2(m.sibs || '')) : '') +
         (m.nt ? row('ملاحظات', esc2(m.nt)) : '') +
@@ -3412,14 +3412,34 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         ap({ op: 'pass', id: b.dataset.apass, pass: v });
       };
     });
+    /* C91: نفس قاعدة كارت الطلبات — تأكيد بكتابة اسم المستخدم قبل الموافقة أو الرفض،
+       عشان أي دوسة عامة أو آلية ما توافقش على حساب. */
+    const askAcc = function (b, kind) {
+      const list = (ACCT.list || []);
+      const id = kind === 'approve' ? b.dataset.approve : b.dataset.reject;
+      let a = null;
+      for (let i = 0; i < list.length; i++) { if (String(list[i].id) === String(id)) { a = list[i]; break; } }
+      const need = String((a && a.user) || '');
+      const host = b.parentNode;
+      if (!host) return;
+      const lab = kind === 'approve' ? 'الموافقة على الحساب' : 'رفض الحساب';
+      const nm = (a ? (a.name || '') : '') + (need ? ' · اسم المستخدم: ' + need : '');
+      host.innerHTML = '<div class="notice" style="margin:6px 0">تأكيد ' + esc(lab) + ': <b>' + esc(nm) + '</b>' +
+        '<div class="hint">اكتب اسم المستخدم <b dir="ltr">' + esc(need || '—') + '</b> عشان زرار التنفيذ يفتح.</div>' +
+        '<input class="in" data-conf="1" dir="ltr" autocomplete="off" placeholder="اسم المستخدم" style="margin:6px 0">' +
+        '<div class="row" style="gap:6px"><button class="btn" data-do="1" disabled>' + (kind === 'approve' ? 'أيوه، وافق' : 'أيوه، ارفض') + '</button>' +
+        '<button class="btn ghost" data-cancel="1">إلغاء</button></div></div>';
+      const inp = host.querySelector('[data-conf]'), go2 = host.querySelector('[data-do]');
+      const sync = function () { const okv = !!need && String(inp.value || '').trim() === need; go2.disabled = !okv; go2.style.opacity = okv ? '1' : '.45'; };
+      inp.oninput = sync; inp.onchange = sync; sync();
+      go2.onclick = function () { if (go2.disabled) return; ap({ op: kind, id: id }); };
+      host.querySelector('[data-cancel]').onclick = function () { if (typeof S !== 'undefined' && S.perms) S.perms(document.getElementById('page')); };
+    };
     box.querySelectorAll('[data-approve]').forEach(function (b) {
-      b.onclick = function () { ap({ op: 'approve', id: b.dataset.approve }); };
+      b.onclick = function () { askAcc(b, 'approve'); };
     });
     box.querySelectorAll('[data-reject]').forEach(function (b) {
-      b.onclick = function () {
-        if (!window.confirm('أرفض الطلب وأشيله؟')) return;
-        ap({ op: 'reject', id: b.dataset.reject });
-      };
+      b.onclick = function () { askAcc(b, 'reject'); };
     });
     box.querySelectorAll('[data-aact]').forEach(function (b) {
       b.onclick = function () { ap({ op: 'active', id: b.dataset.aact, active: b.dataset.on !== '1' }); };
