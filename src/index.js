@@ -403,8 +403,59 @@ async function rulesLoad(env) {
 }
 async function rulesSave(env, o) {
   await env.SCOUT_KV.put(RULES_KEY, JSON.stringify(o));
+  try {
+    for (const k of Object.keys(o || {})) {
+      const r = o[k] || {};
+      await env.DB.prepare("INSERT INTO rules (key, value, kind, label, note, enabled, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, kind = EXCLUDED.kind, label = EXCLUDED.label, note = EXCLUDED.note, enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by").bind(k, String(r.value != null ? r.value : ""), String(r.kind || "num"), String(r.label || k), String(r.note || ""), (r.enabled === false ? 0 : 1), new Date().toISOString(), String(r.by || "app")).run();
+    }
+  } catch (e) {}
+}
+
+var rulesEnsured = false;
+async function rulesTableEnsure(env) {
+  if (rulesEnsured) return;
+  rulesEnsured = true;
+  try {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS rules (id SERIAL PRIMARY KEY, key TEXT UNIQUE NOT NULL, value TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'num', label TEXT NOT NULL DEFAULT '', note TEXT DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, updated_at TEXT, updated_by TEXT)").run();
+    const cur = await rulesLoad(env);
+    const rows = [];
+    for (const d of RULE_DEFS) {
+      const r = cur[d.key] || {};
+      rows.push([d.key, String(r.value != null ? r.value : d.value), String(r.kind || d.kind), String(r.label || d.label), String(r.note || d.note || ""), (r.enabled === false ? 0 : 1)]);
+    }
+    for (const k of Object.keys(cur)) {
+      if (RULE_DEFS.some(function (d) { return d.key === k; })) continue;
+      const r = cur[k] || {};
+      rows.push([k, String(r.value != null ? r.value : ""), String(r.kind || "num"), String(r.label || k), String(r.note || ""), (r.enabled === false ? 0 : 1)]);
+    }
+    for (const row of rows) {
+      await env.DB.prepare("INSERT INTO rules (key, value, kind, label, note, enabled, updated_at, updated_by) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (key) DO NOTHING").bind(row[0], row[1], row[2], row[3], row[4], row[5], new Date().toISOString(), "migration").run();
+    }
+  } catch (e) {
+    rulesEnsured = false;
+  }
+}
+
+async function rulesTableLoad(env) {
+  try {
+    const r = await env.DB.prepare("SELECT key, value, kind, label, note, enabled FROM rules").all();
+    const rows = (r && r.results) || [];
+    if (!rows.length) return await rulesLoad(env);
+    const o = {};
+    for (const x of rows) {
+      o[x.key] = { value: x.value, kind: x.kind, label: x.label, note: x.note || "", enabled: x.enabled ? true : false };
+    }
+    return o;
+  } catch (e) {
+    return await rulesLoad(env);
+  }
 }
 var ruleVal = /* @__PURE__ */ __name(async (env, key, dflt2) => {
+  try {
+    const rt = await env.DB.prepare("SELECT value, enabled FROM rules WHERE key = ?").bind(key).first();
+    if (rt && rt.enabled && rt.value != null && String(rt.value) !== "") return rt.value;
+  } catch (e) {
+  }
   try {
     const kv = await rulesLoad(env);
     const r0 = kv[key];
@@ -4742,7 +4793,8 @@ var index_default = {
       }
       if (p === "/api/rules") {
         if (req.method === "GET") {
-          const kvR = await rulesLoad(env);
+          await rulesTableEnsure(env);
+          const kvR = await rulesTableLoad(env);
           const list = RULE_DEFS.map((d) => {
             const st = kvR[d.key];
             return st
