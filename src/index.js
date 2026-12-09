@@ -719,6 +719,8 @@ var maskMember = /* @__PURE__ */ __name((sess, o) => {
   if (!canSee(sess, "notes")) { delete c.notes; delete c.nt; }
   if (!canSee(sess, "health")) { delete c.health; delete c.h; }
   if (!canSee(sess, "paid")) { delete c.paid; delete c.req; delete c.left_amt; delete c.sheet_paid; delete c.pd; delete c.lf; delete c.rq; }
+  // أقساط الفرد (p1/p2/p3) أرقام فلوس: بتتشال من أي دور من غير صلاحية فلوس، من السيرفر مش من الواجهة بس.
+  if (!canSee(sess, "money") && !canSee(sess, "paid")) { delete c.p1; delete c.p2; delete c.p3; }
   return c;
 }, "maskMember");
 var actFor = /* @__PURE__ */ __name((p, method, sess) => {
