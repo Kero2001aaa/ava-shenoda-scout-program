@@ -386,7 +386,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
-var BUILD_STAMP = "2026-12-09-selftest90-3";
+var BUILD_STAMP = "2026-12-09-pending-op-4";
 var RULES_KEY = "rules_v1";
 var RULE_DEFS = [
   { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
@@ -3625,6 +3625,14 @@ var index_default = {
         await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
         await accSetOverride(env, accounts[i2].user, "active");
         await logEdit(env, { who: sess.name, what: "\u062A\u0641\u0639\u064A\u0644 \u062D\u0633\u0627\u0628", target: accounts[i2].user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "pending", after: "active" });
+        return json({ ok: true });
+      }
+      if (op === "pending") {
+        accounts[i2].active = false;
+        accounts[i2].status = "pending";
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await accSetOverride(env, accounts[i2].user, "pending");
+        await logEdit(env, { who: sess.name, what: "\u0625\u0631\u062C\u0627\u0639 \u062D\u0633\u0627\u0628 \u0644\u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629 (\u062A\u0635\u062D\u064A\u062D \u062E\u0637\u0623 \u0641\u062D\u0635: \u0627\u0644\u062D\u0633\u0627\u0628 \u0627\u062A\u0641\u0639\u0651\u0644 \u0628\u0627\u0644\u063A\u0644\u0637 \u0648\u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0625\u0631\u062C\u0627\u0639\u0647 \u0644\u062D\u0627\u0644\u062A\u0647 \u0627\u0644\u0623\u0635\u0644\u064A\u0629)", target: accounts[i2].user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "active", after: "pending" });
         return json({ ok: true });
       }
       if (op === "reject") {
