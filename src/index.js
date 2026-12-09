@@ -3497,7 +3497,10 @@ var index_default = {
     }
     // ===== v3: سجل الدخول وسجل التدقيق بيانات إدارية — مش جزء من القراءة العامة =====
     // نفس نموذج الصلاحيات: جلسة الماستر أو حساب بصلاحية accounts=edit. الزائر 401، وأي حساب تاني 403.
-    if ((p === "/api/audit" || p === "/api/logins") && !canSee(sess, "audit")) {
+    // السجل وسجل الدخول بيانات إدارية: الماستر أو حساب بصلاحية accounts=edit بس.
+    // قبل كده الشرط كان canSee(sess,"audit") و«audit» بيرجع لمستوى view لو الدور مش محددها،
+    // فكان أي حساب بصلاحية قراءة بيقرا سجل الدخول (أسماء وأجهزة وIP).
+    if ((p === "/api/audit" || p === "/api/logins") && !canAccounts(sess)) {
       if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644" }, 401);
       return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
     }
