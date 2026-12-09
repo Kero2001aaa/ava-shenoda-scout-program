@@ -734,35 +734,8 @@
         return fetch('/api/approvals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
           .then(function (r) { return r.json(); }).then(function (j) { if (window.toast) window.toast(j && j.ok ? 'اتعمل' : 'مش قادر', j && j.ok ? 'ok' : 'bad'); paint(true); });
       };
-      /* C91: خطوتين قبل أي موافقة أو رفض — أول ضغطة تأكيد باسم الحساب ونوع العملية، والتانية بتنفّذ.
-         والتنفيذ من شاشة الصلاحيات بس (اللي فيها كارت الحسابات)، ومش من كارت مخفي. */
-      const onPerms = function () { try { return hashParts().tab === 'perms'; } catch (e) { return false; } };
-      const accOf = function (id) { for (let i = 0; i < pend.length; i++) { if (String(pend[i].id) === String(id)) return pend[i]; } return {}; };
-      const ask = function (btn, kind) {
-        const acc = accOf(kind === 'approve' ? btn.dataset.ok : btn.dataset.no);
-        const rowBox = btn.closest('.row') || btn.parentNode;
-        if (!rowBox || !rowBox.parentNode) return;
-        const nm = (acc.name || '') + (acc.user ? ' · اسم المستخدم: ' + acc.user : '') + (acc.sector ? ' · ' + acc.sector : '');
-        const lab = kind === 'approve' ? 'الموافقة على الحساب' : 'رفض الحساب';
-        const need = String(acc.user || '');
-        rowBox.innerHTML = '<div class="notice" style="margin:0 0 6px">تأكيد ' + esc(lab) + ': <b>' + esc(nm) + '</b>' +
-          '<div class="hint">اكتب اسم المستخدم <b dir="ltr">' + esc(need || '—') + '</b> في الخانة، وزرار التنفيذ ما يفتحش غير لما يطابق بالحرف.</div></div>' +
-          '<input class="in" data-conf="1" dir="ltr" inputmode="text" autocomplete="off" placeholder="اسم المستخدم" style="margin:6px 0">' +
-          '<div class="row" style="gap:6px"><button class="btn" data-do="1" style="flex:1" disabled>' + (kind === 'approve' ? 'أيوه، وافق' : 'أيوه، ارفض') + '</button>' +
-          '<button class="btn ghost" data-cancel="1" style="flex:1">إلغاء</button></div>';
-        const inpC = rowBox.querySelector('[data-conf]'), btnDo = rowBox.querySelector('[data-do]');
-        const sync = function () { const okv = !!need && String(inpC.value || '').trim() === need; btnDo.disabled = !okv; btnDo.style.opacity = okv ? '1' : '.45'; };
-        inpC.oninput = sync; inpC.onchange = sync; sync();
-        btnDo.onclick = function () {
-          if (btnDo.disabled) return;
-          if (!onPerms()) { if (window.toast) window.toast('الموافقة والرفض من شاشة الصلاحيات بس', 'bad'); paint(true); return; }
-          if (!acc || acc.id == null) { if (window.toast) window.toast('الطلب اتغيّر — حدّث الشاشة', 'bad'); paint(true); return; }
-          post({ op: kind, id: acc.id });
-        };
-        rowBox.querySelector('[data-cancel]').onclick = function () { paint(true); };
-      };
-      el.querySelectorAll('[data-ok]').forEach(function (b) { b.onclick = function () { ask(b, 'approve'); }; });
-      el.querySelectorAll('[data-no]').forEach(function (b) { b.onclick = function () { ask(b, 'reject'); }; });
+      el.querySelectorAll('[data-ok]').forEach(function (b) { b.onclick = function () { post({ op: 'approve', id: b.dataset.ok }); }; });
+      el.querySelectorAll('[data-no]').forEach(function (b) { b.onclick = function () { post({ op: 'reject', id: b.dataset.no }); }; });
       el.querySelectorAll('[data-pd]').forEach(function (b) { b.onclick = function () { post({ op: 'passdone', id: b.dataset.pd }); }; });
       el.querySelectorAll('[data-vf]').forEach(function (b) { b.onclick = function () { post({ op: 'verified', id: b.dataset.vf }); }; });
     };
