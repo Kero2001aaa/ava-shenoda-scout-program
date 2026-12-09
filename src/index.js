@@ -2077,8 +2077,10 @@ async function docRoute(p, req, env, sess, u) {
     const lim = Math.min(parseInt(u.searchParams.get("limit") || "60", 10) || 60, 300);
     const off = Math.max(parseInt(u.searchParams.get("offset") || "0", 10) || 0, 0);
     const stq = String(u.searchParams.get("status") || "").trim();
+    const stageQ = String(u.searchParams.get("stage") || "").trim();
     let list = scoped(doc.members);
     if (sec) list = list.filter((m) => m.sector === sec);
+    if (stageQ) list = list.filter((m) => String(m.stage || "").trim() === stageQ);
     if (stq && stq !== "الكل") list = list.filter((m) => memberStatusOf(m) === stq);
     else if (!stq) list = list.filter((m) => memberStatusOf(m) !== "محذوف");
     if (q) list = list.filter((m) => (m.name || "").indexOf(q) >= 0 || String(m.phone1 || "").indexOf(q) >= 0 || String(m.nid || "").indexOf(q) >= 0);

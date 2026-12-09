@@ -274,24 +274,23 @@
   window.paintFilterBar = paintFilterBar;
 
   /* ---------------- الطبقة 4 + 6 + 12 + 16: شاشة الأعضاء من السيرفر ---------------- */
-  async function membersData() {
-    // المصدر: /api/money?all=1 — نفس حساب السيرفر الواحد (مدفوع/مطلوب/باقي) + القطاع والمرحلة
-    const d = await fetch('/api/money?all=1', { cache: 'no-store' }).then(function (r) { return r.json(); });
-    if (!d || d.error || !d.rows) {
-      const alt = await fetch('/api/members?all=1', { cache: 'no-store' }).then(function (r) { return r.json(); });
-      return ((alt && alt.rows) || []).map(function (m) {
-        return { id: m.id, name: m.name, sector: m.sector, stage: m.stage || '', paid: m.paid, req: m.req, left: m.left_amt };
-      });
-    }
-    return d.rows;
+  async function membersData(q, sector, stage) {
+    // المصدر: /api/members — بحث وفلتر من السيرفر عشان الشاشة تغطي كل الأفراد مش أول صفحة بس
+    const qs = 'all=1&limit=300' + (q ? '&q=' + encodeURIComponent(q) : '') + (sector ? '&sector=' + encodeURIComponent(sector) : '') + (stage ? '&stage=' + encodeURIComponent(stage) : '');
+    const alt = await fetch('/api/members?' + qs, { cache: 'no-store' }).then(function (r) { return r.json(); });
+    const rows = ((alt && alt.rows) || []).map(function (m) {
+      return { id: m.id, name: m.name, sector: m.sector, stage: m.stage || '', paid: m.paid, req: m.req, left: m.left_amt };
+    });
+    rows.total = (alt && alt.total) || rows.length;
+    return rows;
   }
   S.members = function (root) {
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل الأفراد…</div></div>';
-    Promise.all([membersData(), lookups(), APP.me ? Promise.resolve(APP.me) : loadMe()]).then(function (res) {
+    const f = readFilter();
+    const q = String(APP.memberQ || '').trim().toLowerCase();
+    Promise.all([membersData(APP.memberQ ? String(APP.memberQ).trim() : '', f.sector, f.stage), lookups(), APP.me ? Promise.resolve(APP.me) : loadMe()]).then(function (res) {
       const rows = res[0];
       const lk = res[1];
-      const f = readFilter();
-      const q = String(APP.memberQ || '').trim().toLowerCase();
       const money = can('paid');
       const list = rows.filter(function (m) {
         if (f.sector && m.sector !== f.sector) return false;
@@ -299,7 +298,7 @@
         if (q && String(m.name || '').toLowerCase().indexOf(q) < 0) return false;
         return true;
       });
-      const head = '<div class="row between" style="margin-bottom:6px"><b>' + nm(list.length) + ' فرد</b>' +
+      const head = '<div class="row between" style="margin-bottom:6px"><b>' + nm(rows.total || list.length) + ' فرد</b>' +
         '<span class="hint">' + (f.sector ? esc(f.sector) : 'كل القطاعات') + (f.stage ? ' · ' + esc(f.stage) : '') + '</span></div>' +
         '<input class="in" id="mq" placeholder="دوّر بالاسم…" value="' + esc(APP.memberQ || '') + '" style="margin-bottom:8px">';
       const body = head + '<div id="mlist">' + list.slice(0, 400).map(function (m) {
@@ -310,7 +309,7 @@
           '<button class="chip" data-edit="' + m.id + '">✏</button></div>' +
           '<div class="mrow-s">' + esc(m.sector) + (m.stage ? ' · ' + esc(m.stage) : '') + ' ' + moneyTxt + '</div>' +
           '</div>';
-      }).join('') + '</div>' + (list.length > 400 ? '<div class="hint">معروض أول ٤٠٠ من ' + nm(list.length) + ' — ضيّق بالفلتر أو البحث</div>' : '');
+      }).join('') + '</div>' + ((rows.total || list.length) > list.length ? '<div class="hint">معروض أول ' + nm(list.length) + ' من ' + nm(rows.total) + ' — ضيّق بالفلتر أو البحث</div>' : '') + (false ? '<div class="hint">معروض أول ٤٠٠ من ' + nm(list.length) + ' — ضيّق بالفلتر أو البحث</div>' : '');
       root.innerHTML = card('الأفراد', 'من قاعدة البيانات', body);
       const qi = root.querySelector('#mq');
       if (qi) qi.oninput = function (e) {
