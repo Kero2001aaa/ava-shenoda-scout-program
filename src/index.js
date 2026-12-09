@@ -386,7 +386,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
-var BUILD_STAMP = "2026-12-09-health-count-5";
+var BUILD_STAMP = "2026-12-09-pay-doc-7";
 var RULES_KEY = "rules_v1";
 var RULE_DEFS = [
   { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
@@ -4200,6 +4200,17 @@ var index_default = {
           const raw = await env.SCOUT_KV.get("ledger");
           all = raw ? JSON.parse(raw) : [];
         }
+        if (!all.length) {
+          try {
+            const docP2 = await docLoad(env);
+            const dp = (docP2.payments || []).slice().reverse().filter(function (x) { return !sc || x.sector === sc; });
+            all = dp.map(function (x) {
+              return { id: x.id, key: x.key || "", memberId: x.memberId, name: x.name || "\u2014", sector: x.sector || "", amount: x.amount, way: x.way || "Cash", actor: x.actor || "\u0623\u062F\u0645\u0646", ts: x.ts, receipt: x.receipt, voided: !!x.voided, voidWho: "", voidTs: "" };
+            });
+            src = "kv-doc";
+          } catch (e) {
+          }
+        }
         if (src === "d1" && all.length) {
           const ymap = {};
           try {
@@ -4294,6 +4305,27 @@ var index_default = {
         const book = String(b.book || "").slice(0, 40).trim();
         const sc = scopeSectorOf(sess);
         if (!key || !(amount > 0)) return bad("\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
+        try {
+          const docP = await docLoad(env);
+          const mP = docP.members.find(function (x) { return x.k === key && memberStatusOf(x) !== "\u0645\u062D\u0630\u0648\u0641"; });
+          if (mP) {
+            if (sc && mP.sector !== sc) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062F \u062F\u0647 \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643", 403);
+            const slotP = !(mP.p1 > 0) ? 1 : !(mP.p2 > 0) ? 2 : !(mP.p3 > 0) ? 3 : 0;
+            if (!slotP) return bad("\u0627\u0644\u062A\u0644\u0627\u062A\u0629 \u0623\u0642\u0633\u0627\u0637 \u0645\u0644\u064A\u0627\u0646\u064A\u0646 \u2014 \u0645\u062D\u062A\u0627\u062C \u0645\u0628\u0644\u063A \u0632\u064A\u0627\u062F\u0629");
+            const nowP = /* @__PURE__ */ new Date();
+            const dateP = String(nowP.getDate()).padStart(2, "0") + "/" + String(nowP.getMonth() + 1).padStart(2, "0") + "/" + nowP.getFullYear();
+            mP["p" + slotP] = amount;
+            mP["p" + slotP + "w"] = way;
+            mP["p" + slotP + "d"] = dateP;
+            const receiptP = "R" + String(++docP.seq);
+            docLog(docP, { at: nowP.toISOString(), actor: actor, kind: "payment", memberId: mP.id, member: mP.name, field: "p" + slotP, before: 0, after: amount, receipt: receiptP, way: way, note: "\u062F\u0641\u0639\u0629 \u0645\u0633\u062C\u0644\u0629 \u0645\u0646 \u0627\u0644\u062A\u0637\u0628\u064A\u0642" });
+            docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowP.toISOString(), receipt: receiptP, voided: false });
+            await docSave(env, docP);
+            return json({ ok: true, receipt: receiptP, slot: slotP, memberId: mP.id, member: docMemberOut(mP, docP), src: "kv-doc" });
+          }
+        } catch (e) {
+        }
+
 
         if (sc && String(key).split("|")[0] !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);        try {
           const fz = await kvJson(env, "freezes", []);
