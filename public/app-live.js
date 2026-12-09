@@ -5364,7 +5364,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 (function () {
   var GATED = [
     { p: 'accounts', sel: '#acctCard,#approveHost,[data-approve],[data-reject],[data-ok],[data-no],[data-pd],[data-vf],[data-acdel],[data-apass],[data-aact],[data-role],#acAdd,#addRole,#newRole,#exq,#exSearch,[data-rp],[data-rdel],[data-rn],[data-exdel]' },
-    { p: 'money', sel: '#payAmt,#payWay,#psAmt,#psWay,#psNote,#homePay,#moneyPay,#evRegGo,#evRegSel,[data-unreg],#evFinNav' },
+    { p: 'money', sel: '#payAmt,#payWay,#psAmt,#psWay,#psNote,#homePay,#moneyPay,#evRegGo,#evRegSel,[data-unreg],#evFinNav,.finpay' },
     { p: 'del', sel: '[data-del]' },
     { p: 'edit', sel: '[data-edit],[data-add],#absGo,#ofAdd,#attSave,#pfSave,#bcAdd,#bgGo,#psUp,#yRun,#yRunAll,#yAll,#yNone,#gapply,#gfile,#fzGo,#shSync,#gadd,#gpvSave,#gundo,#stAdd' },
     { p: 'export', sel: '#rpEx,#gexp,#fzCsv,#bkNow' },
