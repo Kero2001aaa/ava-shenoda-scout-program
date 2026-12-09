@@ -1488,7 +1488,8 @@ function mapNum(v) {
 async function mapGraph(env) {
   const doc = await docLoad(env);
   const kv = doc && doc.kv && typeof doc.kv === "object" ? doc.kv : {};
-  const mem = Array.isArray(doc && doc.members) ? doc.members : [];
+  // خريطة العلاقات بتعد النشطين بس — المحذوف بيظهر في الأرشيف.
+  const mem = (Array.isArray(doc && doc.members) ? doc.members : []).filter((m) => memberStatusOf(m) !== "محذوف");
   const sibN = mem.filter((m) => {
     const v = String((m && m.sib) || "").trim().toLowerCase();
     return v && v !== "no" && v !== "0" && v !== "false";
