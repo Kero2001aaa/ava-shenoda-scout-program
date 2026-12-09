@@ -4791,7 +4791,7 @@ var index_default = {
         const raw = await env.SCOUT_KV.get("backups");
         const list = raw ? JSON.parse(raw) : [];
         const snap = {};
-        const keysB = ["ledger", "subs", "logins", "freezes", "acts", "camp", "seq", "store", "cash", "events", DOC_KEY];
+        const keysB = ["ledger", "subs", "logins", "freezes", "acts", "camp", "seq", "store", "cash", "events", "audit_log", DOC_KEY];
         try {
           const docB = await docLoad(env);
           Object.keys(docB.kv || {}).forEach((kk) => { if (keysB.indexOf(kk) < 0 && !mirSkip(kk)) keysB.push(kk); });
