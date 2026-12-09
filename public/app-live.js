@@ -2056,12 +2056,40 @@
         const late = d.flagged || [];
         const box = document.createElement('div');
         box.id = 'absCard';
-        box.innerHTML = C('غياب طويل', (late.length ? late.slice(0, 15).map((x) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(x.name) + '<span class="hint" style="display:block">' + esc(x.sector) + '</span></span><b>' + n(x.run) + ' اجتماع متتالي</b></div>').join('') :
-          '<div class="hint">مفيش حد عدّى الحد (' + n(th) + ' اجتماعات متتالية) على أساس الحضور المسجل</div>') +
-          '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="absTh" type="number" value="' + n(th) + '" style="flex:1"><button class="btn sm" id="absGo">حفظ الحد</button></div>', n(late.length) + ' تنبيه');
+        const lateTotal = Number(d.flagged_total != null ? d.flagged_total : late.length);
+        const rowAbs = (x) => '<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(x.name) + '<span class="hint" style="display:block">' + esc(x.sector) + '</span></span><b>' + n(x.run) + ' اجتماع متتالي</b></div>';
+        box.innerHTML = C('غياب طويل',
+          '<div id="absList">' + (late.length ? late.map(rowAbs).join('') : '<div class="hint" id="absNone">مفيش حد عدّى الحد (' + n(th) + ' اجتماعات متتالية) على أساس الحضور المسجل</div>') + '</div>' +
+          '<div id="absMore"></div>' +
+          '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="absTh" type="number" value="' + n(th) + '" style="flex:1"><button class="btn sm" id="absGo">حفظ الحد</button></div>',
+          n(lateTotal) + ' تنبيه');
         const prevBox = document.getElementById('absCard'); if (prevBox) prevBox.remove();
         const st = root.querySelector('.stats');
-        if (st && st.parentNode) st.parentNode.insertBefore(box, st.nextSibling);
+        if (st && st.parentNode) st.parentNode.insertBefore(box, st.nextSibling); else root.appendChild(box);
+        // E5: العدد الحقيقي فوق، والأسماء بتتحمّل بصفحات. الحالة بتتقري من اللي معروض فعلاً مش من متغير قديم.
+        const drawMore = function () {
+          const host = document.getElementById('absMore');
+          const list = document.getElementById('absList');
+          if (!host || !list) return;
+          const shown = list.querySelectorAll('.row.between').length;
+          const rest = lateTotal - shown;
+          host.innerHTML = rest > 0 ? '<button class="btn ghost sm" id="absMoreBtn" style="margin-top:8px">اعرض ' + n(Math.min(15, rest)) + ' كمان (فاضل ' + n(rest) + ')</button>' : '';
+          const b2 = document.getElementById('absMoreBtn');
+          if (!b2) return;
+          b2.onclick = async function () {
+            b2.disabled = true;
+            const shownNow = list.querySelectorAll('.row.between').length;
+            const nx = await fetch('/api/att/chain?offset=' + shownNow + '&limit=15', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+            const rows = (nx && nx.flagged) || [];
+            if (rows.length) {
+              const none = document.getElementById('absNone');
+              if (none) none.remove();
+              list.insertAdjacentHTML('beforeend', rows.map(rowAbs).join(''));
+            }
+            drawMore();
+          };
+        };
+        drawMore();
         const g = document.getElementById('absGo');
         if (g) g.onclick = async function () {
           const v = Number(document.getElementById('absTh').value || 0);

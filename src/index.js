@@ -2745,12 +2745,17 @@ async function docRoute(p, req, env, sess, u) {
       for (const d of datesC) { if (pb[d]) break; run++; }
       if (run > 0) streaks.push({ key: m.k, run, last: datesC[0] || "" });
     });
-    const flagged = streaks.filter((x) => x.run >= limit && (!sc || String(x.key || "").split("|")[0] === sc)).slice(0, 40).map((x) => {
+    // E5: العدد الحقيقي بالكامل، والاسم بصفحات — مفيش سقف صامت على 40.
+    const allFlagged = streaks.filter((x) => x.run >= limit && (!sc || String(x.key || "").split("|")[0] === sc)).map((x) => {
       const mF = doc.members.find((y) => y.k === x.key) || {};
       return { member_id: mF.id || 0, key: x.key, run: x.run, last: x.last, name: mF.name || "", sector: mF.sector || "",
         roster_no: mF.roster_no || 0, contacted: contacts[mF.id] || "" };
     });
-    return json({ limit, meetings: datesC.slice(0, 12), flagged, streaks: streaks.length, attendance_rows: attC.length, src: "kv-doc" });
+    const fOff = Math.max(parseInt(u.searchParams.get("offset") || "0", 10) || 0, 0);
+    const fLim = Math.min(Math.max(parseInt(u.searchParams.get("limit") || "40", 10) || 40, 1), 200);
+    const flagged = allFlagged.slice(fOff, fOff + fLim);
+    return json({ limit, meetings: datesC.slice(0, 12), flagged, flagged_total: allFlagged.length, offset: fOff, page_size: fLim,
+      streaks: streaks.length, attendance_rows: attC.length, src: "kv-doc" });
   }
   if (p === "/api/structure") {
     const doc = await docLoad(env);
