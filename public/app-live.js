@@ -1847,6 +1847,26 @@
           (free.length ? '<div class="row" style="gap:8px;margin-top:8px"><select class="in" id="evRegSel" style="flex:1">' + free.map((m) => '<option value="' + esc2(m.k) + '">' + esc2(m.name) + ' — ' + esc2(m.s) + '</option>').join('') + '</select><button class="btn sm" id="evRegGo">تسجيل</button></div>' : '<div class="hint" style="margin-top:8px">كل الأفراد المسجلين في الفعالية خلاص.</div>') +
           '<div class="hint" style="margin-top:6px">التسجيل بيحط الفرد في قايمة الفعالية وبيحسبه في المتوقع. مش بيدفع فلوس لوحده.</div></div>';
         body.appendChild(box);
+        body.querySelectorAll('[data-cp]').forEach(function (rb) {
+          if (!rb.dataset.cp || rb.dataset.uwrap) return;
+          rb.dataset.uwrap = '1';
+          const key = rb.dataset.cp;
+          const host = document.createElement('div');
+          host.style.cssText = 'display:flex;gap:8px;align-items:center;width:100%';
+          rb.parentNode.insertBefore(host, rb);
+          host.appendChild(rb);
+          rb.style.flex = '1';
+          const ub = document.createElement('button');
+          ub.className = 'btn ghost sm';
+          ub.setAttribute('data-unreg', key);
+          ub.textContent = 'شيل';
+          ub.onclick = async (ev2) => {
+            ev2.stopPropagation();
+            const r = await post('/api/events', { op: 'unregister', id: ev.id, key });
+            if (r.ok) { if (r.events) EV.list = r.events; toast('اتشال من الفعالية', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
+          };
+          host.appendChild(ub);
+        });
         const go = box.querySelector('#evRegGo');
         if (go) go.onclick = async () => {
           const sel = box.querySelector('#evRegSel');
@@ -5344,7 +5364,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 (function () {
   var GATED = [
     { p: 'accounts', sel: '#acctCard,#approveHost,[data-approve],[data-reject],[data-ok],[data-no],[data-pd],[data-vf],[data-acdel],[data-apass],[data-aact],[data-role],#acAdd,#addRole,#newRole,#exq,#exSearch,[data-rp],[data-rdel],[data-rn],[data-exdel]' },
-    { p: 'money', sel: '#payAmt,#payWay,#psAmt,#psWay,#psNote,#homePay,#moneyPay' },
+    { p: 'money', sel: '#payAmt,#payWay,#psAmt,#psWay,#psNote,#homePay,#moneyPay,#evRegGo,#evRegSel,[data-unreg],#evFinNav' },
     { p: 'del', sel: '[data-del]' },
     { p: 'edit', sel: '[data-edit],[data-add],#absGo,#ofAdd,#attSave,#pfSave,#bcAdd,#bgGo,#psUp,#yRun,#yRunAll,#yAll,#yNone,#gapply,#gfile,#fzGo,#shSync,#gadd,#gpvSave,#gundo,#stAdd' },
     { p: 'export', sel: '#rpEx,#gexp,#fzCsv,#bkNow' },
