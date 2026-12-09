@@ -2710,7 +2710,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           const one = g.length <= 40 ? '<div class="chips" style="margin-top:6px">' + g.map(function (f) { return '<button class="chip" data-fone="' + f.id + '">فك: ' + esc(f.label) + '</button>'; }).join('') + '</div>' : '';
           return '<div class="v3"><div class="mhead"><b>' + esc(g[0].filter || g[0].label) + '</b><span class="chip request">' + n(g.length) + ' فرد</span></div>' +
             '<div class="mrow-s">' + esc(g[0].who) + ' · ' + esc(when(g[0].ts)) + (g[0].note ? ' · ' + esc(g[0].note) : '') + '</div>' +
-            '<div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" data-funb="' + esc(b) + '">فك الدفعة (رجوع)</button></div>' +
+            '<div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" data-funb="' + esc(b) + '">فك التجميد</button></div>' +
             '<div class="hint" style="margin-top:6px">' + names + '</div>' + one + '</div>';
         }).join('')
       : '<div class="empty">مفيش حد متجمّد</div>';
@@ -2737,25 +2737,25 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         <div class="hint" style="margin-top:8px">الفلاتر بتتجمّع على بعض — كل ما تضيف فلتر العدد بيقل.</div>`, 'الفلتر الأول') +
       '<div class="hero"><div class="hint">المحدد دلوقتي</div><div class="big">' + n(list.length) + ' <span class="cur">فرد</span></div>' +
         '<div class="row between" style="margin-top:8px"><span>' + esc(desc()) + '</span></div></div>' +
-      '<div class="card"><button class="btn wide" id="fzGo" ' + (list.length ? '' : 'disabled') + '>ثبّت المحدد (' + n(list.length) + ')</button>' +
+      '<div class="card"><button class="btn wide" id="fzGo" ' + (list.length ? '' : 'disabled') + '>جمّد المحدد (' + n(list.length) + ')</button>' +
         '<button class="btn ghost wide" id="fzCsv" style="margin-top:8px" ' + (list.length ? '' : 'disabled') + '>نزّل القائمة CSV</button>' +
-        '<div class="hint" style="margin-top:8px">التثبيت بيمسك الشريحة دي بس — باقي البرنامج بيفضل شغال عادي. أي دفعة أو تعديل على واحد متجمّد بيترفض لحد ما تفك التجميد.</div></div>' +
+        '<div class="hint" style="margin-top:8px">التجميد بيمسك الشريحة دي بس — باقي البرنامج بيفضل شغال عادي. أي دفعة أو تعديل على واحد متجمّد بيترفض لحد ما تفك التجميد.</div></div>' +
       C('معاينة', prevHtml, list.length ? n(list.length) + ' فرد' : '') +
       C('المتجمّد دلوقتي', batchHtml, n(fz.length) + ' متجمّد') +
       C('تجميد حاجات مش أفراد', '<div class="chips">' + kinds.map(function (k) { return '<button class="chip" data-fkind="' + k[0] + '">' + k[1] + '</button>'; }).join('') + '</div>' +
         '<div class="hint" style="margin-top:8px">دوس على النوع، وبعدها اختار الحاجة من القايمة اللي هتظهر.</div><div id="fzOther" style="margin-top:8px"></div>' + otherHtml, 'اختياري') +
-      '<div class="card"><div class="hint">كل تثبيت بيتسجل باسم صاحبه ووقته والفلاتر اللي اتحددت بيها، وفكه بيرجّع الشريحة زي ما كانت.</div></div>';
+      '<div class="card"><div class="hint">كل تجميد بيتسجل باسم صاحبه ووقته والفلاتر اللي اتحددت بيها، وفكه بيرجّع الشريحة زي ما كانت.</div></div>';
 
     document.querySelectorAll('[data-fk]').forEach((b) => (b.onclick = () => { F[b.dataset.fk] = b.dataset.fv; F.q = (document.getElementById('fq') || {}).value || F.q; draw(root); }));
     const q = document.getElementById('fq');
-    if (q) q.oninput = () => { F.q = q.value; const l = pick(); const go = document.getElementById('fzGo'); if (go) { go.textContent = 'ثبّت المحدد (' + n(l.length) + ')'; go.disabled = !l.length; } };
+    if (q) q.oninput = () => { F.q = q.value; const l = pick(); const go = document.getElementById('fzGo'); if (go) { go.textContent = 'جمّد المحدد (' + n(l.length) + ')'; go.disabled = !l.length; } };
 
     document.getElementById('fzGo').onclick = async function () {
       const l = pick();
       if (!l.length) return;
       const r = await post('/api/freeze', { op: 'bulk', kind: 'person', filter: desc(), note: '', who: who(), targets: l.map((m) => ({ target: m.k, label: m.name + ' — ' + m.s })) }).catch(() => null);
       if (!r || !r.ok) { toast((r && r.error) || 'مش قادر', 'bad'); return; }
-      toast('اتثبّت ' + n(r.added) + ' فرد', 'ok');
+      toast(r.added ? ('اتجمّد ' + n(r.added) + ' فرد') : 'متجمّدين أصلاً', r.added ? 'ok' : '');
       await load(); draw(root);
     };
     document.getElementById('fzCsv').onclick = function () {
