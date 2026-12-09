@@ -507,7 +507,7 @@
     $$('[data-pg]').forEach((b) => (b.onclick = () => { PS.group = b.dataset.pg; S.pass(root); }));
     $$('[data-psel]').forEach((b) => (b.onclick = () => { PS.key = b.dataset.psel; PS.msg = ''; S.pass(root); const el = $('#pfM'); if (el) el.focus(); }));
     $$('[data-pdel]').forEach((b) => (b.onclick = async () => {
-      if (!confirm('أحذف التسجيل ده؟')) return;
+      if (!confirm('أحذف التسجيل ده؟ حالة الفرد هتفضل «مجتاز» — الحذف بيشيل السطر من سجل الاجتياز بس، مش بيلغي الاجتياز.')) return;
       const d = await pPost({ op: 'del', id: Number(b.dataset.pdel) });
       PS.msg = d && d.ok ? 'اتحذف' : (d && d.error) || 'مش اتحذف'; PS.msgKind = d && d.ok ? 'ok' : 'err';
       await passLoad(); S.pass(root);
