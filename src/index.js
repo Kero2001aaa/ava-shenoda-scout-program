@@ -1879,7 +1879,8 @@ function docRowOut(m, doc) {
 }
 function docMemberOut(m, doc) {
   return { id: m.id, sector: m.sector, roster_no: m.roster_no, sheet_row: m.sheet_row, name: m.name, stage: m.stage,
-    phone1: m.phone1, notes: m.notes || "", p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: docReq(m), camp_req: docCampCharge(m), left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid };
+    phone1: m.phone1, notes: m.notes || "", p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: docReq(m), camp_req: docCampCharge(m), left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid,
+    overpaid: docReq(m) > 0 ? Math.max(0, Number((docPaid(m, doc) - docReq(m)).toFixed(2))) : 0 };
 }
 // أسرة الفرد: الإخوات المسجلين بنفس اسم الأخ أو بنفس المفتاح المربوط.
 function famList(m, doc) {
@@ -2820,7 +2821,13 @@ async function docRoute(p, req, env, sess, u) {
     const m = doc.members.find((x) => x.id === id);
     if (!m) return bad("العضو مش موجود", 404);
 
-    if (sc && m.sector !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);    const slot = !(m.p1 > 0) ? 1 : !(m.p2 > 0) ? 2 : !(m.p3 > 0) ? 3 : 0;
+    if (sc && m.sector !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);
+    // D5: أي مبلغ أكبر من الباقي بيتوقف ويطلب تأكيد + سبب مكتوب، والسبب بيتحفظ مع الدفعة وفي السجل.
+    const leftP = Number(docLeft(m, doc) || 0);
+    const overP = String(b.over_reason || "").trim().slice(0, 200);
+    const isOver = amount > leftP + 0.001;
+    if (isOver && !overP) return json({ error: "المبلغ أكبر من الباقي (" + leftP + " ج.م) — محتاج تأكيد وسبب مكتوب", need_over_reason: true, left: leftP, over: Number((amount - leftP).toFixed(2)), code: 409 }, 409);
+    const slot = !(m.p1 > 0) ? 1 : !(m.p2 > 0) ? 2 : !(m.p3 > 0) ? 3 : 0;
     if (!slot) return bad("التلاتة أقساط مليانين — محتاج مبلغ زيادة");
     const now = (/* @__PURE__ */ new Date());
     const dateStr = String(now.getDate()).padStart(2, "0") + "/" + String(now.getMonth() + 1).padStart(2, "0") + "/" + now.getFullYear();
@@ -2831,7 +2838,10 @@ async function docRoute(p, req, env, sess, u) {
     docLog(doc, { at: now.toISOString(), actor: String(sess.name || "أدمن"), kind: "payment", memberId: id, member: m.name,
       field: "p" + slot, before: 0, after: amount, receipt, way, note: "دفعة مسجلة من التطبيق" });
     const pay = { id: ++doc.seq, key: m.k, memberId: id, name: m.name, sector: m.sector, amount, way,
-      actor: String(sess.name || "أدمن"), ts: now.toISOString(), receipt, voided: false };
+      actor: String(sess.name || "أدمن"), ts: now.toISOString(), receipt, voided: false,
+      over_reason: isOver ? overP : "", over_amount: isOver ? Number((amount - leftP).toFixed(2)) : 0 };
+    if (isOver) docLog(doc, { at: now.toISOString(), actor: String(sess.name || "أدمن"), kind: "overpay", memberId: id, member: m.name,
+      field: "دفعة أكبر من الباقي", before: leftP, after: amount, receipt, note: "سبب الزيادة: " + overP });
     doc.payments.push(pay);
     await docSave(env, doc);
     return json({ ok: true, member: docMemberOut(m, doc), receipt, slot, memberId: id, src: "kv-doc" });
@@ -4461,6 +4471,12 @@ var index_default = {
               } catch (e) {}
               return json({ ok: true, receipt: receiptC, camp: actA.id, memberId: mP.id, member: docMemberOut(mP, docP), cash: cashC, src: "kv-doc" });
             }
+            // D5: مفيش دفع زيادة من غير تأكيد وسبب مكتوب. الباقي بيتحسب من نفس مصدر المطلوب.
+            const leftP = Number(docLeft(mP, docP) || 0);
+            const overP = Number(b.over_reason || "").trim().slice(0, 200);
+            if (amount > leftP + 0.001) {
+              if (!overP) return json({ error: "المبلغ أكبر من الباقي (" + leftP + " ج.م) — محتاج تأكيد وسبب مكتوب", need_over_reason: true, left: leftP, over: Number((amount - leftP).toFixed(2)), code: 409 }, 409);
+            }
             const slotP = !(mP.p1 > 0) ? 1 : !(mP.p2 > 0) ? 2 : !(mP.p3 > 0) ? 3 : 0;
             if (!slotP) return bad("\u0627\u0644\u062A\u0644\u0627\u062A\u0629 \u0623\u0642\u0633\u0627\u0637 \u0645\u0644\u064A\u0627\u0646\u064A\u0646 \u2014 \u0645\u062D\u062A\u0627\u062C \u0645\u0628\u0644\u063A \u0632\u064A\u0627\u062F\u0629");
             const nowP = /* @__PURE__ */ new Date();
@@ -4470,7 +4486,9 @@ var index_default = {
             mP["p" + slotP + "d"] = dateP;
             const receiptP = "R" + String(++docP.seq);
             docLog(docP, { at: nowP.toISOString(), actor: actor, kind: "payment", memberId: mP.id, member: mP.name, field: "p" + slotP, before: 0, after: amount, receipt: receiptP, way: way, note: "\u062F\u0641\u0639\u0629 \u0645\u0633\u062C\u0644\u0629 \u0645\u0646 \u0627\u0644\u062A\u0637\u0628\u064A\u0642" });
-            docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowP.toISOString(), receipt: receiptP, voided: false });
+            docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowP.toISOString(), receipt: receiptP, voided: false,
+              over_reason: amount > leftP + 0.001 ? overP : "", over_amount: amount > leftP + 0.001 ? Number((amount - leftP).toFixed(2)) : 0 });
+            if (amount > leftP + 0.001) docLog(docP, { at: nowP.toISOString(), actor: actor, kind: "overpay", memberId: mP.id, member: mP.name, field: "دفعة أكبر من الباقي", before: leftP, after: amount, receipt: receiptP, note: "سبب الزيادة: " + overP });
             await docSave(env, docP);
             let cashAdded = 0;
             try {
