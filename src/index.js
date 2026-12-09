@@ -679,14 +679,19 @@ var scopeSectorOf = /* @__PURE__ */ __name((sess) => {
 var lv = /* @__PURE__ */ __name((sess, act) => {
   if (!sess) return "none";
   if (sess.kind === "master") return "edit";
-  return (sess.perms || {})[act] || "none";
+  const pv = (sess.perms || {})[act];
+  if (pv) return pv;
+  // الملاحظات: لو الدور مش محدد لها صلاحية صريحة، تاخد نفس مستوى «edit» بتاعه — يعني
+  // مفيش تغيير في السلوك لحد ما حد يظبطها بنفسه من المصفوفة.
+  if (act === "notes") return (sess.perms || {}).edit || "none";
+  return "none";
 }, "lv");
 // وضع المستخدم الواحد: التطبيق لكرو لوحده، فكل حساب داخل بيشوف ويعمل كل حاجة.
 // ده مقصود ومش بيحذف شاشات؛ لو رجع متعدد المستخدمين يرجع السطر القديم:
 // lv(sess, act) === "view" || lv(sess, act) === "edit"
 // الصلاحيات بتتفرض على السيرفر: none ممنوع، view قراءة، edit تعديل كامل.
 // جلسة الزائر (قراءة عامة) بتفضل بتقرا زي ما هي بالظبط، ومبتكتبش.
-var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts"];
+var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes"];
 var canSee = /* @__PURE__ */ __name((sess, act) => {
   if (!sess) return false;
   // الزائر بياخد صلاحياته من perms بتاعته بالظبط، مش "أي حاجة": التليفونات والرقم القومي
@@ -711,6 +716,7 @@ var maskMember = /* @__PURE__ */ __name((sess, o) => {
   const c = Object.assign({}, o);
   if (c.ph == null && c.phone1 != null) c.ph = c.phone1;
   if (!canSee(sess, "nid")) { delete c.phone1; delete c.phone2; delete c.phone3; delete c.nid; delete c.ph; }
+  if (!canSee(sess, "notes")) { delete c.notes; delete c.nt; }
   if (!canSee(sess, "health")) { delete c.health; delete c.h; }
   if (!canSee(sess, "paid")) { delete c.paid; delete c.req; delete c.left_amt; delete c.sheet_paid; delete c.pd; delete c.lf; delete c.rq; }
   return c;
@@ -1183,7 +1189,7 @@ var MEMBER_FIELDS = {
   phone1: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
   phone2: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
   phone3: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
-  notes: { max: 200 },
+  notes: { max: 200, perm: "notes" },
   sib_name: { max: 60 },
   has_sib: { max: 10 },
   req: { perm: "paid", check: /* @__PURE__ */ __name((v) => Number(v) >= 0 ? "" : "\u0627\u0644\u0645\u0628\u0644\u063A \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0635\u0641\u0631 \u0623\u0648 \u0623\u0643\u062A\u0631", "check") },
@@ -1873,7 +1879,7 @@ function docRowOut(m, doc) {
 }
 function docMemberOut(m, doc) {
   return { id: m.id, sector: m.sector, roster_no: m.roster_no, sheet_row: m.sheet_row, name: m.name, stage: m.stage,
-    phone1: m.phone1, p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: docReq(m), camp_req: docCampCharge(m), left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid };
+    phone1: m.phone1, notes: m.notes || "", p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: docReq(m), camp_req: docCampCharge(m), left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid };
 }
 // أسرة الفرد: الإخوات المسجلين بنفس اسم الأخ أو بنفس المفتاح المربوط.
 function famList(m, doc) {
@@ -5259,7 +5265,17 @@ var index_default = {
       if (p === "/api/settings") {
         const raw = await env.SCOUT_KV.get("settings");
         let st = raw ? JSON.parse(raw) : { subPrice: 0, subLog: [] };
-        if (req.method === "GET") return json({ settings: st });
+        if (req.method === "GET") {
+          // الملاحظات: بتتعرض في المصفوفة بقيمة صريحة دايمًا — لو الدور مش محددها،
+          // بتظهر بمستوى «edit» بتاعه (نفس اللي السيرفر بيفرضه)، من غير ما تتكتب في التخزين.
+          const stOut = JSON.parse(JSON.stringify(st));
+          stOut.roles = (stOut.roles || []).map((r) => {
+            const pm = Object.assign({}, r.perms || {});
+            if (!pm.notes) pm.notes = pm.edit || "none";
+            return Object.assign({}, r, { perms: pm });
+          });
+          return json({ settings: stOut });
+        }
         const b = await req.json().catch(() => ({}));
         const _oldSt = JSON.parse(JSON.stringify(st));
         if (b.op === "subPrice") {
