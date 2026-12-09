@@ -781,3 +781,38 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 })();
+
+/* ===== C21: مالية الفعاليات — شاشة #/events_fin ===== */
+(function () {
+  const S = (window.SCREENS = window.SCREENS || {});
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const nm = (v) => Number(v || 0).toLocaleString('en-US');
+  const card = function (title, sub, body, id) {
+    return '<div class="card"' + (id ? ' id="' + id + '"' : '') + '><div class="sec-h"><span class="sec-n">' + esc(title) + '</span>' +
+      (sub ? '<span class="sec-c">' + esc(sub) + '</span>' : '') + '</div>' + (body || '') + '</div>';
+  };
+  S.events_fin = function (root) {
+    root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>';
+    Promise.all([
+      fetch('/api/campfin', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; }),
+      fetch('/api/events', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; })
+    ]).then(function (res) {
+      const fin = res[0] || {};
+      const evs = ((res[1] || {}).events) || [];
+      if (!fin.camps) { root.innerHTML = card('مالية الفعاليات', 'نفس مصدر شاشة الفعاليات', '<div class="empty">مش قادر أقرأ الأرقام دلوقتي</div>', 'eventsFinCard'); return; }
+      const spend = {};
+      evs.forEach(function (e) { spend[e.name] = (e.expenses || []).reduce(function (a, x) { return a + Number(x.amount || 0); }, 0); });
+      const rows = fin.camps.map(function (c) {
+        const sp = spend[c.name] || 0;
+        return '<div class="v3"><div class="mhead"><b>' + esc(c.name) + '</b><span class="chip">' + nm(c.price) + ' للفرد</span></div>' +
+          '<div class="mrow-s">مسجّل ' + nm(c.regs) + ' · متوقع ' + nm(c.expected) + ' · محصّل ' + nm(c.paid) + ' · باقي ' + nm(c.left) + '</div>' +
+          '<div class="mrow-s">مصروف ' + nm(sp) + ' · صافي ' + nm(Number(c.paid || 0) - sp) + '</div></div>';
+      }).join('');
+      const t = fin.totals || {};
+      root.innerHTML = card('مالية الفعاليات', 'كل فعالية وأرقامها — نفس مصدر شاشة الفعاليات',
+        (rows || '<div class="empty">مفيش فعاليات</div>') +
+        '<div class="hint" style="margin-top:8px">الإجمالي: مسجّل ' + nm(t.regs) + ' · متوقع ' + nm(t.expected) + ' · محصّل ' + nm(t.paid) + ' · باقي ' + nm(t.left) + '</div>' +
+        '<div class="hint">دفعات عامة مش مربوطة بفعالية: ' + nm((fin.general_payments || {}).total) + '</div>', 'eventsFinCard');
+    });
+  };
+})();
