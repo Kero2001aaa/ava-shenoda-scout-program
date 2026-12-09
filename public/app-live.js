@@ -3992,16 +3992,19 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     const pos = pairs(posSh);
     const rls = pairs(roleSh);
     if (!pos.length) { ST.msg = 'مفيش مناصب في ورقة الهيكل'; draw(root); return; }
+    // الهيكل في مستند المتطلبات منصب واحد لكل سطر: اسم المنصب + الإدارة + المسمى + تحت منصب + الفرد الشايله.
+    // فالمستورد بيكتب في نفس مخزن المناصب اللي شاشة الهيكل بتقرا منه، مش في مخزن تاني.
+    const data = await fetch('/api/data', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({ rows: [] }));
+    const byName = {};
+    ((data && data.rows) || []).forEach((m) => { byName[norm(m.name)] = m; });
+    const keyOfName = (nm) => { const m = byName[norm(nm)]; return m ? String(m.k || '') : ''; };
     const titles = pos.map((x, i) => ({ id: 't' + (i + 1), name: x.head, rank: i + 1 }));
     const positions = [];
     pos.forEach((x, i) => {
       const id = 'n' + (i + 1);
-      positions.push({ id, parent: i === 0 ? null : 'n1', title: 't' + (i + 1), person: x.names[0] || '' });
-      x.names.slice(1).forEach((nm, j) => positions.push({ id: id + '_' + (j + 2), parent: id, title: 't' + (i + 1), person: nm }));
+      positions.push({ id, label: x.head, title: '', dept: '', parent_id: i === 0 ? null : 'n1', member_key: keyOfName(x.names[0] || '') });
+      x.names.slice(1).forEach((nm, j) => positions.push({ id: id + '_' + (j + 2), label: x.head, title: '', dept: '', parent_id: id, member_key: keyOfName(nm) }));
     });
-    const data = await fetch('/api/data', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({ rows: [] }));
-    const byName = {};
-    ((data && data.rows) || []).forEach((m) => { byName[norm(m.name)] = m; });
     const roleAssignments = [];
     let unmatched = [];
     rls.forEach((g) => g.names.forEach((nm) => {
