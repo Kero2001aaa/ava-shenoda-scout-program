@@ -4366,6 +4366,32 @@ var index_default = {
           return json(res2);
         }
         if (b.void) {
+          const docV = await docLoad(env);
+          const pV = (docV.payments || []).find(function (x) { return String(x.receipt) === String(b.void); });
+          if (pV) {
+            if (!isAdminMoney(sess)) return json({ error: "ممنوع" }, 403);
+            if (pV.voided) return json({ ok: true, already: true, receipt: pV.receipt, src: "kv-doc" });
+            const tsV = new Date().toISOString();
+            pV.voided = true; pV.voidedBy = actor; pV.voidedAt = tsV;
+            let reversed = 0;
+            try {
+              const rawV = await env.SCOUT_KV.get("cash");
+              const booksV = rawV ? JSON.parse(rawV) : [];
+              let doneV = false;
+              (booksV || []).forEach(function (bk3) {
+                if (doneV) return;
+                const e3 = (bk3.entries || []).find(function (e) { return String(e.receipt || "") === String(pV.receipt) && e.dir === "in"; });
+                if (!e3) return;
+                bk3.entries.push({ id: Date.now(), dir: "out", amount: Number(e3.amount || 0), note: "عكس دفعة " + pV.receipt, who: actor, ts: tsV, receipt: pV.receipt, memberId: pV.memberId, reversal: true });
+                reversed = Number(e3.amount || 0); doneV = true;
+              });
+              if (reversed) await env.SCOUT_KV.put("cash", JSON.stringify(booksV));
+            } catch (e) {
+            }
+            docLog(docV, { at: tsV, actor: actor, kind: "payvoid", memberId: pV.memberId, member: pV.name, field: "الإيصال", before: pV.receipt, after: "ملغي", receipt: pV.receipt, note: "إلغاء دفعة (الإيصال فاضل ظاهر ملغي)" });
+            await docSave(env, docV);
+            return json({ ok: true, voided: pV.receipt, amount: pV.amount, cash_reversed: reversed, src: "kv-doc" });
+          }
           const res2 = await voidPayment(env, String(b.void), actor);
           if (res2.error) return bad(res2.error, res2.code || 400);
           await logEdit(env, { who: actor, what: "\u0625\u0644\u063A\u0627\u0621 \u062F\u0641\u0639\u0629", target: String(b.void), field: "\u0627\u0644\u0625\u064A\u0635\u0627\u0644", before: String(b.void), after: res2.already ? "\u0645\u0644\u063A\u064A\u0629 \u0623\u0635\u0644\u0627\u064B" : "\u0645\u0644\u063A\u064A\u0629 + \u0639\u0643\u0633 \u0641\u064A \u0627\u0644\u062E\u0632\u0646\u0629" });
