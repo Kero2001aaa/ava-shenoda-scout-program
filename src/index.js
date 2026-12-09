@@ -1130,6 +1130,16 @@ var stageKnown = /* @__PURE__ */ __name((stg) => {
 }, "stageKnown");
 // خطوة ٤: حالة الفرد. الصفوف القديمة اللي جاية من الشيت ملهاش حالة، وبتتعامل نشطة لحد ما تتغير.
 var MEMBER_STATUS = ["نشط", "مجمد", "محذوف"];
+async function freezeHitFor(env, key) {
+  try {
+    const raw = await env.SCOUT_KV.get("freezes");
+    const list = raw ? JSON.parse(raw) : [];
+    const sec = String(key || "").split("|")[0];
+    return list.find((f) => f.kind === "person" && f.target === key || (f.kind === "sector" || f.kind === "sheet") && f.target === sec || f.kind === "global") || null;
+  } catch (e) {
+    return null;
+  }
+}
 var memberStatusOf = /* @__PURE__ */ __name((m) => {
   const s = String((m && m.status) || "").trim();
   return MEMBER_STATUS.indexOf(s) >= 0 ? s : "نشط";
@@ -2125,6 +2135,11 @@ async function docRoute(p, req, env, sess, u) {
     idsE = idsE.map(Number).filter(Boolean);
     if (!idsE.length) return bad("محتاج تحدد فرد واحد على الأقل");
     if (idsE.length > 200) return bad("التعديل الجماعي أقصى ٢٠٠ فرد");
+    for (const idF of idsE) {
+      const mF = doc.members.find((x) => x.id === idF);
+      const fzE = mF ? await freezeHitFor(env, mF.k) : null;
+      if (fzE) return json({ error: "السجل متجمّد (" + String(fzE.label || "") + ") — لازم حد بصلاحية يفك التجميد الأول", code: 403 }, 403);
+    }
 
     if (sc) {
       const outSec = idsE.filter((id) => { const mm0 = doc.members.find((x) => x.id === id); return !mm0 || mm0.sector !== sc; });
@@ -4364,6 +4379,8 @@ var index_default = {
         const book = String(b.book || "").slice(0, 40).trim();
         const sc = scopeSectorOf(sess);
         if (!key || !(amount > 0)) return bad("\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
+        const fzP = await freezeHitFor(env, key);
+        if (fzP) return bad("السجل متجمّد (" + String(fzP.label || "") + ") — لازم حد بصلاحية يفك التجميد الأول", 403);
         try {
           const docP = await docLoad(env);
           const mP = docP.members.find(function (x) { return x.k === key && memberStatusOf(x) !== "\u0645\u062D\u0630\u0648\u0641"; });
