@@ -1,3 +1,4 @@
+import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 // src/index.js
