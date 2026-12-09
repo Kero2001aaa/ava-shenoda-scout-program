@@ -4,12 +4,13 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
 var json = /* @__PURE__ */ __name((o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } }), "json");
 var bad = /* @__PURE__ */ __name((m, s = 400) => json({ error: m }, s), "bad");
 var n2 = /* @__PURE__ */ __name((v) => Number(v || 0).toLocaleString("en-US"), "n2");
+var redactSecrets = /* @__PURE__ */ __name((t) => String(t == null ? "" : t).replace(/"(salt|hash|pass|password|token|secret|pin|cvv)"\s*:\s*"[^"]*"/gi, '"$1":"\u2022\u2022\u2022"'), "redactSecrets");
 var logVal = /* @__PURE__ */ __name((v) => {
   if (v === void 0 || v === null) return "";
   let s = typeof v === "string" ? v : JSON.stringify(v);
   if (s == null) return "";
   // ممنوع يتحفظ أو يتعرض في السجل أي سر: ملح التشفير أو الهاش أو كلمة السر أو توكن
-  s = String(s).replace(/"(salt|hash|pass|password|token|secret|pin|cvv)"\s*:\s*"[^"]*"/gi, '"$1":"•••"');
+  s = redactSecrets(s);
   return s.length <= 200 ? s : ("تغيّر " + s.length + " بايت");
 }, "logVal");
 var logEdit = /* @__PURE__ */ __name(async (env, rec) => {
@@ -19,13 +20,13 @@ var logEdit = /* @__PURE__ */ __name(async (env, rec) => {
     list.push({
       id: Date.now() * 1e3 + Math.floor(Math.random() * 1e3),
       ts: (/* @__PURE__ */ new Date()).toISOString(),
-      who: String(rec.who || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40),
-      what: String(rec.what || "").slice(0, 60),
-      target: String(rec.target || "").slice(0, 120),
-      field: String(rec.field || "").slice(0, 40),
+      who: redactSecrets(String(rec.who || "\u0627\u0644\u0646\u0638\u0627\u0645")).slice(0, 40),
+      what: redactSecrets(String(rec.what || "")).slice(0, 60),
+      target: redactSecrets(String(rec.target || "")).slice(0, 120),
+      field: redactSecrets(String(rec.field || "")).slice(0, 40),
       before: logVal(rec.before),
       after: logVal(rec.after),
-      note: String(rec.note || "").slice(0, 200)
+      note: redactSecrets(String(rec.note || "")).slice(0, 200)
     });
     while (list.length > 4e3) list.shift();
     await env.SCOUT_KV.put("audit_log", JSON.stringify(list));
@@ -38,11 +39,11 @@ var loginLog = /* @__PURE__ */ __name(async (env, rec) => {
     const list = raw ? JSON.parse(raw) : [];
     list.push({
       ts: (/* @__PURE__ */ new Date()).toISOString(),
-      who: String(rec.who || "").slice(0, 60),
-      user: String(rec.user || "").slice(0, 60),
+      who: redactSecrets(String(rec.who || "")).slice(0, 60),
+      user: redactSecrets(String(rec.user || "")).slice(0, 60),
       result: String(rec.result || "").slice(0, 20),
       ip: String(rec.ip || "").slice(0, 60),
-      dev: String(rec.dev || "").slice(0, 60)
+      dev: redactSecrets(String(rec.dev || "")).slice(0, 60)
     });
     while (list.length > 2e3) list.shift();
     await env.SCOUT_KV.put("logins", JSON.stringify(list));
