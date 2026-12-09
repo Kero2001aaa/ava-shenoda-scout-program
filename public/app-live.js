@@ -320,13 +320,11 @@
         return `<button class="v3" data-sh="${esc2(s.sector)}"><div class="mhead"><b>${esc2(s.sector)}</b><span class="chip paid">مقروء</span></div><div class="mrow-s">${n(s.n)} فرد · ${n(s.paid_n)} دفعوا · مدفوع ${n(s.paid)} جنيه</div><div class="bar" style="margin-top:6px"><i style="width:${p}%;background:#16237C"></i></div></button>`;
       }).join(''), 'مصدر الداتا')}
       ${C('الأعمدة اللي البرنامج قاريها', `<div class="chips">${COLS.map((c) => `<span class="chip read">${esc2(c)}</span>`).join('')}</div>`, ar(COLS.length) + ' عمود')}
-      <div class="card"><button class="btn wide" id="shSync">زامن مع الشيتات دلوقتي</button><button class="btn ghost wide" id="shOpen" style="margin-top:8px">افتح شيت قطاع</button><div class="hint" style="margin-top:8px">البرنامج بيقرا من نسخ الشيتات — الأصل مش بيتلمس، والكتابة في البرنامج مش بترجع للشيت</div></div>`;
+      <div class="card"><button class="btn wide" id="shSync" disabled aria-disabled="true" style="opacity:.5;cursor:not-allowed">زامن مع الشيتات دلوقتي</button><div class="hint" style="margin-top:6px">المزامنة محتاجة موافقة جوجل للكتابة على الشيتات — الزرار متوقف لحد ما الموافقة تبقى موجودة.</div><button class="btn ghost wide" id="shOpen" disabled aria-disabled="true" style="margin-top:10px;opacity:.5;cursor:not-allowed">افتح شيت قطاع</button><div class="hint" style="margin-top:6px">مفيش شيت قطاع مربوط بالبرنامج — لما يتربط، الزرار ده يفتح الشيت الأصلي للقطاع.</div><div class="hint" style="margin-top:10px">البرنامج بيقرا من نسخ الشيتات — الأصل مش بيتلمس، والكتابة في البرنامج مش بترجع للشيت</div></div>`;
     $$('[data-sh]').forEach((b) => (b.onclick = () => modal(b.dataset.sh, 'شيت ' + b.dataset.sh, (() => {
       const s = (R.sectors || []).find((x) => x.sector === b.dataset.sh) || {};
       return row('عدد الأفراد', n(s.n)) + row('دفعوا', n(s.paid_n)) + row('المدفوع', n(s.paid) + ' جنيه') + row('المطلوب', n(s.req) + ' جنيه') + row('المصدر', 'نسخة الشيت (قراءة)');
     })(), [{ label: 'تمام', cls: 'btn' }])));
-    $('#shSync').onclick = () => toast('المزامنة بتقرا الشيتات من جديد — محتاجة موافقة جوجل للكتابة', 'ok');
-    $('#shOpen').onclick = () => toast('اختار القطاع من القايمة', 'ok');
   };
   const ar = (x) => String(x);
 })();
