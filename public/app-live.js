@@ -1835,6 +1835,27 @@
         const r = await post('/api/events', { op: 'remove', id: ev.id, list: p2[0], index: Number(p2[1]) });
         if (r.ok) { EV.list = r.events; re(); }
       }));
+      // C20 — تسجيل فرد في الفعالية: زرار حقيقي، مش شكلي
+      (function regCard() {
+        const body = root.querySelector('#evBody');
+        if (!body || EV.tab !== 'people') return;
+        const taken = ev.regs || [];
+        const free = (R.rows || []).filter((m) => taken.indexOf(m.k) < 0).slice(0, 300);
+        const box = document.createElement('div');
+        box.id = 'evRegCard';
+        box.innerHTML = '<div class="card tight" style="padding:12px;margin-top:10px"><b style="font-size:14px">تسجيل فرد في ' + esc2(ev.name) + '</b>' +
+          (free.length ? '<div class="row" style="gap:8px;margin-top:8px"><select class="in" id="evRegSel" style="flex:1">' + free.map((m) => '<option value="' + esc2(m.k) + '">' + esc2(m.name) + ' — ' + esc2(m.s) + '</option>').join('') + '</select><button class="btn sm" id="evRegGo">تسجيل</button></div>' : '<div class="hint" style="margin-top:8px">كل الأفراد المسجلين في الفعالية خلاص.</div>') +
+          '<div class="hint" style="margin-top:6px">التسجيل بيحط الفرد في قايمة الفعالية وبيحسبه في المتوقع. مش بيدفع فلوس لوحده.</div></div>';
+        body.appendChild(box);
+        const go = box.querySelector('#evRegGo');
+        if (go) go.onclick = async () => {
+          const sel = box.querySelector('#evRegSel');
+          const key = sel ? sel.value : '';
+          if (!key) { toast('اختار فرد', 'bad'); return; }
+          const r = await post('/api/events', { op: 'register', id: ev.id, key });
+          if (r.ok) { if (r.events) EV.list = r.events; toast('اتسجل في الفعالية', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
+        };
+      })();
       const addTabBtn = root.querySelector('#evAddTab');
       if (addTabBtn) addTabBtn.onclick = () => modal('تبويب مخصص', 'أي تبويب زيادة تحتاجه للفعالية',
         '<input class="in" id="ntName" placeholder="اسم التبويب">',
