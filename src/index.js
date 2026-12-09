@@ -386,6 +386,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
+var BUILD_STAMP = "2026-12-09-rules-table-1";
 var RULES_KEY = "rules_v1";
 var RULE_DEFS = [
   { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
@@ -4790,6 +4791,10 @@ var index_default = {
         if (what === "subs" || what === "all") out.subs = await g("subs");
         if (what === "logins" || what === "all") out.logins = await g("logins");
         return json(out);
+      }
+      if (p === "/api/build") {
+        var EN = (typeof process !== "undefined" && process && process.env) ? process.env : {};
+        return json({ stamp: BUILD_STAMP, commit: EN.RENDER_GIT_COMMIT || "", branch: EN.RENDER_GIT_BRANCH || "", service: EN.RENDER_SERVICE_ID || "" });
       }
       if (p === "/api/rules") {
         if (req.method === "GET") {
