@@ -1163,7 +1163,19 @@
       const amt = Number($('#payAmt', mask).value || 0);
       const way = $('#payWay', mask).value;
       if (!(amt > 0)) { toast('اكتب مبلغ صحيح', 'bad'); return false; }
-      const res = await api('/api/pay2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, amount: amt, way, actor: who(), name: m.name }) }).catch(() => null);
+      // D5: أي مبلغ أكبر من الباقي بيتوقف الأول — تأكيد صريح، وبعدها سبب مكتوب إجباري،
+      // والسبب بيتحفظ مع الدفعة وفي السجل. السيرفر كمان بيرفض الزيادة من غير سبب.
+      const leftNow = Number(m.left_amt != null ? m.left_amt : (m.left || 0));
+      let overReason = '';
+      if (amt > leftNow + 0.001) {
+        const diff = Math.round((amt - leftNow) * 100) / 100;
+        const okGo = window.confirm('إنت هتدفع أكتر من الباقي.\nالباقي: ' + leftNow + ' ج.م\nالزيادة: ' + diff + ' ج.م\n\nمتأكد إنك عايز تكمل؟');
+        if (!okGo) { toast('اتلغى — مفيش دفعة اتسجلت', 'bad'); return false; }
+        const why = window.prompt('سبب الزيادة (إجباري — بيتسجل مع الدفعة وفي سجل التعديلات):', '');
+        if (why == null || !String(why).trim()) { toast('السبب مطلوب — الدفعة الزيادة ما اتسجلتش', 'bad'); return false; }
+        overReason = String(why).trim().slice(0, 200);
+      }
+      const res = await api('/api/pay2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, amount: amt, way, actor: who(), name: m.name, over_reason: overReason }) }).catch(() => null);
       if (!res || !res.ok) { toast((res && res.error) || 'مش قادر أحفظ', 'bad'); return false; }
       if (res.pay) R.pays.push(res.pay);
       await window.applyMoney();
