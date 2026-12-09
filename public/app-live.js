@@ -3253,7 +3253,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const chip = (k, v, label, cur) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-lk="' + k + '" data-lv="' + esc(v) + '">' + esc(label) + '</button>';
       const listHtml = rows.length ? rows.map(function (r) {
         return '<div class="v3"><div class="mhead"><b>' + esc(r.who || '—') + '</b><span class="chip ' + resTone(r.result) + '">' + esc(resLabel(r.result)) + '</span></div>' +
-          '<div class="mrow-s">' + esc(when(r.ts)) + (r.user ? ' · ' + esc(r.user) : '') + (r.dev ? ' · ' + esc(String(r.dev).slice(0, 40)) : '') + (r.ip ? ' · ' + esc(r.ip) : '') + '</div></div>';
+          '<div class="mrow-s">' + esc(when(r.ts)) + (r.user ? ' · ' + esc(r.user) : '') + (r.dev ? ' · ' + esc(String(r.dev).slice(0, 40)) : '') + (r.ip ? ' · ' + esc(maskIp(r.ip)) : '') + '</div></div>';
       }).join('') : '<div class="empty">مفيش دخول مطابق للفلاتر دي</div>';
       box.innerHTML =
         C('فلتر الدخول', `
@@ -3273,7 +3273,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const q = document.getElementById('lQ'); if (q) q.onchange = () => { L.q = q.value; S.audit(root); };
       const c = document.getElementById('lCsv');
       if (c) c.onclick = function () {
-        csv('login-log.csv', 'time,who,user,result,device,ip', rows.map((r) => [r.ts, r.who, r.user, resLabel(r.result), r.dev, r.ip]));
+        csv('login-log.csv', 'time,who,user,result,device,ip', rows.map((r) => [r.ts, r.who, r.user, resLabel(r.result), r.dev, maskIp(r.ip)]));
         toast('اتحمّل ' + n(rows.length) + ' دخول', 'ok');
       };
     });
@@ -5099,6 +5099,15 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 
   const dayOf = (ts) => String(ts || '').slice(0, 10);
   // سطور قديمة في السجل ممكن تكون فيها ملح/هاش من تعديل حساب — نغطيها في العرض
+  // الـIP مبيتعرضش كامل في أي صف أو ملف — الشاشة والCSV بيستخدموا نفس التقنيع
+  const maskIp = (v) => {
+    const t = String(v == null ? '' : v).trim();
+    if (!t) return '';
+    const m = t.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+    if (m) return m[1] + '.' + m[2] + '.•••.•••';
+    if (t.indexOf(':') >= 0) return t.split(':').slice(0, 2).join(':') + ':••••';
+    return '•••';
+  };
   const maskSecrets = (t) => String(t == null ? '' : t).replace(/"(salt|hash|pass|password|token|secret|pin|cvv)"\s*:\s*"[^"]*"/gi, '"$1":"•••"');
   const dayLabel = (d) => {
     try {

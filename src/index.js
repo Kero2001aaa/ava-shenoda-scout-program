@@ -83,6 +83,8 @@ var auditRows = /* @__PURE__ */ __name(async (env) => {
     out.push({ ts: r.ts || "", who: r.who || "", what: r.what || "", target: r.target || "", field: r.field || "", before: r.before == null ? "" : String(r.before), after: r.after == null ? "" : String(r.after), note: r.note || "", src: "kv" });
   });
   out.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  // السطور القديمة ممكن تكون فيها ملح/هاش من تعديل حساب: نغطيها وقت العرض من غير ما نلمس المخزّن
+  for (const r of out) for (const k of ["who", "what", "target", "field", "before", "after", "note"]) r[k] = redactSecrets(r[k]);
   return out;
 }, "auditRows");
 var sha256hex = /* @__PURE__ */ __name(async (v) => {
@@ -4675,7 +4677,17 @@ var index_default = {
         }
         const whos = Array.from(new Set(all.map((r) => r.who))).filter(Boolean).sort();
         const results = Array.from(new Set(all.map((r) => String(r.result || "")))).filter(Boolean).sort();
-        return json({ rows: list.slice(-lim).reverse(), total: list.length, all: all.length, whos, results });
+        // الـIP بيتخزن كامل لكن مبيطلعش في أي صف: بنقنّعه في الرد نفسه (الشاشة والCSV الاتنين بيقروا من هنا)
+        const maskIp = /* @__PURE__ */ __name((v) => {
+          const t = String(v == null ? "" : v).trim();
+          if (!t) return "";
+          const m = t.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+          if (m) return m[1] + "." + m[2] + ".\u2022\u2022\u2022.\u2022\u2022\u2022";
+          if (t.indexOf(":") >= 0) return t.split(":").slice(0, 2).join(":") + ":\u2022\u2022\u2022\u2022";
+          return "\u2022\u2022\u2022";
+        }, "maskIp");
+        const rowsOut = list.slice(-lim).reverse().map((r) => Object.assign({}, r, { ip: maskIp(r.ip) }));
+        return json({ rows: rowsOut, total: list.length, all: all.length, whos, results });
       }
       if (p === "/api/subs") {
         const raw = await env.SCOUT_KV.get("subs");
