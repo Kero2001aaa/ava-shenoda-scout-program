@@ -5366,7 +5366,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     { p: 'accounts', sel: '#acctCard,#approveHost,[data-approve],[data-reject],[data-ok],[data-no],[data-pd],[data-vf],[data-acdel],[data-apass],[data-aact],[data-role],#acAdd,#addRole,#newRole,#exq,#exSearch,[data-rp],[data-rdel],[data-rn],[data-exdel]' },
     { p: 'money', sel: '#payAmt,#payWay,#psAmt,#psWay,#psNote,#homePay,#moneyPay,#evRegGo,#evRegSel,[data-unreg],#evFinNav,.finpay' },
     { p: 'del', sel: '[data-del]' },
-    { p: 'edit', sel: '[data-edit],[data-add],#absGo,#ofAdd,#attSave,#pfSave,#bcAdd,#bgGo,#psUp,#yRun,#yRunAll,#yAll,#yNone,#gapply,#gfile,#fzGo,#shSync,#gadd,#gpvSave,#gundo,#stAdd' },
+    { p: 'edit', sel: '[data-edit],[data-add],#absGo,#ofAdd,#attSave,#pfSave,#bcAdd,#bgGo,#psUp,#yRun,#yRunAll,#yAll,#yNone,#gapply,#gfile,#fzGo,#shSync,#gadd,#gpvSave,#gundo,#stAdd,#gtplSave' },
     { p: 'export', sel: '#rpEx,#gexp,#fzCsv,#bkNow' },
     { p: 'edit', sel: '#yGo,#yrGo,#yrNewGo' },
     { p: 'add', sel: '#feAdd' }
@@ -5416,4 +5416,52 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   document.addEventListener('DOMContentLoaded', flush);
   window.addEventListener('load', flush);
   flush();
+})();
+
+/* ===== C28: قوالب الرسايل — احفظ النص باسم واستخدمه بعدين ===== */
+(function () {
+  const S = (window.SCREENS = window.SCREENS || {});
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const card = function (title, sub, body) {
+    return '<div class="card"><div class="sec-h"><span class="sec-n">' + esc(title) + '</span>' + (sub ? '<span class="sec-c">' + esc(sub) + '</span>' : '') + '</div>' + (body || '') + '</div>';
+  };
+  const prev = S.messages;
+  if (typeof prev !== 'function') return;
+  let TPL = null;
+  const load = () => fetch('/api/settings', { cache: 'no-store' }).then((r) => r.json()).then((d) => ((d.settings || {}).msg_templates || [])).catch(() => []);
+  S.messages = function (root) {
+    prev(root);
+    setTimeout(async function () {
+      const page = document.getElementById('page');
+      if (!page || document.getElementById('gtplCard')) return;
+      if (TPL === null) TPL = await load();
+      const box = document.createElement('div');
+      box.id = 'gtplCard';
+      box.innerHTML = card('قوالب الرسايل', 'احفظ النص باسم واستخدمه بعدين',
+        '<div class="chips" style="margin-bottom:8px">' + ((TPL && TPL.length) ? TPL.map((t) => '<button class="chip" data-gtpluse="' + esc(t.id) + '">' + esc(t.name) + '</button>').join(' ') : '<span class="hint">مفيش قوالب محفوظة</span>') + '</div>' +
+        '<div class="row" style="gap:8px"><input class="in" id="gtplName" placeholder="اسم القالب" style="flex:1"><button class="btn sm" id="gtplSave">احفظ النص كقالب</button></div>' +
+        '<div class="hint" style="margin-top:6px">القالب بيتحفظ بنص الرسالة اللي فوق زي ما هو، و{{الاسم}} و{{الباقي}} بيتغيروا لكل فرد وقت الاستخدام.</div>');
+      page.appendChild(box);
+      box.querySelectorAll('[data-gtpluse]').forEach((b) => {
+        b.onclick = function () {
+          const t = (TPL || []).filter((x) => String(x.id) === String(b.getAttribute('data-gtpluse')))[0];
+          const ta = document.getElementById('gtext');
+          if (t && ta) { ta.value = t.text || ''; ta.dispatchEvent(new Event('input')); if (window.toast) window.toast('اتحط القالب', 'ok'); }
+        };
+      });
+      const sv = box.querySelector('#gtplSave');
+      if (sv) sv.onclick = async function () {
+        const ta = document.getElementById('gtext');
+        const nmEl = document.getElementById('gtplName');
+        const nm = nmEl ? nmEl.value : '';
+        const text = ta ? ta.value : '';
+        if (!String(nm).trim()) { if (window.toast) window.toast('اكتب اسم القالب', 'bad'); return; }
+        if (!String(text).trim()) { if (window.toast) window.toast('النص فاضي', 'bad'); return; }
+        const next = (TPL || []).concat([{ id: 't' + Date.now(), name: String(nm).trim().slice(0, 40), text: String(text).slice(0, 2000) }]);
+        const r = await fetch('/api/settings', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'set', patch: { msg_templates: next } }) }).then((x) => x.json()).catch(() => ({ ok: false }));
+        if (r && r.ok) { TPL = next; if (window.toast) window.toast('اتحفظ القالب', 'ok'); const old = document.getElementById('gtplCard'); if (old) old.remove(); S.messages(root); }
+        else if (window.toast) window.toast((r && r.error) || 'مش قادر', 'bad');
+      };
+    }, 500);
+  };
 })();
