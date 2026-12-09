@@ -1116,7 +1116,16 @@
       <div class="stat brand"><div class="v">${n(t.n)}</div><div class="l">فرد</div></div>
       <div class="stat ok"><div class="v">${n(t.sub_n)}</div><div class="l">سددوا السنوي</div></div>
       <div class="stat bad"><div class="v">${n(late)}</div><div class="l">متأخرات السنوي</div></div>
-      <div class="stat"><div class="v">${n(t.paid)}</div><div class="l">الخزنة</div></div>`;
+      <div class="stat"><div class="v" id="homeTreasury">${n(t.paid)}</div><div class="l">الخزنة</div></div>`;
+    // D7: كارت «الخزنة» بيتقري من دفاتر الخزنة (وارد − منصرف)، مش من إجمالي المدفوع.
+    fetch('/api/cash', { cache: 'no-store' }).then((r) => r.json()).then(function (d) {
+      const books = (d && d.books) || [];
+      const total = books.reduce(function (a, b) {
+        return a + (b.entries || []).reduce(function (x, e) { return x + (e.dir === 'out' ? -Number(e.amount || 0) : Number(e.amount || 0)); }, 0);
+      }, 0);
+      const el = document.getElementById('homeTreasury');
+      if (el) { el.textContent = n(total); el.title = 'رصيد دفاتر الخزنة'; }
+    }).catch(function () {});
     const ex = document.getElementById('homeSecs');
     if (ex) ex.remove();
     st.insertAdjacentHTML('afterend', `<div class="card" id="homeSecs"><div class="sec-h"><span class="sec-n">القطاعات</span><span class="sec-c">${n((R.sectors || []).length)} قطاع · دوس يفتح</span></div>
