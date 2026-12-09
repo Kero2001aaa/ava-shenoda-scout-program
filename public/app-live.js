@@ -3270,6 +3270,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     if (A.what) qs.push('what=' + encodeURIComponent(A.what));
     if (A.q) qs.push('q=' + encodeURIComponent(A.q));
     A.data = await api('/api/audit' + (qs.length ? '?' + qs.join('&') : '')).catch(() => ({ rows: [], total: 0, whos: [], whats: [] }));
+    A.err = (A.data && A.data.error) ? String(A.data.error) : '';
     return A.data;
   }
   async function loadLogins() {
@@ -3280,6 +3281,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     if (L.result) qs.push('result=' + encodeURIComponent(L.result));
     if (L.q) qs.push('q=' + encodeURIComponent(L.q));
     L.data = await api('/api/logins' + (qs.length ? '?' + qs.join('&') : '')).catch(() => ({ rows: [], total: 0, whos: [], results: [] }));
+    L.err = (L.data && L.data.error) ? String(L.data.error) : '';
     return L.data;
   }
   function csv(name, head, rows) {
@@ -3290,6 +3292,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 
   function renderEdits(box, root) {
     loadEdits().then(function (d) {
+      if (A.err) { root.innerHTML = '<div class="card"><div class="empty">' + esc(A.err) + '</div><div class="hint" style="margin-top:6px">السجل وسجل الدخول للأدمن بس — الرسالة دي مش معناها إن مفيش حركة في السجل.</div></div>'; return; }
       const rows = d.rows || [];
       const chip = (k, v, label, cur) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-ak="' + k + '" data-av="' + esc(v) + '">' + esc(label) + '</button>';
       const listHtml = rows.length ? rows.map(function (r) {
@@ -3324,12 +3327,13 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 
   function renderLogins(box, root) {
     loadLogins().then(function (d) {
+      if (L.err) { box.innerHTML = '<div class="card"><div class="empty">' + esc(L.err) + '</div><div class="hint" style="margin-top:6px">سجل الدخول للأدمن بس.</div></div>'; return; }
       const rows = d.rows || [];
       const chip = (k, v, label, cur) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-lk="' + k + '" data-lv="' + esc(v) + '">' + esc(label) + '</button>';
       const listHtml = rows.length ? rows.map(function (r) {
         return '<div class="v3"><div class="mhead"><b>' + esc(r.who || '—') + '</b><span class="chip ' + resTone(r.result) + '">' + esc(resLabel(r.result)) + '</span></div>' +
           '<div class="mrow-s">' + esc(when(r.ts)) + (r.user ? ' · ' + esc(r.user) : '') + (r.dev ? ' · ' + esc(String(r.dev).slice(0, 40)) : '') + (r.ip ? ' · ' + esc(r.ip) : '') + '</div></div>';
-      }).join('') : '<div class="empty">مفيش دخول مطابق للفلاتر دي</div>';
+      }).join('') : '<div class="empty">' + (L.err ? esc(L.err) : 'مفيش دخول مطابق للفلاتر دي') + '</div>';
       box.innerHTML =
         C('فلتر الدخول', `
           <div class="row" style="gap:8px"><div style="flex:1"><div class="hint">من تاريخ</div><input class="in" id="lFrom" dir="ltr" placeholder="2026-12-01" value="${esc(L.from)}"></div>
@@ -5219,6 +5223,13 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       fetch('/api/pays', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }),
       fetch('/api/logins', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }),
     ]).then(function (res) {
+      // السجل وسجل الدخول للأدمن بس: لو السيرفر رفض، نقول السبب بدل ما نقول «مفيش حاجة»
+      const eAud = (res[0] && res[0].error) ? String(res[0].error) : '';
+      const eLog = (res[2] && res[2].error) ? String(res[2].error) : '';
+      if (eAud || eLog) {
+        root.innerHTML = '<div class="card"><div class="empty">' + esc(eAud || eLog) + '</div><div class="hint" style="margin-top:6px">السجل وسجل الدخول للأدمن بس — الرسالة دي مش معناها إن مفيش حركة في السجل.</div></div>';
+        return;
+      }
       const audit = res[0] || {};
       const pays = (res[1] && res[1].pays) || [];
       const logins = (res[2] && res[2].rows) || [];
@@ -5285,7 +5296,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         };
       });
     }).catch(function () {
-      root.innerHTML = '<div class="card"><div class="empty">حصل خطأ في تحميل السجل</div></div>';
+      root.innerHTML = '<div class="card"><div class="empty">حصل خطأ في تحميل السجل</div><div class="hint">جرّب تحديث الصفحة. لو المشكلة فضلت، ابعتلنا وقتها.</div></div>';
     });
   };
 })();
@@ -5411,6 +5422,16 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     return false;
   }
   (function hideExportUi() {
+    // الصلاحيات مش متاحة غير بعد ما الجلسة تحمّل، فالانتظار ده مقصود
+    var tries = 0;
+    var wait = setInterval(function () {
+      tries++;
+      var okNow = (typeof ready === 'function') && ready();
+      if (!okNow && tries < 60) return;
+      clearInterval(wait);
+      applyExportGate();
+    }, 300);
+    function applyExportGate() {
     if (typeof can !== 'function' || can('export')) return;
     var st = document.createElement('style');
     st.textContent = '#mExp,#gexp,#fzCsv,#aCsv,#lCsv,#repCsv,#repPrint,#prGo,[data-print],[data-exp]{display:none!important}';
@@ -5427,6 +5448,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     put();
     try { new MutationObserver(put).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
     try { setInterval(put, 1200); } catch (e) {}
+    }
   })();
   window.canPerm = can;
   function stamp(el, hide) {
