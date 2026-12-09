@@ -2789,9 +2789,28 @@ async function docRoute(p, req, env, sess, u) {
   }
   if (p === "/api/structure") {
     const doc = await docLoad(env);
-    const stS = doc.kv && doc.kv.structure ? doc.kv.structure : null;
-    if (req.method === "GET") return json({ structure: stS, positions: [], src: "kv-doc",
-      note: stS ? "" : "مفيش هيكل محفوظ لسه — ابنيه من الشاشة وهيتحفظ" });
+    // مصدر واحد للمناصب: نفس المفتاح اللي /api/positions بيقرا منه. قبل كده القراءة دي كانت بترجع قايمة فاضية عن قصد
+    // والمحتوى في حقل تاني، فأي تقرير أو تصدير كان هيقرا صفر مناصب على مجموعة فيها مناصب.
+    let stS = null;
+    try {
+      const rawSt = await env.SCOUT_KV.get("structure");
+      stS = rawSt ? JSON.parse(rawSt) : null;
+    } catch (e) { stS = null; }
+    if (!stS && doc.kv && doc.kv.structure) stS = doc.kv.structure;
+    if (req.method === "GET") {
+      const listS = stS && Array.isArray(stS.positions) ? stS.positions : [];
+      const byKeyS = {};
+      ((doc && doc.members) || []).forEach((m) => { byKeyS[String(m.k)] = m; });
+      const posRowsS = listS.map((x) => {
+        const mk = String(x.member_key || "");
+        const mm = mk ? byKeyS[mk] : null;
+        return { id: x.id, label: String(x.label || ""), title: String(x.title || ""), dept: String(x.dept || ""),
+          parent_id: x.parent_id || null, member_key: mk, member_name: mm ? String(mm.name || "") : "" };
+      });
+      return json({ structure: stS, positions: posRowsS, titles: (stS && Array.isArray(stS.titles)) ? stS.titles : [],
+        stats: { positions: posRowsS.length, assigned: posRowsS.filter((r) => r.member_key).length, unassigned: posRowsS.filter((r) => !r.member_key).length },
+        src: "kv-structure", note: stS ? "" : "مفيش هيكل محفوظ لسه — ابنيه من الشاشة وهيتحفظ" });
+    }
     const bSt = await req.json().catch(() => ({}));
     if (String(bSt.op || "") !== "apply") return bad("عملية غير معروفة", 400);
     const positions = Array.isArray(bSt.positions) ? bSt.positions.slice(0, 400) : [];

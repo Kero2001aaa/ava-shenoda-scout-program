@@ -544,16 +544,24 @@
       let d = null;
       try { d = await fetch('/api/positions', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
       if (!d || !d.positions) return;
+      let mems = [];
+      try {
+        const dd = await fetch('/api/data', { cache: 'no-store' }).then(function (r) { return r.json(); });
+        mems = (dd.rows || []).slice(0, 400).map(function (m) { return { k: String(m.k || ''), n: String(m.name || '') }; }).filter(function (m) { return m.k && m.n; });
+      } catch (e) { mems = []; }
+      const free = (d.stats && typeof d.stats.unassigned === 'number') ? d.stats.unassigned : d.positions.filter(function (p) { return !p.member_key; }).length;
       const wrap = document.createElement('div');
-      wrap.innerHTML = card('المناصب ↔ الأفراد', nm(d.empty) + ' منصب فاضي',
+      wrap.innerHTML = card('المناصب ↔ الأفراد', nm(free) + ' منصب فاضي',
         '<div class="hint">اربط المنصب بفرد، أو فكّ الربط. كل تغيير بيتسجل في السجل.</div>' +
         d.positions.slice(0, 60).map(function (p) {
+          const who = p.member_name || p.member || '';
           return '<div class="v3"><div class="mhead"><b>' + esc(p.label || p.title || ('منصب #' + p.id)) + '</b>' +
-            '<span class="chip ' + (p.member ? 'paid' : 'none') + '">' + (p.member ? esc(p.member) : 'فاضي') + '</span></div>' +
+            '<span class="chip ' + (who ? 'paid' : 'none') + '">' + (who ? esc(who) : 'فاضي') + '</span></div>' +
             '<div class="mrow-s">' + esc(p.dept || '') + ' ' + esc(p.sector || '') + '</div>' +
-            '<div class="row" style="gap:6px;margin-top:6px"><input class="in" data-pos-in="' + p.id + '" placeholder="رقم الفرد" style="max-width:110px">' +
-            '<button class="chip" data-pos-set="' + p.id + '">اربط</button>' +
-            (p.member ? '<button class="chip" data-pos-clear="' + p.id + '">فك</button>' : '') + '</div></div>';
+            '<div class="row" style="gap:6px;margin-top:6px"><select class="in" data-pos-in="' + esc(String(p.id)) + '" style="max-width:190px"><option value="">— اختار فرد —</option>' +
+            mems.map(function (m) { return '<option value="' + esc(m.k) + '">' + esc(m.n) + '</option>'; }).join('') + '</select>' +
+            '<button class="chip" data-pos-set="' + esc(String(p.id)) + '">اربط</button>' +
+            (p.member_key ? '<button class="chip" data-pos-clear="' + esc(String(p.id)) + '">فك</button>' : '') + '</div></div>';
         }).join(''), 'posCard');
       page.appendChild(wrap);
       const post = async function (body) {
@@ -565,14 +573,14 @@
       wrap.querySelectorAll('[data-pos-set]').forEach(function (b) {
         b.onclick = function () {
           const pid = b.dataset.posSet;
-          const inp = wrap.querySelector('[data-pos-in="' + pid + '"]');
-          const mid = Number((inp.value || '').trim());
-          if (!mid) { if (window.toast) window.toast('اكتب رقم الفرد', 'bad'); return; }
-          post({ op: 'assign', position_id: Number(pid), member_id: mid });
+          const sel = wrap.querySelector('[data-pos-in="' + pid + '"]');
+          const key = sel ? String(sel.value || '') : '';
+          if (!key) { if (window.toast) window.toast('اختار فرد', 'bad'); return; }
+          post({ op: 'assign', id: Number(pid), key: key });
         };
       });
       wrap.querySelectorAll('[data-pos-clear]').forEach(function (b) {
-        b.onclick = function () { post({ op: 'assign', position_id: Number(b.dataset.posClear), member_id: 0 }); };
+        b.onclick = function () { post({ op: 'clear', id: Number(b.dataset.posClear) }); };
       });
     }, 400);
   };

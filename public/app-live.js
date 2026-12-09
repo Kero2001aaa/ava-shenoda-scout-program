@@ -4000,10 +4000,11 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     const keyOfName = (nm) => { const m = byName[norm(nm)]; return m ? String(m.k || '') : ''; };
     const titles = pos.map((x, i) => ({ id: 't' + (i + 1), name: x.head, rank: i + 1 }));
     const positions = [];
+    const idBase = Date.now();
     pos.forEach((x, i) => {
-      const id = 'n' + (i + 1);
-      positions.push({ id, label: x.head, title: '', dept: '', parent_id: i === 0 ? null : 'n1', member_key: keyOfName(x.names[0] || '') });
-      x.names.slice(1).forEach((nm, j) => positions.push({ id: id + '_' + (j + 2), label: x.head, title: '', dept: '', parent_id: id, member_key: keyOfName(nm) }));
+      const id = idBase + i * 20;
+      positions.push({ id, label: x.head, title: '', dept: '', parent_id: i === 0 ? null : idBase, member_key: keyOfName(x.names[0] || '') });
+      x.names.slice(1).forEach((nm, j) => positions.push({ id: id + j + 1, label: x.head, title: '', dept: '', parent_id: id, member_key: keyOfName(nm) }));
     });
     const roleAssignments = [];
     let unmatched = [];
