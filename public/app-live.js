@@ -794,16 +794,23 @@
   }
   function applyYear() {
     R.rows.forEach((m) => { if (m._st === undefined) { m._st = m.st; m._s = m.s; m._ps = m.ps; } m.st = m._st; m.s = m._s; m.ps = m._ps; });
-    (R.yearMoves || []).forEach((mv) => (mv.keys || []).forEach((k) => {
-      const m = R.byKey[k]; if (!m) return;
-      if (mv.op === 'stage') m.st = mv.to;
-      if (mv.op === 'sector') m.s = mv.to;
-      if (mv.op === 'pass') m.ps = 'مجتاز';
-      if (mv.op === 'handkerchief') m.ps = 'استلم المنديل';
-    }));
+    // مفيش إعادة تشغيل للسجل هنا: المستند هو المصدر الوحيد، والشاشة بتقرا القيم المحفوظة.
     const ip = window.IMPORT_PATCHES || {};
     R.rows.forEach((m) => { const pt = ip[m.k]; if (pt) Object.keys(pt).forEach((f) => { m[f] = pt[f]; }); });
     rebuildSectors();
+  }
+  async function reloadRows() {
+    try {
+      const d = await fetch('/api/data', { cache: 'no-store' }).then((r) => r.json());
+      const rows = d.rows || [];
+      const ip = window.IMPORT_PATCHES || {};
+      rows.forEach((m) => { const pt = ip[m.k]; if (pt) Object.keys(pt).forEach((f) => { m[f] = pt[f]; }); });
+      R.rows = rows; R.byKey = {};
+      R.rows.forEach((m) => { R.byKey[m.k] = m; });
+      rebuildSectors();
+      if (typeof window.refreshTotals === 'function') window.refreshTotals();
+      return true;
+    } catch (e) { return false; }
   }
   async function loadYear() {
     try { const d = await api('/api/year'); R.yearMoves = d.moves || []; } catch (e) { R.yearMoves = R.yearMoves || []; }
@@ -849,8 +856,10 @@
       if (!canRun) { toast('اختار الهدف الأول', 'bad'); return; }
       const r = await api('/api/year', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: YR.op, keys, to: YR.to || '—', by: (typeof viewerName === 'function' ? viewerName() : 'أدمن') }) }).catch(() => null);
       if (!r || !r.ok) { toast((r && r.error) || 'مش قادر أنفّذ', 'bad'); return; }
-      R.yearMoves = r.moves; applyYear(); YR.sel = {};
-      toast('اتنفذ على ' + n(keys.length) + ' فرد', 'ok');
+      R.yearMoves = r.moves; YR.sel = {};
+      await reloadRows();
+      if (r.count > 0) toast('اتنفذ على ' + n(r.count) + ' فرد', 'ok');
+      else toast((r && r.message) || 'مفيش حد اتغير', 'bad');
       S.year(root);
     };
     $('#yRun').onclick = () => { const k = Object.keys(YR.sel).filter((x) => YR.sel[x]); run(k.length ? k : scope.map((m) => m.k)); };

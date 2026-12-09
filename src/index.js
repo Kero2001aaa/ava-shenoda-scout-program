@@ -4832,12 +4832,42 @@ var index_default = {
         const keys = Array.isArray(b.keys) ? b.keys.slice(0, 3e3).map(String) : [];
         const to = String(b.to || "").slice(0, 60);
         if (!op || !keys.length) return bad("\u0645\u0641\u064A\u0634 \u0646\u0627\u0633 \u0645\u062E\u062A\u0627\u0631\u0629");
+        const OPS_Y = { stage: 1, sector: 1, pass: 1, handkerchief: 1 };
+        if (!OPS_Y[op]) return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        if ((op === "stage" || op === "sector") && !to) return bad("\u0627\u062E\u062A\u0627\u0631 \u0627\u0644\u0647\u062F\u0641 \u0627\u0644\u0623\u0648\u0644");
+        const docY = await docLoad(env);
+        const byKeyY = /* @__PURE__ */ new Map();
+        (docY.members || []).forEach((m) => byKeyY.set(String(m.k), m));
+        const moved = [];
+        const skipped = [];
+        const targetPs = op === "pass" ? "\u0645\u062C\u062A\u0627\u0632" : "\u0627\u0633\u062A\u0644\u0645 \u0627\u0644\u0645\u0646\u062F\u064A\u0644";
+        keys.forEach((k) => {
+          const m = byKeyY.get(k);
+          if (!m) { skipped.push({ k, why: "\u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }); return; }
+          if (op === "stage") {
+            if (String(m.stage || "") === to) { skipped.push({ k, why: "\u0648\u0627\u0635\u0644" }); return; }
+            moved.push({ k, from: String(m.stage || ""), to });
+            m.stage = to;
+            return;
+          }
+          if (op === "sector") {
+            if (String(m.sector || "") === to) { skipped.push({ k, why: "\u0648\u0627\u0635\u0644" }); return; }
+            moved.push({ k, from: String(m.sector || ""), to });
+            m.sector = to;
+            return;
+          }
+          if (String(m.ps || "") === targetPs) { skipped.push({ k, why: "\u0648\u0627\u0635\u0644" }); return; }
+          moved.push({ k, from: String(m.ps || ""), to: targetPs });
+          m.ps = targetPs;
+        });
         const raw = await env.SCOUT_KV.get("year_moves");
         const moves = raw ? JSON.parse(raw) : [];
-        moves.push({ id: Date.now(), op, keys, to, ts: (/* @__PURE__ */ new Date()).toISOString(), by: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40) });
+        if (!moved.length) return json({ ok: true, count: 0, moved: [], skipped, moves, message: "\u0645\u0641\u064A\u0634 \u062D\u062F \u0627\u062A\u063A\u064A\u0631 \u2014 \u0643\u0644 \u0627\u0644\u0645\u062E\u062A\u0627\u0631\u064A\u0646 \u0648\u0627\u0635\u0644\u064A\u0646 \u0644\u0644\u0647\u062F\u0641 \u062F\u0647" });
+        await docSave(env, docY);
+        moves.push({ id: Date.now(), op, keys: moved.map((x) => x.k), to, ts: (/* @__PURE__ */ new Date()).toISOString(), by: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40) });
         await env.SCOUT_KV.put("year_moves", JSON.stringify(moves));
-        await logEdit(env, { who: sess.name, what: "\u062D\u0631\u0643\u0629 \u0646\u0647\u0627\u064A\u0629 \u0633\u0646\u0629: " + op, target: n2(keys.length) + " \u0641\u0631\u062F", field: "\u0627\u0644\u0645\u0631\u062D\u0644\u0629/\u0627\u0644\u0642\u0637\u0627\u0639", before: "", after: to });
-        return json({ ok: true, count: keys.length, moves });
+        await logEdit(env, { who: sess.name, what: "\u062D\u0631\u0643\u0629 \u0646\u0647\u0627\u064A\u0629 \u0633\u0646\u0629: " + op, target: n2(moved.length) + " \u0641\u0631\u062F", field: "\u0627\u0644\u0645\u0631\u062D\u0644\u0629/\u0627\u0644\u0642\u0637\u0627\u0639", before: moved.map((x) => x.from).filter((v, i, a) => a.indexOf(v) === i).join("\u060C ").slice(0, 120), after: to });
+        return json({ ok: true, count: moved.length, moved, skipped, moves });
       }
       if (p === "/api/freeze") {
         const raw = await env.SCOUT_KV.get("freezes");
