@@ -3547,11 +3547,22 @@ var index_default = {
 
       // ===== Layer 14: مثلث المعسكر (تسجيل ↔ سعر ↔ دفعات) =====
       if (p === "/api/campfin") {
+        // عدد المسجلين من مصدر واحد: تسجيلات المعسكر في مخزن الأنشطة (نفس اللي شاشة المعسكر بتقراه).
+        let actsRegs = null;
+        try {
+          const rawActs = await env.SCOUT_KV.get("acts");
+          const actsArr = rawActs ? JSON.parse(rawActs) : null;
+          if (Array.isArray(actsArr)) {
+            actsRegs = {};
+            actsArr.forEach((a) => { if (a && a.id) actsRegs[String(a.id)] = Array.isArray(a.regs) ? a.regs.length : 0; });
+          }
+        } catch (e) { actsRegs = null; }
         const rows = await env.DB.prepare(`SELECT c.id, c.name, c.price, c.days, c.year_id, (SELECT COUNT(*) FROM rel_camp_reg r WHERE r.camp_id = c.id) AS regs, (SELECT COALESCE(SUM(p.amount),0) FROM rel_payment p WHERE p.camp_id = c.id AND p.voided = 0) AS paid_direct, (SELECT COALESCE(SUM(p2.amount),0) FROM rel_payment p2 JOIN rel_camp_reg rr ON rr.member_id = p2.member_id AND rr.camp_id = c.id WHERE p2.voided = 0) AS paid_reg FROM rel_camp c ORDER BY c.id`).all();
         const camps = (rows.results || []).map((r) => {
           const expected = Number(r.regs || 0) * Number(r.price || 0);
           const paid = Number(r.paid_reg || 0);
-          return { id: r.id, name: r.name, price: Number(r.price || 0), days: Number(r.days || 0), year_id: r.year_id, regs: Number(r.regs || 0), expected, paid, left: Math.max(expected - paid, 0), paid_direct: Number(r.paid_direct || 0) };
+          const regsN = actsRegs && actsRegs[String(r.id)] != null ? actsRegs[String(r.id)] : Number(r.regs || 0);
+          return { id: r.id, name: r.name, price: Number(r.price || 0), days: Number(r.days || 0), year_id: r.year_id, regs: regsN, expected: regsN * Number(r.price || 0), paid, left: Math.max(regsN * Number(r.price || 0) - paid, 0), paid_direct: Number(r.paid_direct || 0) };
         });
         const totals = camps.reduce((a, c) => ({ regs: a.regs + c.regs, expected: a.expected + c.expected, paid: a.paid + c.paid, left: a.left + c.left }), { regs: 0, expected: 0, paid: 0, left: 0 });
         const orphans = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM rel_payment WHERE voided = 0 AND camp_id IS NULL").first();
@@ -5249,6 +5260,23 @@ var index_default = {
         return json({ ok: true, books, src: "d1" });
       }
       if (p === "/api/events") {
+        // مصدر واحد للتسجيل: مخزن الأنشطة (acts). قايمة «events» بتتحفظ للتفاصيل بس،
+        // وعدد المسجلين بيتقري من acts كل مرة — نفس اللي شاشة المالية (/api/campfin) بتقراه.
+        const actsNow = /* @__PURE__ */ __name(async () => {
+          try { const r0 = await env.SCOUT_KV.get("acts"); const j0 = r0 ? JSON.parse(r0) : []; return Array.isArray(j0) ? j0 : []; } catch (e) { return []; }
+        }, "actsNow");
+        const overlayActs = /* @__PURE__ */ __name((lst) => {
+          return Promise.resolve(actsNow()).then((actsL) => {
+            (lst || []).forEach((ev) => {
+              if (String(ev.kind || "") !== "\u0645\u0639\u0633\u0643\u0631") return;
+              const a2 = actsL.find((x3) => String(x3.id) === String(ev.id));
+              if (!a2) return;
+              ev.regs = Array.isArray(a2.regs) ? a2.regs.slice() : [];
+              ev.closed = !!a2.closed;
+            });
+            return lst;
+          });
+        }, "overlayActs");
         const raw = await env.SCOUT_KV.get("events");
         let list = raw ? JSON.parse(raw) : null;
         if (!list) {
@@ -5275,7 +5303,7 @@ var index_default = {
           }];
           await env.SCOUT_KV.put("events", JSON.stringify(list));
         }
-        if (req.method === "GET") return json({ events: list });
+        if (req.method === "GET") return json({ events: await overlayActs(list) });
         const b = await req.json().catch(() => ({}));
         if (b.op === "add") {
           list.push({ id: "e" + Date.now(), name: String(b.name || "\u0641\u0639\u0627\u0644\u064A\u0629").slice(0, 60), kind: String(b.kind || "\u0646\u0634\u0627\u0637").slice(0, 20), dates: String(b.dates || "").slice(0, 40), closed: false, regs: [], days: 1, price: 0, buses: [], sched: [], duty: [], teams: [], occ: [], expenses: [] });
@@ -5285,7 +5313,28 @@ var index_default = {
           if (b.op === "set") Object.assign(ev, b.patch || {});
           else if (b.op === "register") {
             if (ev.regs.indexOf(String(b.key)) < 0) ev.regs.push(String(b.key));
-          } else if (b.op === "unregister") ev.regs = ev.regs.filter((k) => k !== String(b.key));
+            if (String(ev.kind || "") === "\u0645\u0639\u0633\u0643\u0631") {
+              const actsL2 = await actsNow();
+              const a3 = actsL2.find((x3) => String(x3.id) === String(ev.id));
+              if (a3) {
+                a3.regs = Array.isArray(a3.regs) ? a3.regs : [];
+                if (a3.regs.indexOf(String(b.key)) < 0) a3.regs.push(String(b.key));
+                await env.SCOUT_KV.put("acts", JSON.stringify(actsL2));
+                await campCharge(env, a3, String(b.key), "add", String(sess.name || "\u0623\u062F\u0645\u0646"));
+              }
+            }
+          } else if (b.op === "unregister") {
+            ev.regs = ev.regs.filter((k) => k !== String(b.key));
+            if (String(ev.kind || "") === "\u0645\u0639\u0633\u0643\u0631") {
+              const actsL3 = await actsNow();
+              const a4 = actsL3.find((x3) => String(x3.id) === String(ev.id));
+              if (a4) {
+                a4.regs = (Array.isArray(a4.regs) ? a4.regs : []).filter((k) => k !== String(b.key));
+                await env.SCOUT_KV.put("acts", JSON.stringify(actsL3));
+                await campCharge(env, a4, String(b.key), "del", String(sess.name || "\u0623\u062F\u0645\u0646"));
+              }
+            }
+          }
           else if (b.op === "push") {
             if (!Array.isArray(ev[b.list])) ev[b.list] = [];
             ev[b.list].push(b.item);
@@ -5303,7 +5352,7 @@ var index_default = {
         }
         await env.SCOUT_KV.put("events", JSON.stringify(list));
         await logEdit(env, { who: sess.name, what: "\u062A\u0639\u062F\u064A\u0644 \u0641\u0639\u0627\u0644\u064A\u0629: " + (b.op || ""), target: b.name || b.id || "", field: b.list || "", before: "", after: "" });
-        return json({ ok: true, events: list });
+        return json({ ok: true, events: await overlayActs(list) });
       }
       if (p === "/api/settings") {
         const raw = await env.SCOUT_KV.get("settings");

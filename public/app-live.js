@@ -1258,7 +1258,9 @@
   const regRows = () => ST.regs.map((k) => R.byKey[k]).filter(Boolean);
   const paid = () => regRows().filter((m) => Number(m.paidNow || 0) > 0);
   const collected = () => regRows().reduce((a, m) => a + Number(m.paidNow || 0), 0);
-  const expected = () => regRows().length * Number(ST.camp.price || 0);
+  // مصدر واحد لعدد المسجلين: تسجيلات المعسكر في مخزن الأنشطة (acts) — نفس اللي شاشة المالية بتقراه.
+  const regCount = () => (Array.isArray(ST.regs) ? ST.regs.length : 0);
+  const expected = () => regCount() * Number(ST.camp.price || 0);
   const spent = () => (ST.camp.expenses || []).reduce((a, e) => a + Number(e.amount || 0), 0);
 
   S.events = function (root) {
@@ -1268,7 +1270,9 @@
       const b = {};
       b.book = () => {
         const rg = regRows(), pd = paid();
-        return C('الحجز', row('محجوز', n(rg.length) + ' فرد') + row('دفعوا', n(pd.length)) + row('لسه', n(rg.length - pd.length)) +
+        const regN = regCount(), noRow = Math.max(regN - rg.length, 0);
+        return C('الحجز', row('محجوز', n(regN) + ' فرد') + row('دفعوا', n(pd.length)) + row('لسه', n(regN - pd.length)) +
+          (noRow ? '<div class="hint">' + n(noRow) + ' تسجيل مالوش صف فرد في القايمة — بيتحسب في العدد والمتوقع، ومش بيتحسب في الوجبات والأتوبيسات</div>' : '') +
           row('سعر الفرد', n(ST.camp.price) + ' جنيه') +
           row('المتوقع', n(expected()) + ' جنيه') + row('المحصّل', n(collected()) + ' جنيه') +
           `<div class="bar" style="margin-top:10px"><i style="width:${expected() ? Math.round(collected() / expected() * 100) : 0}%;background:#16237C"></i></div>
@@ -1716,8 +1720,11 @@
       (ev.tabs || []).forEach((t2) => { if (t2 && t2.id && t2.name) tabs.push(['ct_' + t2.id, String(t2.name)]); });
       const b = {};
       const rg = regRows(ev);
-      b.book = () => C('الحجز', row('محجوز', n(rg.length) + ' فرد') + row('دفعوا', n(rg.filter((m) => Number(m.paidNow || 0) > 0).length)) +
-        row('سعر الفرد', n(ev.price) + ' جنيه') + row('المتوقع', n(rg.length * Number(ev.price || 0)) + ' جنيه') + row('المحصّل', n(collected(ev)) + ' جنيه') +
+      // عدد المسجلين من التسجيلات نفسها (نفس مصدر شاشة المالية)، مش من الصفوف اللي اتلاقت بس.
+      const regN = (ev.regs || []).length;
+      b.book = () => C('الحجز', row('محجوز', n(regN) + ' فرد') + row('دفعوا', n(rg.filter((m) => Number(m.paidNow || 0) > 0).length)) +
+        (regN > rg.length ? '<div class="hint">' + n(regN - rg.length) + ' تسجيل مالوش صف فرد في القايمة — بيتحسب في العدد والمتوقع، ومش بيتحسب في الوجبات والأتوبيسات</div>' : '') +
+        row('سعر الفرد', n(ev.price) + ' جنيه') + row('المتوقع', n(regN * Number(ev.price || 0)) + ' جنيه') + row('المحصّل', n(collected(ev)) + ' جنيه') +
         row('نسبة الاكتمال', n(donePct(ev, rg)) + '%') +
         row('الناقص', doneMissing(ev, rg).join(' · ') || 'مفيش — كله تمام') +
         '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="evPrice" type="number" value="' + Number(ev.price || 0) + '" style="flex:1"><button class="btn sm" id="evPriceGo">حفظ السعر</button></div>', ev.closed ? 'مقفول' : 'مفتوح');
@@ -1759,7 +1766,7 @@
       };
       root.innerHTML = '<div class="card tight" style="padding:10px"><div class="row between"><b style="font-size:14px">الفعاليات</b><button class="btn ghost sm" id="evNew">+ فعالية</button></div><div class="chips" style="margin-top:8px">' +
         EV.list.map((x) => '<button class="chip ' + (x.id === ev.id ? 'on' : '') + '" data-ec="' + esc2(x.id) + '">' + esc2(x.name) + (x.closed ? ' · مقفول' : '') + '</button>').join('') + '</div></div>' +
-        '<div class="card tight" style="padding:12px;margin-bottom:10px"><div class="row between"><b style="font-size:15px">' + esc2(ev.name) + '</b><span class="chip ' + (ev.closed ? 'none' : 'request') + '">' + esc2(ev.kind) + '</span></div><div class="hint">' + n(rg.length) + ' مسجل · محصّل ' + n(collected(ev)) + ' من ' + n(rg.length * Number(ev.price || 0)) + ' جنيه</div></div>' +
+        '<div class="card tight" style="padding:12px;margin-bottom:10px"><div class="row between"><b style="font-size:15px">' + esc2(ev.name) + '</b><span class="chip ' + (ev.closed ? 'none' : 'request') + '">' + esc2(ev.kind) + '</span></div><div class="hint">' + n((ev.regs || []).length) + ' مسجل · محصّل ' + n(collected(ev)) + ' من ' + n((ev.regs || []).length * Number(ev.price || 0)) + ' جنيه</div></div>' +
         '<div class="tabs wrap">' + tabs.map((t) => '<button class="tab ' + (EV.tab === t[0] ? 'on' : '') + '" data-ev="' + t[0] + '">' + esc2(t[1]) + '</button>').join('') + '<button class="tab" id="evAddTab">+ تبويب</button></div>' +
         '<div id="evBody">' + (b[EV.tab] || b.book)() + '</div>';
       const re = () => S.events(root);
