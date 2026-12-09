@@ -1530,6 +1530,10 @@
         document.querySelectorAll('[data-amt]').forEach((x) => x.classList.remove('on')); b.classList.add('on');
       }));
     };
+    // لو جاي بمفتاح فرد معروف (زي «تسجيل دفع» من مالية الفعاليات) نفتح الدفعة على الفرد نفسه
+    // بدل ما نرجع لخطوة البحث. لو المفتاح مش موجود في القايمة نكمل على البحث زي الأول.
+    const preM = preKey ? ((R.byKey || {})[preKey] || ((window.REAL || {}).byKey || {})[preKey] || null) : null;
+    if (preM) { pick(preM); return; }
     modal('دفعة سريعة', 'دوّر بالاسم أو التليفون واختار',
       `<input class="in" id="psQ" placeholder="اسم أو تليفون…" autocomplete="off"><div id="psList" style="margin-top:8px"></div>`,
       [{ label: 'إغلاق', cls: 'btn ghost' }]);
