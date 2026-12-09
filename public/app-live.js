@@ -1226,9 +1226,9 @@
         html = row('\u0627\u0644\u0625\u062c\u0645\u0627\u0644\u064a \u0627\u0644\u0645\u0637\u0644\u0648\u0628', n(mm.req_left) + ' \u062c\u0646\u064a\u0647') +
           (Number(mm.req_sub_left || 0) > 0 ? row('\u0627\u0634\u062a\u0631\u0627\u0643 \u0633\u0646\u0648\u064a ' + esc2(mm.req_year || ''), n(mm.req_sub_left) + ' \u062c\u0646\u064a\u0647') : '') +
           (Number(mm.req_act_left || 0) > 0 ? row('\u0623\u0646\u0634\u0637\u0629', n(mm.req_act_left) + ' \u062c\u0646\u064a\u0647') : '') +
-          '<div class="hint" style="margin-top:10px">\u0627\u0644\u0623\u0633\u0628\u0627\u0628:</div>' +
+          
           leftRows.map(function (x, i) {
-            return row(n(i + 1) + '. ' + n(x.left) + ' \u062c\u0646\u064a\u0647', '\u0627\u0644\u0633\u0628\u0628: ' + esc2(x.label || ''));
+            return row(n(i + 1) + '. ' + n(x.left) + ' \u062c\u0646\u064a\u0647', esc2(x.label || ''));
           }).join('');
       }
       if (!mm.req_has_act) html += '<div class="hint" style="margin-top:8px">\u0645\u0634 \u0645\u0633\u062c\u0644 \u0641\u064a \u0645\u0639\u0633\u0643\u0631</div>';
