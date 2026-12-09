@@ -3691,11 +3691,25 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       };
     });
     root.querySelectorAll('[data-rdel]').forEach(function (b) {
-      b.onclick = function () {
+      b.onclick = async function () {
+        const rid = b.dataset.rdel;
         if (roles.length <= 1) { toast('لازم يفضل دور واحد على الأقل', 'bad'); return; }
-        const used = (PS.exceptions || []).some(function (x) { return x.role === b.dataset.rdel; });
+        const used = (PS.exceptions || []).some(function (x) { return x.role === rid; });
         if (used) { toast('الدور عليه استثناءات — شيلها الأول', 'bad'); return; }
-        save({ roles: roles.filter(function (r) { return r.id !== b.dataset.rdel; }) });
+        let list = (window.ACCT && window.ACCT.list) || [];
+        if (!list.length) {
+          try { const d = await api('/api/accounts'); list = (d && d.accounts) || []; window.ACCT.list = list; } catch (e) { list = []; }
+        }
+        const onRole = list.filter(function (a) { return a.roleId === rid; });
+        if (onRole.length) {
+          const cnt = onRole.length;
+          const word = cnt === 2 ? 'حسابين' : (cnt >= 3 && cnt <= 10 ? 'حسابات' : 'حساب');
+          toast('الدور عليه ' + n(cnt) + ' ' + word + ' — غيّر دورهم الأول', 'bad');
+          return;
+        }
+        const nm = (roles.find(function (r) { return r.id === rid; }) || {}).name || '';
+        if (typeof window.confirm === 'function' && !window.confirm('أشيل دور «' + nm + '»؟ محدش متسجل عليه، والحذف بيتسجل في سجل التعديلات.')) return;
+        save({ roles: roles.filter(function (r) { return r.id !== rid; }) });
       };
     });
     const addBtn = document.getElementById('addRole');
