@@ -662,6 +662,8 @@ var getSession = /* @__PURE__ */ __name(async (req, env) => {
   const exs = Array.isArray(st.exceptions) ? st.exceptions : [];
   const ex = exs.find((x) => !!x && (x.key === "account:" + acc.id || (acc.memberKey && x.key === "person:" + acc.memberKey) || (x.user && x.user === acc.user) || (x.name && (x.name === acc.name || x.name === acc.user))));
   if (ex && ex.perms) eff = Object.assign(eff, ex.perms);
+  if (!eff.notes) eff.notes = eff.edit || "none";
+  if (!eff.audit) eff.audit = eff.view || "none";
   return { kind: "account", uid: acc.id, name: acc.name, user: acc.user, role: role.name, roleId: acc.roleId || "", sector: acc.sector || "", perms: eff };
 }, "getSession");
 // ===== Layer 10: نطاق قائد القطاع — السياق بيتقفل على قطاعه على السيرفر =====
@@ -684,6 +686,8 @@ var lv = /* @__PURE__ */ __name((sess, act) => {
   // الملاحظات: لو الدور مش محدد لها صلاحية صريحة، تاخد نفس مستوى «edit» بتاعه — يعني
   // مفيش تغيير في السلوك لحد ما حد يظبطها بنفسه من المصفوفة.
   if (act === "notes") return (sess.perms || {}).edit || "none";
+  // السجل: لو الدور مش محدد له صلاحية صريحة، ياخد مستوى «view» بتاعه — مفيش حد بيفقد وصوله.
+  if (act === "audit") return (sess.perms || {}).view || "none";
   return "none";
 }, "lv");
 // وضع المستخدم الواحد: التطبيق لكرو لوحده، فكل حساب داخل بيشوف ويعمل كل حاجة.
@@ -691,7 +695,7 @@ var lv = /* @__PURE__ */ __name((sess, act) => {
 // lv(sess, act) === "view" || lv(sess, act) === "edit"
 // الصلاحيات بتتفرض على السيرفر: none ممنوع، view قراءة، edit تعديل كامل.
 // جلسة الزائر (قراءة عامة) بتفضل بتقرا زي ما هي بالظبط، ومبتكتبش.
-var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes"];
+var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes", "audit"];
 var canSee = /* @__PURE__ */ __name((sess, act) => {
   if (!sess) return false;
   // الزائر بياخد صلاحياته من perms بتاعته بالظبط، مش "أي حاجة": التليفونات والرقم القومي
@@ -788,7 +792,7 @@ var ROUTE_ACT = {
   "/api/export": "export", "/api/export/full": "export", "/api/export/csv": "export", "/api/export/doc": "export",
   "/api/export/members": "export", "/api/export/reference": "export", "/api/import": "edit",
   "/api/pass": "view",
-  "/api/accounts": "accounts", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "accounts", "/api/logins": "accounts",
+  "/api/accounts": "accounts", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "audit", "/api/logins": "accounts",
   "/api/backup": "accounts", "/api/doc/seed": "accounts", "/api/migrate21": "accounts",
   "/api/settings": "view", "/api/tpl": "view", "/api/rules": "view",
   "/api/structure": "view", "/api/graph": "struct", "/api/struct/parse": "edit",
@@ -3434,7 +3438,7 @@ var index_default = {
     }
     // ===== v3: سجل الدخول وسجل التدقيق بيانات إدارية — مش جزء من القراءة العامة =====
     // نفس نموذج الصلاحيات: جلسة الماستر أو حساب بصلاحية accounts=edit. الزائر 401، وأي حساب تاني 403.
-    if ((p === "/api/audit" || p === "/api/logins") && !canAccounts(sess)) {
+    if ((p === "/api/audit" || p === "/api/logins") && !canSee(sess, "audit")) {
       if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644" }, 401);
       return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
     }
@@ -5304,6 +5308,7 @@ var index_default = {
           stOut.roles = (stOut.roles || []).map((r) => {
             const pm = Object.assign({}, r.perms || {});
             if (!pm.notes) pm.notes = pm.edit || "none";
+            if (!pm.audit) pm.audit = pm.view || "none";
             return Object.assign({}, r, { perms: pm });
           });
           return json({ settings: stOut });
