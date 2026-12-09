@@ -5098,6 +5098,8 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   const TL = { filter: 'all', q: '' };
 
   const dayOf = (ts) => String(ts || '').slice(0, 10);
+  // سطور قديمة في السجل ممكن تكون فيها ملح/هاش من تعديل حساب — نغطيها في العرض
+  const maskSecrets = (t) => String(t == null ? '' : t).replace(/"(salt|hash|pass|password|token|secret|pin|cvv)"\s*:\s*"[^"]*"/gi, '"$1":"•••"');
   const dayLabel = (d) => {
     try {
       const dt = new Date(d + 'T00:00:00');
@@ -5124,7 +5126,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         items.push({ kind: 'edit', ts: r.ts, who: r.actor || '', title: r.action || '', sub: r.detail || '', mid: r.member_id || 0 });
       });
       (audit.rows || []).forEach(function (r) {
-        items.push({ kind: 'edit', ts: r.ts, who: r.who || '', title: r.what || '', sub: [r.target, r.field, r.before ? r.before + ' → ' + r.after : ''].filter(Boolean).join(' · ') });
+        items.push({ kind: 'edit', ts: r.ts, who: r.who || '', title: r.what || '', sub: maskSecrets([r.target, r.field, r.before ? r.before + ' → ' + r.after : ''].filter(Boolean).join(' · ')) });
       });
       pays.forEach(function (p) {
         items.push({ kind: 'pay', ts: p.ts, who: p.actor || '', title: (p.voided ? 'دفعة ملغية ' : 'دفعة ') + p.receipt, sub: (p.name || '') + ' · ' + money(p.amount) + ' · ' + (p.way || ''), key: p.key || '', mid: p.memberId || 0, pay: p });

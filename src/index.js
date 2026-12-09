@@ -6,8 +6,10 @@ var bad = /* @__PURE__ */ __name((m, s = 400) => json({ error: m }, s), "bad");
 var n2 = /* @__PURE__ */ __name((v) => Number(v || 0).toLocaleString("en-US"), "n2");
 var logVal = /* @__PURE__ */ __name((v) => {
   if (v === void 0 || v === null) return "";
-  const s = typeof v === "string" ? v : JSON.stringify(v);
+  let s = typeof v === "string" ? v : JSON.stringify(v);
   if (s == null) return "";
+  // ممنوع يتحفظ أو يتعرض في السجل أي سر: ملح التشفير أو الهاش أو كلمة السر أو توكن
+  s = String(s).replace(/"(salt|hash|pass|password|token|secret|pin|cvv)"\s*:\s*"[^"]*"/gi, '"$1":"•••"');
   return s.length <= 200 ? s : ("تغيّر " + s.length + " بايت");
 }, "logVal");
 var logEdit = /* @__PURE__ */ __name(async (env, rec) => {
