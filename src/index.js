@@ -386,7 +386,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
-var BUILD_STAMP = "2026-12-09-count-10";
+var BUILD_STAMP = "2026-12-09-count-11";
 var RULES_KEY = "rules_v1";
 var RULE_DEFS = [
   { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
@@ -2058,7 +2058,7 @@ async function docRoute(p, req, env, sess, u) {
     const doc = await docLoad(env);
     const list = scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف");
     const out = { members: list.length, paid_n: 0, req: 0, no_reg: 0, src: "kv-doc", at: doc.updated_at };
-    list.forEach((m) => { if (docPaid(m, doc) > 0) out.paid_n++; out.req += Number(m.req || 0); });
+    list.forEach((m) => { if (docPaid(m, doc) > 0) out.paid_n++; out.req += docReq(m); });
     if (!paid) { out.paid_n = 0; out.req = 0; }
     return json(out);
   }
