@@ -386,7 +386,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
-var BUILD_STAMP = "2026-12-09-pay-doc-7";
+var BUILD_STAMP = "2026-12-09-cash-8";
 var RULES_KEY = "rules_v1";
 var RULE_DEFS = [
   { key: "absence_limit", value: "4", kind: "num", label: "حد الغياب", note: "عدد الاجتماعات اللي بعدها يظهر تنبيه الغياب" },
@@ -4285,6 +4285,31 @@ var index_default = {
       if (p === "/api/pay2" && req.method === "POST") {
         const b = await req.json().catch(() => ({}));
         const actor = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
+        if (b.docpurge) {
+          if (!isAdminMoney(sess)) return json({ error: "\u0645\u0645\u0646\u0648\u0639" }, 403);
+          const docQ = await docLoad(env);
+          const idxQ = (docQ.payments || []).findIndex(function (x) { return String(x.receipt) === String(b.docpurge); });
+          if (idxQ < 0) return bad("\u0627\u0644\u062D\u0631\u0643\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
+          const payQ = docQ.payments[idxQ];
+          docQ.payments.splice(idxQ, 1);
+          let cashRemoved = 0;
+          try {
+            const rawC = await env.SCOUT_KV.get("cash");
+            const booksC = rawC ? JSON.parse(rawC) : [];
+            let changed = false;
+            (booksC || []).forEach(function (bk2) {
+              const bfr = (bk2.entries || []).length;
+              bk2.entries = (bk2.entries || []).filter(function (e2) { return String(e2.receipt || "") !== String(payQ.receipt); });
+              cashRemoved += bfr - bk2.entries.length;
+              if (bfr !== bk2.entries.length) changed = true;
+            });
+            if (changed) await env.SCOUT_KV.put("cash", JSON.stringify(booksC));
+          } catch (e) {
+          }
+          docLog(docQ, { at: (/* @__PURE__ */ new Date()).toISOString(), actor: String(sess.name || "\u0623\u062F\u0645\u0646"), kind: "paypurge", memberId: payQ.memberId, member: payQ.name, field: "\u062D\u0631\u0643\u0629 \u062F\u0641\u0639", before: String(payQ.receipt) + " " + String(payQ.amount), after: "", note: "\u0645\u0633\u062D \u062D\u0631\u0643\u0629 \u062F\u0641\u0639 \u062A\u062C\u0631\u064A\u0628\u064A\u0629 \u2014 \u062A\u0635\u062D\u064A\u062D \u0641\u062D\u0635" });
+          await docSave(env, docQ);
+          return json({ ok: true, removed: payQ.receipt, amount: payQ.amount, cash_removed: cashRemoved, src: "kv-doc" });
+        }
         if (b.purge) {
           if (!isAdminMoney(sess)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0633\u062D \u062D\u0631\u0643\u0629 \u0645\u0644\u063A\u064A\u0629 \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", code: 403 }, 403);
           const res2 = await purgeVoid(env, String(b.purge), actor);
@@ -4321,7 +4346,20 @@ var index_default = {
             docLog(docP, { at: nowP.toISOString(), actor: actor, kind: "payment", memberId: mP.id, member: mP.name, field: "p" + slotP, before: 0, after: amount, receipt: receiptP, way: way, note: "\u062F\u0641\u0639\u0629 \u0645\u0633\u062C\u0644\u0629 \u0645\u0646 \u0627\u0644\u062A\u0637\u0628\u064A\u0642" });
             docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowP.toISOString(), receipt: receiptP, voided: false });
             await docSave(env, docP);
-            return json({ ok: true, receipt: receiptP, slot: slotP, memberId: mP.id, member: docMemberOut(mP, docP), src: "kv-doc" });
+            let cashAdded = 0;
+            try {
+              const rawC = await env.SCOUT_KV.get("cash");
+              let booksC = rawC ? JSON.parse(rawC) : [];
+              if (!Array.isArray(booksC)) booksC = [];
+              let bkC = booksC.find(function (x) { return String(x.id) === "sub"; }) || booksC.find(function (x) { return String(x.kind) === "\u0633\u0646\u0648\u064A"; });
+              if (!bkC) { bkC = { id: "sub", name: "\u062E\u0632\u0646\u0629 \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A", kind: "\u0633\u0646\u0648\u064A", entries: [] }; booksC.push(bkC); }
+              bkC.entries = bkC.entries || [];
+              bkC.entries.push({ id: Date.now(), dir: "in", amount: amount, note: "\u062F\u0641\u0639\u0629 " + mP.name + " \u2014 \u0625\u064A\u0635\u0627\u0644 " + receiptP, who: actor, ts: nowP.toISOString(), receipt: receiptP, memberId: mP.id });
+              await env.SCOUT_KV.put("cash", JSON.stringify(booksC));
+              cashAdded = 1;
+            } catch (e) {
+            }
+            return json({ ok: true, receipt: receiptP, slot: slotP, memberId: mP.id, member: docMemberOut(mP, docP), cash: cashAdded, src: "kv-doc" });
           }
         } catch (e) {
         }
