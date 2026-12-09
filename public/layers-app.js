@@ -583,11 +583,14 @@
     if (typeof prevAtt === 'function') prevAtt(root);
     setTimeout(async function () {
       const page = document.getElementById('page');
-      if (!page || document.getElementById('attChain')) return;
+      if (!page) return;
+      page.querySelectorAll('#attChain, .attChainWrap').forEach(function (el) { el.remove(); });
       let d = null;
       try { d = await fetch('/api/att/chain', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
       if (!d) return;
       const wrap = document.createElement('div');
+      wrap.id = 'attChain';
+      wrap.className = 'attChainWrap';
       wrap.innerHTML = card('سلسلة الغياب', 'حد الغياب ' + nm(d.limit) + ' اجتماعات',
         '<div class="hint">' + nm(d.attendance_rows) + ' تسجيل حضور · ' + nm(d.meetings.length) + ' اجتماع · ' + nm(d.streaks) + ' فرد عليه غياب متصل</div>' +
         (d.flagged.length ? d.flagged.map(function (x) {
@@ -596,6 +599,9 @@
             '<div class="row" style="margin-top:6px"><button class="chip" data-att-c="' + x.member_id + '">تم التواصل</button></div></div>';
         }).join('') : '<div class="empty">مفيش حد وصل حد الغياب</div>'), 'attChain');
       page.appendChild(wrap);
+      // في رندرين بيلفّوا مع بعض: يفضل كارت واحد بس
+      var dups = page.querySelectorAll('.attChainWrap');
+      for (var di = 0; di < dups.length - 1; di++) { if (dups[di] !== wrap) dups[di].remove(); }
       wrap.querySelectorAll('[data-att-c]').forEach(function (b) {
         b.onclick = async function () {
           const r = await fetch('/api/att/chain', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ member_id: Number(b.dataset.attC), note: 'تم التواصل من شاشة الحضور' }) });

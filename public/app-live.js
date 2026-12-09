@@ -2059,7 +2059,7 @@
       box.id = 'attCard';
       box.innerHTML = C('تسجيل حضور حقيقي' + (sec ? ' — ' + esc(sec) : ''),
         '<div class="hint">اختار مين حاضر النهاردة (أول ٦٠ في القطاع)</div>' +
-        list.map((m) => '<label class="row between" style="padding:6px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(m.name) + '<span class="hint" style="display:block">' + esc(m.s) + '</span></span><input type="checkbox" data-at="' + esc(m.k) + '"></div>').join('') +
+        list.map((m) => '<label style="display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid #f1f2f6;width:100%;box-sizing:border-box"><input type="checkbox" data-at="' + esc(m.k) + '" style="flex:0 0 auto;width:18px;height:18px;margin:0"><span style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere;text-align:start"><b style="font-size:13px;display:block;line-height:1.35">' + esc(m.name) + '</b><span class="hint" style="display:block">' + esc(m.s) + '</span></span></label>').join('') +
         '<button class="btn wide" id="attSave" style="margin-top:10px">سجّل الحضور</button>' +
         '<div class="hint" style="margin-top:8px">كل تسجيل بيتحفظ باسم اللي سجّله ووقته، وبيظهر في ملف الفرد كـ«آخر حضور».</div>', n(list.length) + ' فرد');
       root.appendChild(box);
