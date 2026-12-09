@@ -4180,6 +4180,8 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   const api = (u, b) => fetch(u, b ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) } : { cache: 'no-store' }).then((r) => r.json().catch(() => ({})));
   const FIELDS = [['name', 'الاسم'], ['stage', 'المرحلة'], ['notes', 'ملاحظات'], ['status', 'الحالة'], ['nid', 'الرقم القومي']];
   const gridCanNid = () => { try { const p = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(p.nid || 'none') !== 'none'; } catch (e) { return false; } };
+  // الأزرار الممنوعة بتتخفي مش بتترفض بس: من غير صلاحية تعديل مفيش «أضف الفرد» ولا «حذف».
+  const gridCanEdit = () => { try { const p = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(p.edit || 'none') === 'edit'; } catch (e) { return false; } };
   const gridCols = () => FIELDS.filter((f) => f[0] !== 'nid' || gridCanNid());
   const G = { q: '', st: '', rows: [], sel: {}, page: 0, msg: '', pend: null, last: null };
   window.GRID = G;
@@ -4208,7 +4210,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           '<td><input type="checkbox" data-sel="' + esc(m.key) + '" ' + (G.sel[m.key] ? 'checked' : '') + '></td>' +
           '<td class="hint">' + esc(m.sector) + ' · ' + esc(m.no) + '</td>' +
           gridCols().map((f) => '<td><input class="in cell" data-k="' + esc(m.key) + '" data-f="' + f[0] + '" value="' + esc(m[f[0]] || '') + '"></td>').join('') +
-          '<td><button class="btn ghost sm" data-del="' + esc(m.key) + '">حذف</button></td>' +
+          '<td>' + (gridCanEdit() ? '<button class="btn ghost sm" data-del="' + esc(m.key) + '">حذف</button>' : '') + '</td>' +
           '</tr>';
       }).join('');
       const bar = G.pend
@@ -4227,7 +4229,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         '<input class="in" id="aid" placeholder="رقم قومي (اختياري)" style="width:145px">' +
         '<input class="in" id="ant" placeholder="ملاحظات" style="flex:1;min-width:110px">' +
         '<select class="in" id="ast" style="width:90px"><option>نشط</option><option>مجمد</option></select>' +
-        '<button class="btn sm" id="gadd">أضف الفرد</button></div>' +
+        (gridCanEdit() ? '<button class="btn sm" id="gadd">أضف الفرد</button>' : '<span class="hint">الإضافة محتاجة صلاحية تعديل</span>') + '</div>' +
         '<div class="hint" style="margin-top:4px">التحقق على السيرفر: رقم قومي ١٤ رقم غير مكرر، تليفون ١٠ أرقام على الأقل، والمرحلة تتبع القطاع.</div></div>' +
         '<div class="hint" style="margin-top:6px">بتعدّل في الخلية وبتحفظ لوحدها لما تخرج منها. كل تعديل بيمر على نفس بوابة السيرفر (تحقق + صلاحية + تدقيق قبل/بعد). صفحة ' + (G.page + 1) + '</div>' +
         (G.msg ? '<div class="notice" style="margin-top:6px">' + esc(G.msg) + '</div>' : '') + '</div>' +
