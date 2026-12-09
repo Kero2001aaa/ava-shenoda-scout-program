@@ -162,7 +162,7 @@
             if (!(amt > 0)) { toast('اكتب مبلغ صحيح', 'bad'); return false; }
             const res = await fetch('/api/pay2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, amount: amt, way, actor: 'أدمن', name: m.name }) }).then((r) => r.json()).catch(() => null);
             if (!res || !res.ok) { toast((res && res.error) || 'مش قادر أحفظ', 'bad'); return false; }
-            R.pays.push(res.pay); await window.applyMoney();
+            if (res.pay) R.pays.push(res.pay); await window.applyMoney();
             toast('اتحفظت — إيصال ' + res.receipt, 'ok');
             if (CUR === 'members') S.members($('#page'));
             if (CUR === 'money') S.money($('#page'));
@@ -1130,7 +1130,7 @@
   // ===== البروفايل الكامل =====
   const row = (a, b) => `<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>${a}</span><b>${b === '' || b == null ? '—' : b}</b></div>`;
   function payBlock(m, key) {
-    const mine = (R.pays || []).filter((p) => p.key === key);
+    const mine = (R.pays || []).filter((p) => p && p.key === key);
     return `<div class="notice" style="margin:6px 0 8px">فلوس المعسكر (نشاط) — مش الاشتراك السنوي</div>` +
       row('مدفوع', n(m.paidNow)) + row('باقي', n(m.leftNow)) + row('مطلوب', n(m.rq)) +
       `<div class="hint" style="margin-top:8px">أقساط: ١ ${m.p1 ? n(m.p1) : '—'} · ٢ ${m.p2 ? n(m.p2) : '—'} · ٣ ${m.p3 ? n(m.p3) : '—'}</div>` +
@@ -1165,7 +1165,7 @@
       if (!(amt > 0)) { toast('اكتب مبلغ صحيح', 'bad'); return false; }
       const res = await api('/api/pay2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, amount: amt, way, actor: who(), name: m.name }) }).catch(() => null);
       if (!res || !res.ok) { toast((res && res.error) || 'مش قادر أحفظ', 'bad'); return false; }
-      R.pays.push(res.pay);
+      if (res.pay) R.pays.push(res.pay);
       await window.applyMoney();
       toast('اتحفظت — إيصال ' + res.receipt, 'ok');
       if (CUR === 'members') S.members($('#page')); if (CUR === 'money') S.money($('#page')); if (CUR === 'home') S.home($('#page'));
@@ -1450,7 +1450,7 @@
             if (!(amt > 0)) { toast('اكتب مبلغ', 'bad'); return false; }
             const r = await post('/api/pay2', { key: m.k, amount: amt, way, actor: who(), name: m.name, year: ((document.getElementById('psYear') || {}).value || '').trim(), book: (document.getElementById('psBook') || {}).value || '' }).catch(() => null);
             if (!r || !r.ok) { toast((r && r.error) || 'مش قادر أحفظ', 'bad'); return false; }
-            (R.pays = R.pays || []).push(r.pay);
+            if (r.pay) (R.pays = R.pays || []).push(r.pay);
             await window.applyMoney();
             toast('اتحفظت — ' + r.receipt, 'ok');
             if (CUR === 'members') S.members(document.getElementById('page'));
