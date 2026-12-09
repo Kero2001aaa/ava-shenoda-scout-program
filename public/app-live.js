@@ -462,7 +462,7 @@
         <div style="margin-top:8px"><div class="hint">الفرد</div><select class="in" id="pfM"><option value="">— اختار —</option>${inSec.map((m) => `<option value="${esc2(m.k)}" ${PS.key === m.k ? 'selected' : ''}>${esc2(m.name)}</option>`).join('')}</select></div>
         <div style="margin-top:8px"><div class="hint">المرحلة اللي اتجاوزها</div><input class="in" id="pfS" list="psStages" value="${esc2(PS.stage)}" placeholder="مثال: المرحلة الأولى"><datalist id="psStages">${stages.map((x) => `<option value="${esc2(x)}">`).join('')}</datalist></div>
         <div style="margin-top:8px"><div class="hint">التاريخ</div><input class="in" id="pfD" type="date" value="${esc2(PS.date || today())}"></div>
-        <div style="margin-top:8px"><div class="hint">السبب / ملاحظة</div><input class="in" id="pfR" value="${esc2(PS.reason)}" placeholder="اختياري"></div>
+        <div style="margin-top:8px"><div class="hint">ملاحظة</div><input class="in" id="pfR" value="${esc2(PS.reason)}" placeholder="اختياري"></div>
         <button class="btn wide" id="pfSave" ${PS.busy ? 'disabled' : ''}>احفظ الاجتياز</button>
         ${PS.msg ? `<div class="empty" style="color:${PS.msgKind === 'err' ? '#b42318' : '#0E7A57'};margin-top:6px">${esc2(PS.msg)}</div>` : ''}
       `)}
@@ -1181,7 +1181,7 @@
         const okGo = window.confirm('إنت هتدفع أكتر من الباقي.\nالباقي: ' + leftNow + ' ج.م\nالزيادة: ' + diff + ' ج.م\n\nمتأكد إنك عايز تكمل؟');
         if (!okGo) { toast('اتلغى — مفيش دفعة اتسجلت', 'bad'); return false; }
         const why = window.prompt('سبب الزيادة (إجباري — بيتسجل مع الدفعة وفي سجل التعديلات):', '');
-        if (why == null || !String(why).trim()) { toast('السبب مطلوب — الدفعة الزيادة ما اتسجلتش', 'bad'); return false; }
+        if (why == null || !String(why).trim()) { toast('لازم تكتب ملاحظة — الدفعة الزيادة ما اتسجلتش', 'bad'); return false; }
         overReason = String(why).trim().slice(0, 200);
       }
       const res = await api('/api/pay2', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, amount: amt, way, actor: who(), name: m.name, over_reason: overReason }) }).catch(() => null);
@@ -1493,7 +1493,7 @@
               const diffQ = Math.round((amt - leftQ) * 100) / 100;
               if (!window.confirm('إنت هتدفع أكتر من الباقي.\nالباقي: ' + leftQ + ' ج.م\nالزيادة: ' + diffQ + ' ج.م\n\nمتأكد إنك عايز تكمل؟')) { toast('اتلغى — مفيش دفعة اتسجلت', 'bad'); return false; }
               const whyQ = window.prompt('سبب الزيادة (إجباري — بيتسجل مع الدفعة وفي سجل التعديلات):', '');
-              if (whyQ == null || !String(whyQ).trim()) { toast('السبب مطلوب — الدفعة الزيادة ما اتسجلتش', 'bad'); return false; }
+              if (whyQ == null || !String(whyQ).trim()) { toast('لازم تكتب ملاحظة — الدفعة الزيادة ما اتسجلتش', 'bad'); return false; }
               overReasonQ = String(whyQ).trim().slice(0, 200);
             }
             const r = await post('/api/pay2', { key: m.k, amount: amt, way, actor: who(), name: m.name, year: ((document.getElementById('psYear') || {}).value || '').trim(), book: (document.getElementById('psBook') || {}).value || '', over_reason: overReasonQ }).catch(() => null);
