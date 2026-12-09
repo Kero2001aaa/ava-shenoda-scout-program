@@ -1955,6 +1955,7 @@ async function docRoute(p, req, env, sess, u) {
   }
   if (p === "/api/export/reference") return referenceDownload(u);
   if (p === "/api/cash") {
+    if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
     const rawC = await env.SCOUT_KV.get("cash");
     let books = [];
     try { books = rawC ? JSON.parse(rawC) : []; } catch (e) { books = []; }
@@ -2049,6 +2050,12 @@ async function docRoute(p, req, env, sess, u) {
   const money = canSee(sess, "money");
   const sc = scopeSectorOf(sess);
   const scoped = (list) => (sc ? list.filter((m) => m.sector === sc) : list);
+  // قفل القراءة العامة على مسار المستند: نفس سلوك مسار الجداول (الحي) — أي قراءة
+  // من غير جلسة بتترفض 401، ما عدا مسارات الدخول والتسجيل اللي لازم تفضل مفتوحة.
+  const PUB_OK = ["/api/me", "/api/login", "/api/logout", "/api/signup", "/api/sectors-public", "/api/health", "/api/version"];
+  if ((!sess || sess.kind === "public") && PUB_OK.indexOf(p) < 0) {
+    return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
+  }
   // بوابة الصلاحيات لمسارات المستند: الشاشات دي بتتنفذ قبل بوابة المسارات القديمة،
   // فبتقفل هنا بنفس القاعدة: none ممنوع، view قراءة، edit تعديل.
   const moneyRead = () => canSee(sess, "money") || canSee(sess, "paid");
@@ -3130,6 +3137,7 @@ var index_default = {
     }
     if (p === "/api/approvals") {
       const sessP = await getSession(req, env);
+      if (!sessP || sessP.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
       if (!sessP) return json({ error: "محتاج تسجيل دخول" }, 401);
       const accsP = await kvJson(env, "accounts", []);
       const listP = await kvJson(env, "approvers", []);
@@ -3310,6 +3318,7 @@ var index_default = {
     }
     if (p === "/api/positions") {
       const sessP = await getSession(req, env);
+      if (!sessP || sessP.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
       const stLoad = /* @__PURE__ */ __name(async () => {
         let st = { positions: [], titles: [], source: "", updated: "", by: "" };
         try {
@@ -3470,6 +3479,7 @@ var index_default = {
       if (gateRes) return gateRes;
     }
     if (p === "/api/fees") {
+      if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
       const feeRes = await feesRoute(p, req, env, sess, u);
       if (feeRes) return feeRes;
     }
@@ -3565,6 +3575,7 @@ var index_default = {
 
       // ===== Layer 19: المناصب ↔ الأفراد =====
       if (p === "/api/positions") {
+        if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
         const sc = scopeSectorOf(sess);
         if (req.method === "GET") {
           const pos = (await env.DB.prepare("SELECT p.id, p.label, p.title_id, p.dept_id, p.parent_id, p.member_id, t.name AS title, d.name AS dept, m.name AS member, m.sector FROM rel_position p LEFT JOIN lk_title t ON t.id = p.title_id LEFT JOIN lk_dept d ON d.id = p.dept_id LEFT JOIN members m ON m.id = p.member_id ORDER BY p.id").all()).results || [];
@@ -3804,6 +3815,7 @@ var index_default = {
         return json({ nodes, edges, chains, tables: tbls.length, at: (/* @__PURE__ */ new Date()).toISOString(), src: "doc" });
       }
       if (p === "/api/fees") {
+        if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
         if (req.method === "GET") {
           const u2 = new URL(req.url);
           const mId = Number(u2.searchParams.get("member") || 0);
