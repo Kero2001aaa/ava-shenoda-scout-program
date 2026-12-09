@@ -2972,6 +2972,9 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     const secs = []; (R.rows || []).forEach((m) => { if (m.s && secs.indexOf(m.s) < 0) secs.push(m.s); });
     const chip = (k, v, label, cur) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-xk="' + k + '" data-xv="' + esc(v) + '">' + esc(label) + '</button>';
     const l = X.what === 'members' ? members() : null;
+    // التصدير والاستيراد محتاجين صلاحية: قبل كده زرار التصدير كان بيفضل شغال لأي حد ويصدّر من المتصفح نفسه
+    const canExport = (typeof can !== 'function') || can('export');
+    const canImport = (typeof can !== 'function') || can('edit');
 
     const plan = X.plan;
     const planHtml = plan
@@ -2986,7 +2989,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       : '<div class="hint">اختار ملف الأول.</div>';
 
     root.innerHTML =
-      C('١) تصدير', `
+      C('١) تصدير', (canExport ? `
         <div class="chips">${WHAT.map((w) => chip('what', w[0], w[1], X.what)).join('')}</div>
         ${X.what === 'members' ? `
           <input class="in" id="xq" placeholder="اسم…" value="${esc(X.q)}" style="margin-top:8px">
@@ -2998,13 +3001,13 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           <div class="chips">${chip('sub', '', 'الكل', X.sub)}${chip('sub', 'paid', 'مسدد', X.sub)}${chip('sub', 'unpaid', 'لسه', X.sub)}</div>` : ''}
         <div class="hint" style="margin-top:10px">الصيغة</div>
         <div class="chips" style="margin:4px 0 8px">${chip('fmt', 'csv', 'CSV (يفتح في Excel)', X.fmt)}${chip('fmt', 'json', 'JSON', X.fmt)}</div>
-        <button class="btn wide" id="xGo">نزّل ${X.what === 'members' ? n(l.length) + ' فرد' : 'الملف'}</button>`, 'الفلتر الأول') +
-      C('٢) استيراد ملف', `
+        <button class="btn wide" id="xGo">نزّل ${X.what === 'members' ? n(l.length) + ' فرد' : 'الملف'}</button>` : '<div class="empty">التصدير مقفول لصلاحيتك — محتاج صلاحية «تصدير» من الأدمن.</div>'), 'الفلتر الأول') +
+      C('٢) استيراد ملف', (canImport ? `
         <div class="hint">ملف CSV (من Excel: Save as → CSV). البرنامج بيقرا الملف، بيطابق كل سطر بعضو، وبيعرضلك التغييرات قبل ما تحفظ.</div>
         <label class="btn wide" for="xFile" style="margin-top:10px;display:block;text-align:center">اختار ملف CSV من جهازك</div>
         <input type="file" id="xFile" accept=".csv,text/csv" style="display:none">
         <div class="hint" style="margin-top:8px">${X.fname ? 'الملف: ' + esc(X.fname) + ' · ' + n((X.rows || []).length) + ' سطر' : 'لسه مفيش ملف'}</div>
-        ${X.head ? '<div class="hint" style="margin-top:10px">طابق كل عمود بالحقل اللي بيمثله:</div>' + X.head.map((h, i) => '<div class="row" style="gap:8px;margin-top:6px"><span class="hint" style="flex:1">' + esc(h || ('عمود ' + (i + 1))) + '</span><select class="in" data-xm="' + i + '" style="flex:1">' + MAPS.map((mp) => '<option value="' + mp[0] + '" ' + ((X.map[i] || '') === mp[0] ? 'selected' : '') + '>' + mp[1] + '</option>').join('') + '</select></div>').join('') + '<button class="btn wide" id="xPrev" style="margin-top:10px">اعرض التغييرات</button>' : ''}`, 'قبل أي حفظ') +
+        ${X.head ? '<div class="hint" style="margin-top:10px">طابق كل عمود بالحقل اللي بيمثله:</div>' + X.head.map((h, i) => '<div class="row" style="gap:8px;margin-top:6px"><span class="hint" style="flex:1">' + esc(h || ('عمود ' + (i + 1))) + '</span><select class="in" data-xm="' + i + '" style="flex:1">' + MAPS.map((mp) => '<option value="' + mp[0] + '" ' + ((X.map[i] || '') === mp[0] ? 'selected' : '') + '>' + mp[1] + '</option>').join('') + '</select></div>').join('') + '<button class="btn wide" id="xPrev" style="margin-top:10px">اعرض التغييرات</button>' : ''}` : '<div class="empty">الاستيراد مقفول لصلاحيتك — محتاج صلاحية «تعديل» من الأدمن.</div>'), 'قبل أي حفظ') +
       C('٣) التغييرات قبل الحفظ', planHtml, plan ? n(plan.items.length) + ' تغيير' : '') +
       C('سجل الاستيراد', log.length ? log.map((e) => '<div class="v3"><div class="mhead"><b>' + n(e.count) + ' تغيير · ' + n(e.people) + ' فرد</b><span class="chip read">' + esc(dt(e.ts)) + '</span></div><div class="mrow-s">' + esc(e.who) + (e.note ? ' · ' + esc(e.note) : '') + '</div><button class="btn sm ghost" data-xrev="' + e.id + '" style="margin-top:6px;align-self:flex-start">رجّع الاستيراد ده</button></div>').join('') : '<div class="empty">مفيش استيراد لسه</div>', n(log.length) + ' عملية') +
       '<div class="card"><div class="hint">التصدير بيقرا اللي في البرنامج دلوقتي (بعد الدفعات والتعديلات). الاستيراد بيكتب فوق نسخة الشيتات في البرنامج بس — أي شيت أصلي مش بيتلمس.</div></div>';
@@ -3012,7 +3015,8 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     document.querySelectorAll('[data-xk]').forEach((b) => (b.onclick = () => { X[b.dataset.xk] = b.dataset.xv; X.plan = null; draw(root); }));
     const q = document.getElementById('xq');
     if (q) q.oninput = () => { X.q = q.value; const btn = document.getElementById('xGo'); if (btn) btn.textContent = 'نزّل ' + n(members().length) + ' فرد'; };
-    document.getElementById('xGo').onclick = async () => { try { await exportNow(); } catch (e) { toast('مش قادر أصدّر', 'bad'); } };
+    const xg = document.getElementById('xGo');
+    if (xg) xg.onclick = async () => { if (!canExport) { toast('التصدير مقفول لصلاحيتك', 'bad'); return; } try { await exportNow(); } catch (e) { toast('مش قادر أصدّر', 'bad'); } };
     const fi = document.getElementById('xFile');
     if (fi) fi.onchange = function () {
       const f = fi.files && fi.files[0]; if (!f) return;
