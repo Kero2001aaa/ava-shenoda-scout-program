@@ -3134,7 +3134,8 @@ var index_default = {
     }
     if (p === "/api/approvers") {
       const sessV = await getSession(req, env);
-      if (!sessV) return json({ error: "محتاج تسجيل دخول" }, 401);
+      if (!sessV || sessV.kind === "public") return json({ error: "محتاج تسجيل دخول", code: 401 }, 401);
+      if (!canSee(sessV, "accounts")) return json({ error: "ممنوع — مالكش صلاحية «accounts»", need: "accounts", code: 403 }, 403);
       const listV = await kvJson(env, "approvers", []);
       const canV = sessV.kind === "master" || (sessV.perms || {}).edit === "edit";
       if (req.method === "GET") {
@@ -3179,6 +3180,7 @@ var index_default = {
     if (p === "/api/approvals") {
       const sessP = await getSession(req, env);
       if (!sessP || sessP.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
+      if (!canSee(sessP, "accounts")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \u00ABaccounts\u00BB", need: "accounts", code: 403 }, 403);
       if (!sessP) return json({ error: "محتاج تسجيل دخول" }, 401);
       const accsP = await kvJson(env, "accounts", []);
       const listP = await kvJson(env, "approvers", []);
@@ -3360,6 +3362,7 @@ var index_default = {
     if (p === "/api/positions") {
       const sessP = await getSession(req, env);
       if (!sessP || sessP.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
+      if (!canSee(sessP, "view")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \u00ABview\u00BB", need: "view", code: 403 }, 403);
       const stLoad = /* @__PURE__ */ __name(async () => {
         let st = { positions: [], titles: [], source: "", updated: "", by: "" };
         try {
