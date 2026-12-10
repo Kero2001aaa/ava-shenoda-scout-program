@@ -812,7 +812,7 @@
           rowBox.querySelector('[data-ryes]').onclick = function () {
             postTo('/api/reset/code', { rid: id }).then(function (j) {
               if (j && j.ok && j.code) {
-                window.prompt('كلمة سر مؤقتة لـ ' + (j.user || '') + ' — ابعتها للشخص على واتساب. يفتح /reset ويكتب اسم المستخدم وكلمة السر المؤقتة ويحط كلمة سر جديدة', j.code);
+                window.prompt('كلمة سر مؤقتة لـ ' + (j.user || '') + ' — ابعتها للشخص على واتساب. يدخل بيها عادي من شاشة الدخول (بالاسم أو بالرقم القومي) والبرنامج هيوديه على طول لصفحة كلمة سر جديدة', j.code);
               }
               paint(true);
             });

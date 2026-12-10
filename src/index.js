@@ -323,7 +323,7 @@ function authPage(title, inner) {
     '.box{width:100%;max-width:360px;padding:22px;background:#fff;color:#12203f;border-radius:18px;box-sizing:border-box}' +
     'h1{font-size:18px;margin:0 0 6px}p{font-size:13px;color:#5a6480;margin:0 0 14px}' +
     'label{display:block;font-size:12.5px;color:#5a6480;margin:10px 0 4px}' +
-    'input{width:100%;padding:12px;border:1px solid #d5dae6;border-radius:12px;font-size:15px;box-sizing:border-box;font-family:inherit}' +
+    'input,select{width:100%;padding:12px;border:1px solid #d5dae6;border-radius:12px;font-size:15px;box-sizing:border-box;font-family:inherit;background:#fff;color:#12203f}' +
     'button{width:100%;margin-top:14px;padding:13px;border:0;border-radius:12px;background:#1c2f6b;color:#fff;font-size:15px;font-weight:600}' +
     '.err{color:#b42318;font-size:12.5px;margin-top:10px;min-height:16px}' +
     '.ok{background:#0E7A57;border-radius:12px;padding:12px;margin-top:12px;color:#fff;font-size:13.5px;line-height:1.6}' +
@@ -671,7 +671,7 @@ var getSession = /* @__PURE__ */ __name(async (req, env) => {
   if (ex && ex.perms) eff = Object.assign(eff, ex.perms);
   if (!eff.notes) eff.notes = eff.edit || "none";
   if (!eff.audit) eff.audit = eff.view || "none";
-  return { kind: "account", uid: acc.id, name: acc.name, user: acc.user, role: role.name, roleId: acc.roleId || "", sector: acc.sector || "", perms: eff };
+  return { kind: "account", uid: acc.id, name: acc.name, user: acc.user, role: role.name, roleId: acc.roleId || "", sector: acc.sector || "", perms: eff, temp: !!rec.temp, codeKey: rec.codeKey || "" };
 }, "getSession");
 // ===== Layer 10: نطاق قائد القطاع — السياق بيتقفل على قطاعه على السيرفر =====
 var NO_SCOPE_SECTOR = "__no_sector__";
@@ -807,7 +807,7 @@ var ROUTE_ACT = {
   "/api/store": "view", "/api/att": "view"
 };
 // مسارات الدخول نفسها: مبتتحسبش على البوابة (مفيش جلسة قبلها)
-var PUBLIC_API = ["/api/login", "/api/forgot", "/api/setup", "/api/signup", "/api/verify/status", "/api/logout", "/api/me", "/api/health", "/api/sectors-public", "/api/visit", "/api/wa/inbound", "/api/reset/verify", "/api/reset/use", "/api/export/reference"];
+var PUBLIC_API = ["/api/login", "/api/forgot", "/api/setup", "/api/signup", "/api/verify/status", "/api/logout", "/api/me", "/api/health", "/api/sectors-public", "/api/visit", "/api/wa/inbound", "/api/export/reference", "/api/reset/use"];
 // ===== كلمة السر المؤقتة: صلاحية لوحدها (resets) + بتشتغل مرة واحدة بالعد مش بالوقت =====
 var RESET_ALPHA = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 var resetCanEdit = /* @__PURE__ */ __name((sess) => lv(sess, "resets") === "edit", "resetCanEdit");
@@ -840,13 +840,31 @@ var resetFind = /* @__PURE__ */ __name(async (env, user, code) => {
 /* ===== تأكيد بيانات طلب الاستعادة: تليفون الفرد + تاريخ الميلاد + الرقم القومي =====
    المقارنة على صيغة موحّدة، ومفيش أي قيمة من اللي بيكتبها الشخص بتتخزن — بس عدد المطابقات وأسماء الحقول. */
 var resetPhoneKey = /* @__PURE__ */ __name((v) => String(v || "").replace(/\D/g, "").replace(/^0+/, "").slice(-9), "resetPhoneKey");
-var resetBirthKey = /* @__PURE__ */ __name((v) => {
+/* تاريخ الميلاد بيتخزن ويتعرض يوم/شهر/سنة. المقارنة بتتحول لصيغة واحدة في الآخر. */
+var birthParts = /* @__PURE__ */ __name((v) => {
   const x = String(v || "").trim();
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(x);
-  if (m) return m[1] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[3]).slice(-2);
+  if (m) return { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) };
   m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/.exec(x);
-  if (m) return m[3] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[1]).slice(-2);
-  return "";
+  if (m) return { y: Number(m[3]), m: Number(m[2]), d: Number(m[1]) };
+  return null;
+}, "birthParts");
+var birthNorm = /* @__PURE__ */ __name((v) => {
+  const p = birthParts(v);
+  if (!p) return String(v || "").trim();
+  return ("0" + p.d).slice(-2) + "/" + ("0" + p.m).slice(-2) + "/" + p.y;
+}, "birthNorm");
+var birthOk = /* @__PURE__ */ __name((v) => {
+  if (!String(v || "").trim()) return true;
+  const p = birthParts(v);
+  if (!p) return false;
+  if (p.y < 1900 || p.y > 2100) return false;
+  const dt = new Date(Date.UTC(p.y, p.m - 1, p.d));
+  return dt.getUTCFullYear() === p.y && dt.getUTCMonth() === p.m - 1 && dt.getUTCDate() === p.d;
+}, "birthOk");
+var resetBirthKey = /* @__PURE__ */ __name((v) => {
+  const p = birthParts(v);
+  return p ? p.y + "-" + ("0" + p.m).slice(-2) + "-" + ("0" + p.d).slice(-2) : "";
 }, "resetBirthKey");
 var resetNidKey = /* @__PURE__ */ __name((v) => String(v || "").replace(/\D/g, "").slice(0, 14), "resetNidKey");
 var resetCheckMember = /* @__PURE__ */ __name((doc, acc, b) => {
@@ -1260,7 +1278,7 @@ var memberPatchCheck = /* @__PURE__ */ __name((patch) => {
 var MEMBER_FIELDS = {
   name: { max: 80, check: /* @__PURE__ */ __name((v) => nameCheck(v), "check") },
   nid: { max: 20, perm: "nid", check: /* @__PURE__ */ __name((v) => (!String(v || "").trim() ? "" : nidCheck(v)), "check") },
-  birth: { max: 20, perm: "nid", check: /* @__PURE__ */ __name((v) => (!String(v || "").trim() ? "" : dateOk(String(v).trim()) ? "" : "تاريخ الميلاد لازم يكون بالشكل 2001-11-24"), "check") },
+  birth: { max: 20, perm: "nid", check: /* @__PURE__ */ __name((v) => (birthOk(v) ? "" : "تاريخ الميلاد لازم يكون يوم/شهر/سنة صحيحين"), "check") },
   status: { max: 10, check: /* @__PURE__ */ __name((v) => (MEMBER_STATUS.indexOf(String(v || "").trim()) >= 0 ? "" : "الحالة لازم تكون: نشط أو مجمد أو محذوف"), "check") },
   stage: { max: 20, check: /* @__PURE__ */ __name((v) => String(v || "").trim() ? "" : "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0645\u0637\u0644\u0648\u0628\u0629", "check") },
   phone1: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
@@ -1302,10 +1320,11 @@ var applyMemberEdit = /* @__PURE__ */ __name(async (env, sess, ids, patch, actor
     for (const k of keys) {
       const before = m[k] == null ? "" : String(m[k]);
       const raw = patch[k];
-      const after = k === "req" ? String(Number(raw || 0)) : raw == null ? "" : String(raw);
+      const rawV = k === "birth" ? birthNorm(raw) : raw;
+      const after = k === "req" ? String(Number(raw || 0)) : rawV == null ? "" : String(rawV);
       if (before === after) continue;
       sets.push(k + " = ?");
-      binds.push(k === "req" ? Number(raw || 0) : raw);
+      binds.push(k === "req" ? Number(raw || 0) : rawV);
       ch.push({ field: k, before, after });
     }
     if (!ch.length) continue;
@@ -1549,7 +1568,7 @@ document.getElementById('b').onclick=async function(){
   var v=document.getElementById('p').value;
   var us=document.getElementById('u').value.trim();
   var r=await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({user:us,pass:v})});
-  if(r.ok){location.reload();}else{var j={};try{j=await r.json();}catch(e){}document.getElementById('e').textContent=j.error||'\u0627\u0644\u062F\u062E\u0648\u0644 \u0645\u0634 \u0645\u0638\u0628\u0648\u0637';}
+  if(r.ok){var jj={};try{jj=await r.json();}catch(e){}location.href=(jj&&jj.next)||'/';}else{var j={};try{j=await r.json();}catch(e){}document.getElementById('e').textContent=j.error||'\u0627\u0644\u062F\u062E\u0648\u0644 \u0645\u0634 \u0645\u0638\u0628\u0648\u0637';}
 };
 document.getElementById('p').addEventListener('keydown',function(e){if(e.key==='Enter')document.getElementById('b').click();});
 document.getElementById('u').addEventListener('keydown',function(e){if(e.key==='Enter')document.getElementById('p').focus();});
@@ -2383,9 +2402,10 @@ async function docRoute(p, req, env, sess, u) {
       const ch = [];
       for (const k of keysE) {
         const before = m[k] == null ? "" : String(m[k]);
-        const after = k === "req" ? String(Number(patch[k] || 0)) : patch[k] == null ? "" : String(patch[k]);
+        const rawE = k === "birth" ? birthNorm(patch[k]) : patch[k];
+        const after = k === "req" ? String(Number(patch[k] || 0)) : rawE == null ? "" : String(rawE);
         if (before === after) continue;
-        m[k] = k === "req" ? Number(patch[k] || 0) : patch[k];
+        m[k] = k === "req" ? Number(patch[k] || 0) : rawE;
         ch.push({ field: k, before, after });
       }
       if (!ch.length) continue;
@@ -2477,14 +2497,14 @@ async function docRoute(p, req, env, sess, u) {
     const sectorN = String(b.sector || "").trim();
     const stageN = String(b.stage || "").trim();
     const nidN = nidDigits(b.nid || "");
-    const birthN = String(b.birth || "").trim();
+    const birthN = birthNorm(String(b.birth || "").trim());
     const notesN = String(b.notes || "");
     const statusN = String(b.status || "نشط").trim();
     const errsN = {};
     const eName = nameCheck(nameN); if (eName) errsN.name = eName;
     ["phone1", "phone2", "phone3"].forEach((k) => { const v = String(b[k] || "").trim(); if (v) { const e = phoneCheck(v); if (e) errsN[k] = e; } });
     if (nidN) { const eNid = nidCheck(nidN); if (eNid) errsN.nid = eNid; }
-    if (birthN && !dateOk(birthN)) errsN.birth = "تاريخ الميلاد لازم يكون بالشكل 2001-11-24";
+    if (!birthOk(birthN)) errsN.birth = "تاريخ الميلاد لازم يكون يوم/شهر/سنة صحيحين";
     if (!sectorN) errsN.sector = "اختار القطاع";
     else if (Object.keys(STAGE_BY_SECTOR).indexOf(sectorN) < 0) errsN.sector = "القطاع مش من قايمة القطاعات";
     if (!stageN) errsN.stage = "اختار المرحلة";
@@ -3153,6 +3173,18 @@ var index_default = {
   async __fetch(req, env) {
     const u = new URL(req.url);
     const p = u.pathname;
+    // ===== جلسة كلمة سر مؤقتة: مسموح لها بس تحط كلمة سر جديدة، مش أي حاجة تانية =====
+    if (p !== "/reset" && p !== "/api/reset/use" && p !== "/api/logout" && p !== "/api/me" && p !== "/api/login" && !/\.(js|css|png|jpe?g|svg|ico|webmanifest|woff2?)$/i.test(p)) {
+      const tokT = req.headers.get("x-scout-session") || readCookie(req, "scout_sid");
+      if (tokT) {
+        const allT = await kvJson(env, "sessions", {});
+        const recT = allT[tokT];
+        if (recT && recT.temp) {
+          if (p.indexOf("/api/") === 0) return json({ error: "\u0644\u0627\u0632\u0645 \u062A\u062D\u0637 \u0643\u0644\u0645\u0629 \u0633\u0631 \u062C\u062F\u064A\u062F\u0629 \u0627\u0644\u0623\u0648\u0644", need: "newpass", code: 403 }, 403);
+          return Response.redirect(u.origin + "/reset", 302);
+        }
+      }
+    }
     // التصدير الكامل وملفات CSV مش مفتوحين للقراءة العامة: محتاجين تسجيل دخول
     if (p.startsWith("/api/export") && p !== "/api/export/reference") {
       const sExp = await getSession(req, env);
@@ -3178,17 +3210,27 @@ var index_default = {
         if (eff === "pending") { await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "pending", ip: ipL, dev: uaL }); return json({ error: "\u062D\u0633\u0627\u0628\u0643 \u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646 \u2014 \u0644\u0648 \u0627\u0644\u0623\u062F\u0645\u0646 \u0641\u0639\u0651\u0644\u0643 \u0644\u0633\u0647\u060C \u0627\u0633\u062A\u0646\u0649 \u0644\u062D\u0638\u0629 \u0648\u062C\u0631\u0651\u0628 \u062A\u0627\u0646\u064A" }, 403);; }
         if (eff === "off" || eff === "deleted") { await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "off", ip: ipL, dev: uaL }); return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u0648\u0642\u0648\u0641" }, 403);; }
         const h = await hashPass(pass, acc.salt || "");
-        if (h !== acc.hash) { await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "wrong", ip: ipL, dev: uaL }); return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);; }
+        let tempIn = false, codeKeyIn = "";
+        if (h !== acc.hash) {
+          const rawT = await env.SCOUT_KV.get("auth:reset:acc:" + acc.id);
+          if (rawT) {
+            try {
+              const oT = JSON.parse(rawT) || {};
+              if (oT.k && String(await resetCodeKey(pass)) === String(oT.k) && await env.SCOUT_KV.get(oT.k)) { tempIn = true; codeKeyIn = String(oT.k); }
+            } catch (e) {}
+          }
+        }
+        if (h !== acc.hash && !tempIn) { await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "wrong", ip: ipL, dev: uaL }); return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);; }
         const tok = randHex(24);
         const sessions = await kvJson(env, "sessions", {});
-        sessions[tok] = { uid: acc.id, ts: (/* @__PURE__ */ new Date()).toISOString() };
+        sessions[tok] = { uid: acc.id, ts: (/* @__PURE__ */ new Date()).toISOString(), temp: tempIn ? 1 : 0, codeKey: tempIn ? codeKeyIn : "" };
         Object.keys(sessions).forEach((k) => {
           if (sessions[k] && sessions[k].ts && Date.now() - new Date(sessions[k].ts).getTime() > 30 * 864e5) delete sessions[k];
         });
         await env.SCOUT_KV.put("sessions", JSON.stringify(sessions));
         await logEdit(env, { who: acc.name || acc.user, what: "\u062F\u062E\u0648\u0644 \u062D\u0633\u0627\u0628", target: acc.user, field: "\u062F\u0648\u0631", before: "", after: acc.roleId || "" });
         await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "ok", ip: ipL, dev: uaL });
-        return new Response(JSON.stringify({ ok: true, name: acc.name, role: acc.roleId || "" }), { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "set-cookie": "scout_sid=" + tok + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" } });
+        return new Response(JSON.stringify({ ok: true, name: acc.name, role: acc.roleId || "", temp: tempIn, next: tempIn ? "/reset" : "/" }), { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "set-cookie": "scout_sid=" + tok + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" } });
       }
       const recPass0 = await passRecord(env);
       if (!recPass0 && !String(env.SCOUT_PASS || "")) return json({ error: "\u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u0634 \u0645\u062A\u0638\u0628\u0637 \u2014 \u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u0645\u0634 \u0645\u062A\u0633\u062C\u0644\u0629" }, 503);
@@ -3219,38 +3261,38 @@ var index_default = {
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: h });
     }
     if (p === "/reset" && req.method === "GET") {
-      const innerR = '<h1>كلمة سر مؤقتة</h1><p>اكتب اسم المستخدم وكلمة السر المؤقتة اللي وصلك من الإدارة، وبعدها انت اللي بتحط كلمة السر الجديدة بنفسك.</p>' +
-        '<div id="s1">' +
-        '<label>اسم المستخدم</label><input id="ru" autocomplete="username" dir="ltr">' +
-        '<label>كلمة السر المؤقتة</label><input id="rc" autocomplete="one-time-code" dir="ltr" placeholder="XXXX-XXXX">' +
-        '<button id="r1">كمّل</button><div class="err" id="re"></div></div>' +
-        '<div id="s2" style="display:none">' +
-        '<div class="ok" id="rwho"></div>' +
+      const sessR0 = await getSession(req, env);
+      if (!sessR0 || sessR0.kind !== "account" || !sessR0.temp) return Response.redirect(u.origin + "/login", 302);
+      const innerR = '<h1>كلمة سر جديدة</h1><p>انت داخل بكلمة السر المؤقتة اللي وصلك من الإدارة. حطّ كلمة سر جديدة بتاعتك، وبعدها هتكمل في البرنامج عادي.</p>' +
+        '<div class="ok" id="rwho">الحساب: ' + escH(sessR0.name || sessR0.user || "") + '</div>' +
         '<label>كلمة السر الجديدة (٨ حروف على الأقل)</label><input id="rn" type="password" autocomplete="new-password">' +
         '<label>تأكيد كلمة السر</label><input id="rn2" type="password" autocomplete="new-password">' +
-        '<button id="r2">احفظ كلمة السر</button><div class="err" id="re2"></div></div>' +
+        '<button id="r2">احفظ كلمة السر</button><div class="err" id="re2"></div>' +
         '<div class="ok" id="rdone" style="display:none"></div>' +
-        '<div style="margin-top:12px;text-align:center"><a href="/login">رجوع للدخول</a></div>' +
-        '<script>var RU="",RC="";document.getElementById("r1").onclick=async function(){var e=document.getElementById("re");e.textContent="";var u=document.getElementById("ru").value.trim(),c=document.getElementById("rc").value.trim();if(!u||!c){e.textContent="اكتب اسم المستخدم وكلمة السر المؤقتة";return;}var r=await fetch("/api/reset/verify",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:u,code:c})});var j={};try{j=await r.json()}catch(x){}if(!r.ok){e.textContent=j.error||"كلمة السر المؤقتة غلط";return;}RU=u;RC=c;document.getElementById("s1").style.display="none";document.getElementById("s2").style.display="block";document.getElementById("rwho").textContent="الحساب: "+(j.name||u);};' +
-        'document.getElementById("r2").onclick=async function(){var e=document.getElementById("re2");e.textContent="";var n=document.getElementById("rn").value,n2=document.getElementById("rn2").value;if(n.length<8){e.textContent="كلمة السر الجديدة لازم ٨ حروف على الأقل";return;}if(n!==n2){e.textContent="كلمتين السر مش زي بعض";return;}var r=await fetch("/api/reset/use",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:RU,code:RC,next:n})});var j={};try{j=await r.json()}catch(x){}if(!r.ok){e.textContent=j.error||"مش قادر";return;}document.getElementById("s2").style.display="none";var d=document.getElementById("rdone");d.style.display="block";d.textContent="اتظبطت. ادخل باسم المستخدم وكلمة السر الجديدة من شاشة الدخول.";};<\/script>';
-      return new Response(authPage("كلمة سر مؤقتة", innerR), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+        '<script>document.getElementById("r2").onclick=async function(){var e=document.getElementById("re2");e.textContent="";var n=document.getElementById("rn").value,n2=document.getElementById("rn2").value;if(n.length<8){e.textContent="كلمة السر الجديدة لازم ٨ حروف على الأقل";return;}if(n!==n2){e.textContent="كلمتين السر مش زي بعض";return;}var r=await fetch("/api/reset/use",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({next:n})});var j={};try{j=await r.json()}catch(x){}if(!r.ok){e.textContent=j.error||"مش قادر";return;}document.getElementById("rn").style.display="none";document.getElementById("rn2").style.display="none";document.getElementById("r2").style.display="none";var d=document.getElementById("rdone");d.style.display="block";d.textContent="اتظبطت. كلمة السر الجديدة شغالة — ادخل البرنامج.";setTimeout(function(){location.href="/";},1400);};<\/script>';
+      return new Response(authPage("كلمة سر جديدة", innerR), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (p === "/forgot" && req.method === "GET") {
+      const bdD = Array.from({ length: 31 }, (_, i) => '<option value="' + (i + 1) + '">' + (i + 1) + '</option>').join('');
+      const bdM = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"].map((mn, i) => '<option value="' + (i + 1) + '">' + mn + '</option>').join('');
+      const bdY = (() => { const o = []; const y0 = (/* @__PURE__ */ new Date()).getFullYear(); for (let y = y0; y >= 1930; y--) o.push('<option value="' + y + '">' + y + '</option>'); return o.join(''); })();
       const innerF = '<h1>نسيت كلمة السر</h1><p>اكتب اسم المستخدم أو رقمك القومي، وثلاث حاجات عنك انت: تليفونك انت (مش تليفون ولي الأمر)، تاريخ ميلادك، ورقمك القومي. لو دخلت باسم المستخدم، أي اتنين من التلاتة لازم يطابقوا ملفك. ولو دخلت بالرقم القومي، الرقم القومي نفسه مش بيتحسب — لازم تليفونك وتاريخ ميلادك يطابقوا الاتنين. ولو مش مطابقين، الطلب بيوصل للإدارة برضه والمسؤول بيتأكد منك بنفسه قبل ما يطلعلك كلمة سر مؤقتة. مش بنقول إذا كان الحساب موجود ولا لأ.</p>' +
         '<label>اسم المستخدم أو الرقم القومي</label><input id="u" placeholder="اسم المستخدم أو ١٤ رقم" autocomplete="username">' +
         '<label>تليفونك انت (مش تليفون ولي الأمر)</label><input id="p" inputmode="numeric" autocomplete="off" placeholder="01xxxxxxxxx">' +
-        '<label>تاريخ الميلاد</label><input id="d" type="date" autocomplete="off">' +
+        '<label>تاريخ الميلاد (يوم / شهر / سنة)</label><div style="display:flex;gap:6px"><select id="bd" style="flex:1"><option value="">يوم</option>' + bdD + '</select><select id="bm" style="flex:1.35"><option value="">شهر</option>' + bdM + '</select><select id="by" style="flex:1.1"><option value="">سنة</option>' + bdY + '</select></div>' +
         '<div id="nwrap"><label>الرقم القومي</label><input id="n" inputmode="numeric" maxlength="14" autocomplete="off" placeholder="١٤ رقم"></div>' +
         '<button id="b">ابعت الطلب</button><div class="err" id="e"></div>' +
         '<div class="ok" id="okC" style="display:none"></div>' +
         '<div id="okU" style="display:none;margin-top:10px;padding:10px;border-radius:10px;background:#fff4e5;color:#8a4b00;font-size:13.5px;line-height:1.7"></div>' +
-        '<div style="margin-top:10px;text-align:center"><a href="/reset">معايا كلمة سر مؤقتة من الإدارة</a></div>' +
         '<div style="margin-top:12px;text-align:center"><a href="/login">رجوع للدخول</a></div>' +
+        '<div style="margin-top:10px;text-align:center;font-size:12.5px;color:#5a6480">لما الإدارة تبعتلك كلمة سر مؤقتة، ادخل بيها عادي من شاشة الدخول بالاسم أو بالرقم القومي، والبرنامج هيوديك على طول لصفحة كلمة سر جديدة.</div>' +
         '<script>var UW=document.getElementById("nwrap"),UN=document.getElementById("n");' +
         'document.getElementById("u").oninput=function(){var q=String(this.value||"").replace(/\\s/g,"");var isNid=/^\\d{14}$/.test(q);if(UW)UW.style.display=isNid?"none":"block";if(UN)UN.disabled=isNid;};' +
         'document.getElementById("b").onclick=async function(){var e=document.getElementById("e");e.textContent="";' +
         'var u=document.getElementById("u").value.trim();if(!u){e.textContent="اكتب اسم المستخدم أو الرقم القومي";return;}' +
-        'var p=document.getElementById("p").value.trim(),d=document.getElementById("d").value.trim(),n=(UN&&!UN.disabled)?UN.value.trim():"";' +
+        'var p=document.getElementById("p").value.trim(),n=(UN&&!UN.disabled)?UN.value.trim():"";' +
+        'var d1=document.getElementById("bd").value,d2=document.getElementById("bm").value,d3=document.getElementById("by").value;' +
+        'var d=(d1&&d2&&d3)?(("0"+d1).slice(-2)+"/"+("0"+d2).slice(-2)+"/"+d3):"";' +
         'var c=document.getElementById("okC"),w=document.getElementById("okU");c.style.display="none";w.style.display="none";' +
         'var r=await fetch("/api/forgot",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:u,phone:p,birth:d,nid:n})});' +
         'var j={};try{j=await r.json();}catch(x){}' +
@@ -3861,32 +3903,33 @@ if (p === "/api/master-pass" && req.method === "POST") {
         await logEdit(env, { who: String(sess.name || sess.user || ""), what: "إلغاء كلمة سر مؤقتة", target: aRX.user, field: "كلمة السر المؤقتة", before: "شغالة", after: "ملغية" });
         return json({ ok: true });
       }
-      if (p === "/api/reset/verify" && req.method === "POST") {
-        const bRV = await req.json().catch(() => ({}));
-        const hitRV = await resetFind(env, bRV.user, bRV.code);
-        if (!hitRV) return json({ error: "كلمة السر المؤقتة غلط أو اتستخدمت قبل كده" }, 400);
-        return json({ ok: true, user: hitRV.acc.user, name: hitRV.acc.name || "" });
-      }
       if (p === "/api/reset/use" && req.method === "POST") {
+        if (!sess || sess.kind !== "account" || !sess.temp) return json({ error: "لازم تدخل بكلمة السر المؤقتة الأول", code: 401 }, 401);
         const bRU = await req.json().catch(() => ({}));
         const nextRU = String(bRU.next || "");
         if (nextRU.length < 8 || nextRU.length > 200) return bad("كلمة السر الجديدة لازم ٨ حروف على الأقل");
-        const hitRU = await resetFind(env, bRU.user, bRU.code);
-        if (!hitRU) return bad("كلمة السر المؤقتة غلط أو اتستخدمت قبل كده", 400);
-        const accRU = hitRU.acc;
+        const keyRU = String(sess.codeKey || "");
+        const rawRU = keyRU ? await env.SCOUT_KV.get(keyRU) : null;
+        if (!rawRU) return bad("كلمة السر المؤقتة اتستخدمت أو اتلغت — اطلب واحدة جديدة من الإدارة", 400);
+        const accsRU = await kvJson(env, "accounts", []);
+        const accRU = accsRU.find((a) => a.id === sess.uid);
+        if (!accRU) return bad("الحساب مش موجود", 404);
         accRU.salt = randHex(16);
         accRU.hash = await hashPass(nextRU, accRU.salt);
         accRU.pass_changed = (/* @__PURE__ */ new Date()).toISOString();
-        accRU.pass_via = "code";
-        await env.SCOUT_KV.put("accounts", JSON.stringify(hitRU.accs));
-        await env.SCOUT_KV.delete(hitRU.key);
+        accRU.pass_via = "temp";
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accsRU));
+        await env.SCOUT_KV.delete(keyRU);
         await env.SCOUT_KV.delete("auth:reset:acc:" + accRU.id);
         const reqsRU = await kvJson(env, "pass_requests", []);
         let closedRU = 0;
         reqsRU.forEach((r) => { if (r.user === accRU.user && !r.done) { r.done = true; r.done_at = (/* @__PURE__ */ new Date()).toISOString(); r.done_by = "كلمة سر مؤقتة"; closedRU++; } });
         if (closedRU) await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsRU));
+        const tokRU = req.headers.get("x-scout-session") || readCookie(req, "scout_sid");
+        const sessAll = await kvJson(env, "sessions", {});
+        if (tokRU && sessAll[tokRU]) { sessAll[tokRU].temp = 0; sessAll[tokRU].codeKey = ""; await env.SCOUT_KV.put("sessions", JSON.stringify(sessAll)); }
         await logEdit(env, { who: accRU.name || accRU.user, what: "دخول بكلمة سر مؤقتة", target: accRU.user, field: "كلمة السر", before: "", after: "اتغيرت", note: "كلمة السر المؤقتة اتستخدمت مرة واحدة واتشالت" });
-        return json({ ok: true });
+        return json({ ok: true, done: true, next: "/" });
       }
           if (p === "/api/fees") {
       if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);

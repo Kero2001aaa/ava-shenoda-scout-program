@@ -3737,7 +3737,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           .then(function (r) { return r.json(); })
           .then(function (j) {
             if (j && j.ok && j.code) {
-              window.prompt('كلمة سر مؤقتة لـ ' + (j.user || '') + ' — ابعتها للشخص على واتساب. يفتح /reset ويكتب اسم المستخدم وكلمة السر المؤقتة ويحط كلمة سر جديدة', j.code);
+              window.prompt('كلمة سر مؤقتة لـ ' + (j.user || '') + ' — ابعتها للشخص على واتساب. يدخل بيها عادي من شاشة الدخول (بالاسم أو بالرقم القومي) والبرنامج هيوديه على طول لصفحة كلمة سر جديدة', j.code);
             } else if (typeof toast === 'function') {
               toast((j && j.error) || 'مش قادر', 'bad');
             }
@@ -4506,6 +4506,46 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   }, 200);
 })();
 
+/* ===== منتقي تاريخ الميلاد: يوم / شهر / سنة — اختيار من قوايم، مش كتابة ===== */
+window.BIRTH = (function () {
+  const pad = (v) => ('0' + v).slice(-2);
+  const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  const parse = function (v) {
+    const s = String(v == null ? '' : v).trim();
+    if (!s) return null;
+    let m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/.exec(s);
+    if (m) return { d: Number(m[1]), m: Number(m[2]), y: Number(m[3]) };
+    m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+    if (m) return { d: Number(m[3]), m: Number(m[2]), y: Number(m[1]) };
+    return null;
+  };
+  const val = (d, m, y) => ((d && m && y) ? pad(d) + '/' + pad(m) + '/' + y : '');
+  const norm = function (v) { const p = parse(v); return p ? val(p.d, p.m, p.y) : ''; };
+  const text = function (v) { const p = parse(v); return p ? val(p.d, p.m, p.y) : (String(v == null ? '' : v).trim() || '—'); };
+  const html = function (name, v) {
+    const p = parse(v) || {};
+    const now = (new Date()).getFullYear();
+    let oD = '<option value="">يوم</option>';
+    for (let i = 1; i <= 31; i++) oD += '<option value="' + i + '"' + (p.d === i ? ' selected' : '') + '>' + i + '</option>';
+    let oM = '<option value="">شهر</option>';
+    MONTHS.forEach(function (mn, i) { const k = i + 1; oM += '<option value="' + k + '"' + (p.m === k ? ' selected' : '') + '>' + mn + '</option>'; });
+    let oY = '<option value="">سنة</option>';
+    for (let y = now; y >= 1930; y--) oY += '<option value="' + y + '"' + (p.y === y ? ' selected' : '') + '>' + y + '</option>';
+    return '<div data-bd="' + name + '" style="display:flex;gap:6px">' +
+      '<select class="in" data-bd-d style="flex:1;min-width:0">' + oD + '</select>' +
+      '<select class="in" data-bd-m style="flex:1.35;min-width:0">' + oM + '</select>' +
+      '<select class="in" data-bd-y style="flex:1.1;min-width:0">' + oY + '</select></div>';
+  };
+  const read = function (root, name) {
+    if (!root) return '';
+    const box = root.querySelector('[data-bd="' + name + '"]');
+    if (!box) return '';
+    const g = function (sel) { const el = box.querySelector(sel); return el ? el.value : ''; };
+    return val(g('[data-bd-d]'), g('[data-bd-m]'), g('[data-bd-y]'));
+  };
+  return { parse: parse, val: val, norm: norm, text: text, html: html, read: read };
+})();
+
 /* ===== خطوة ٣٣-ج: واجهات التعديل — جريد زي الشيت + تعديل في السطر + تعديل جماعي + استيراد/تصدير ===== */
 (function () {
   const S = (window.SCREENS = window.SCREENS || {});
@@ -4517,7 +4557,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   // الأزرار الممنوعة بتتخفي مش بتترفض بس: من غير صلاحية تعديل مفيش «أضف الفرد» ولا «حذف».
   const gridCanEdit = () => { try { const p = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(p.edit || 'none') === 'edit'; } catch (e) { return false; } };
   const gridCols = () => FIELDS.filter((f) => (f[0] !== 'nid' && f[0] !== 'birth') || gridCanNid());
-  const G = { q: '', st: '', rows: [], sel: {}, page: 0, msg: '', pend: null, last: null };
+  const G = { q: '', st: '', rows: [], sel: {}, page: 0, msg: '', pend: null, last: null, bd: null };
   window.GRID = G;
   window.quickEdit = function (q) { G.q = q || ''; G.page = 0; G.sel = {}; try { if (typeof go === 'function') go('grid'); } catch (e) {} };
 
@@ -4543,14 +4583,17 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         return '<tr data-row="' + esc(m.key) + '">' +
           '<td><input type="checkbox" data-sel="' + esc(m.key) + '" ' + (G.sel[m.key] ? 'checked' : '') + '></td>' +
           '<td class="hint">' + esc(m.sector) + ' · ' + esc(m.no) + '</td>' +
-          gridCols().map((f) => '<td><input class="in cell" data-k="' + esc(m.key) + '" data-f="' + f[0] + '" value="' + esc(m[f[0]] || '') + '"></td>').join('') +
+          gridCols().map((f) => (f[0] === 'birth'
+            ? '<td><button class="btn ghost sm" data-bdbtn="' + esc(m.key) + '" style="white-space:nowrap">' + esc(window.BIRTH.text(m.birth)) + '</button></td>'
+            : '<td><input class="in cell" data-k="' + esc(m.key) + '" data-f="' + f[0] + '" value="' + esc(m[f[0]] || '') + '"></td>')).join('') +
           '<td>' + (gridCanEdit() ? '<button class="btn ghost sm" data-del="' + esc(m.key) + '">حذف</button>' : '') + '</td>' +
           '</tr>';
       }).join('');
       const bar = G.pend
         ? '<div class="card tight" style="padding:10px;border:1px solid #f0c36d;background:#fffaf0"><div class="row between"><b>تعديل: ' + esc(G.pend.label) + '</b><span class="hint">' + esc(G.pend.name) + '</span></div><div class="row between" style="margin-top:6px"><span>قبل</span><b>' + esc(G.pend.from || '—') + '</b></div><div class="row between" style="margin-top:4px"><span>بعد</span><b>' + esc(G.pend.to || '—') + '</b></div><div class="row" style="gap:8px;margin-top:8px"><button class="btn sm" id="gpvSave">احفظ التعديل</button><button class="btn ghost sm" id="gpvCancel">تراجع</button></div></div>'
         : (G.last ? '<div class="card tight" style="padding:10px"><div class="row between"><span class="hint">آخر تعديل: ' + esc(G.last.label) + ' من ' + esc(G.last.from || '—') + ' إلى ' + esc(G.last.to || '—') + '</span><button class="chip" id="gundo">تراجع</button></div></div>' : '');
-      root.innerHTML = bar + '<div class="card tight"><div class="row" style="gap:8px">' +
+      const bdBar = G.bd ? '<div class="card tight" style="padding:10px;border:1px solid #cfe0ff;background:#f7faff"><div class="row between"><b>تاريخ الميلاد</b><span class="hint">' + esc(G.bd.name) + '</span></div><div style="margin-top:6px">' + window.BIRTH.html('gbd', G.bd.cur) + '</div><div class="row" style="gap:6px;margin-top:8px"><button class="btn sm" id="gbdSave">احفظ</button><button class="btn ghost sm" id="gbdCancel">إلغاء</button></div></div>' : '';
+      root.innerHTML = bdBar + bar + '<div class="card tight"><div class="row" style="gap:8px">' +
         '<input class="in" id="gq" placeholder="دوّر بالاسم…" value="' + esc(G.q) + '" style="flex:1">' +
         '<select class="in" id="gst" style="width:110px">' + [['', 'كل الحالات'], ['نشط', 'نشط'], ['مجمد', 'مجمد'], ['محذوف', 'محذوف']].map((x) => '<option value="' + x[0] + '"' + (G.st === x[0] ? ' selected' : '') + '>' + x[1] + '</option>').join('') + '</select>' +
         '<button class="btn ghost sm" id="gprev">السابق</button><button class="btn ghost sm" id="gnext">التالي</button></div>' +
@@ -4561,7 +4604,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         '<input class="in" id="at" placeholder="المرحلة" style="width:125px">' +
         '<input class="in" id="ap" placeholder="تليفون" style="width:110px">' +
         '<input class="in" id="aid" placeholder="رقم قومي (اختياري)" style="width:145px">' +
-        '<input class="in" id="abd" placeholder="تاريخ الميلاد" style="width:150px" inputmode="numeric">' +
+        '<div style="width:230px">' + window.BIRTH.html('abd', '') + '</div>' +
         '<input class="in" id="ant" placeholder="ملاحظات" style="flex:1;min-width:110px">' +
         '<select class="in" id="ast" style="width:90px"><option>نشط</option><option>مجمد</option></select>' +
         (gridCanEdit() ? '<button class="btn sm" id="gadd">أضف الفرد</button>' : '<span class="hint">الإضافة محتاجة صلاحية تعديل</span>') + '</div>' +
@@ -4599,6 +4642,24 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           draw();
         };
       });
+      root.querySelectorAll('[data-bdbtn]').forEach(function (b) {
+        b.onclick = function () {
+          const m = G.rows.find((x) => x.key === b.dataset.bdbtn);
+          G.bd = { key: b.dataset.bdbtn, name: (m && m.name) || '', cur: (m && m.birth) || '' };
+          draw();
+        };
+      });
+      const bdSave = root.querySelector('#gbdSave');
+      if (bdSave) bdSave.onclick = async function () {
+        const v = window.BIRTH.read(root, 'gbd');
+        const m = G.rows.find((x) => x.key === G.bd.key);
+        if (!v) { if (typeof window.toast === 'function') window.toast('اختار يوم وشهر وسنة', 'bad'); return; }
+        if (!m) { G.bd = null; draw(); return; }
+        const done = await saveOne(m, { birth: v });
+        if (done) { m.birth = v; G.bd = null; draw(); }
+      };
+      const bdCancel = root.querySelector('#gbdCancel');
+      if (bdCancel) bdCancel.onclick = function () { G.bd = null; draw(); };
       const pvSave = root.querySelector('#gpvSave');
       if (pvSave) pvSave.onclick = async function () {
         const pd = G.pend;
@@ -4637,7 +4698,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const gadd = root.querySelector('#gadd');
       if (gadd) gadd.onclick = async function () {
         const v = function (id) { const el = root.querySelector(id); return el ? el.value : ''; };
-        const body = { name: v('#an'), sector: v('#as'), stage: v('#at'), phone1: v('#ap'), nid: v('#aid'), birth: v('#abd'), notes: v('#ant'), status: v('#ast') || 'نشط' };
+        const body = { name: v('#an'), sector: v('#as'), stage: v('#at'), phone1: v('#ap'), nid: v('#aid'), birth: window.BIRTH.read(root, 'abd'), notes: v('#ant'), status: v('#ast') || 'نشط' };
         const r = await api('/api/member/add', body);
         if (r && r.ok) {
           G.msg = 'اتضاف فرد جديد: ' + (r.key || '') + ((r.warnings && r.warnings.length) ? ' · ' + r.warnings.join(' · ') : '');
@@ -5047,7 +5108,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 /* ===== ٣٦. الفورم الكامل: كل حقول العضو في مرة واحدة ===== */
 (function () {
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const LAB = { name: 'الاسم', stage: 'المرحلة', phone1: 'تليفون ١', phone2: 'تليفون ٢', phone3: 'تليفون ٣', birth: 'تاريخ الميلاد (2001-11-24)', nid: 'الرقم القومي', notes: 'ملاحظات', sib_name: 'اسم الإخوة', has_sib: 'فيه إخوة', req: 'المطلوب', fee_cat_id: 'فئة السعر (رقم)', health: 'ملاحظات صحية' };
+  const LAB = { name: 'الاسم', stage: 'المرحلة', phone1: 'تليفون ١', phone2: 'تليفون ٢', phone3: 'تليفون ٣', birth: 'تاريخ الميلاد (يوم / شهر / سنة)', nid: 'الرقم القومي', notes: 'ملاحظات', sib_name: 'اسم الإخوة', has_sib: 'فيه إخوة', req: 'المطلوب', fee_cat_id: 'فئة السعر (رقم)', health: 'ملاحظات صحية' };
   const canIdF = () => { try { const p = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(p.nid || 'none') !== 'none'; } catch (e) { return false; } };
   window.fullForm = async function (key) {
     const d = await fetch('/api/member?key=' + encodeURIComponent(key), { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
@@ -5057,11 +5118,15 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     Object.keys(LAB).forEach((k) => { cur[k] = m[k] == null ? '' : String(m[k]); });
     const keys = Object.keys(LAB).filter((k) => (k !== 'nid' && k !== 'birth') || canIdF());
     const body = '<div class="hint">التغيير بس اللي هيتكتب. كل تعديل بيمر على بوابة السيرفر (تحقق + صلاحية + تدقيق قبل/بعد).</div>' +
-      keys.map((k) => '<div style="margin-top:8px"><div class="hint">' + LAB[k] + '</div><input class="in" data-k="' + k + '" value="' + esc(cur[k]) + '"></div>').join('');
+      keys.map((k) => '<div style="margin-top:8px"><div class="hint">' + LAB[k] + '</div>' + (k === 'birth' ? window.BIRTH.html('bf', cur[k]) : '<input class="in" data-k="' + k + '" value="' + esc(cur[k]) + '">') + '</div>').join('');
     modal('تعديل كامل', esc(m.name || key) + ' · ' + esc(key), body, [
       { label: 'احفظ', cls: 'btn', onClick: async (mask) => {
           const patch = {};
-          Object.keys(LAB).forEach((k) => { const el = mask.querySelector('[data-k="' + k + '"]'); if (el && String(el.value) !== cur[k]) patch[k] = el.value; });
+          Object.keys(LAB).forEach((k) => {
+            if (k === 'birth') { const v = window.BIRTH.read(mask, 'bf'); if (v && v !== window.BIRTH.norm(cur[k])) patch[k] = v; return; }
+            const el = mask.querySelector('[data-k="' + k + '"]');
+            if (el && String(el.value) !== cur[k]) patch[k] = el.value;
+          });
           if (!Object.keys(patch).length) { if (typeof toast === 'function') toast('مفيش تغيير', 'bad'); return false; }
           const r = await fetch('/api/member/edit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: key, patch: patch, actor: 'أدمن' }) }).then((x) => x.json()).catch(() => null);
           if (!r || !r.ok) { if (typeof toast === 'function') toast((r && r.error) || 'مش قادر أحفظ', 'bad'); return false; }
