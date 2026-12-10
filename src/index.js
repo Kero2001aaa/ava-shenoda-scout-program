@@ -889,7 +889,8 @@ async function feesSaveTbl(env, f) {
   const cats = (Array.isArray(f && f.cats) ? f.cats : []).filter((c) => c && c.id != null);
   const prices = (Array.isArray(f && f.prices) ? f.prices : []).filter((x) => x && x.cat_id != null && x.year);
   const pays = (Array.isArray(f && f.pays) ? f.pays : []).filter((x) => x && x.id != null);
-  const stmts = [env.DB.prepare("DELETE FROM lk_fee_cat"), env.DB.prepare("DELETE FROM lk_fee_price"), env.DB.prepare("DELETE FROM rel_fee_pay")];
+  // children first: the price row is tied to the category by a foreign key
+  const stmts = [env.DB.prepare("DELETE FROM rel_fee_pay"), env.DB.prepare("DELETE FROM lk_fee_price"), env.DB.prepare("DELETE FROM lk_fee_cat")];
   for (const c of cats) {
     stmts.push(env.DB.prepare("INSERT INTO lk_fee_cat (id, name, sort, active, created_at) VALUES (?,?,?,?,?)")
       .bind(Number(c.id) || 0, String(c.name || ""), Number(c.sort || 0), c.active !== false, c.created_at || null));
@@ -902,7 +903,8 @@ async function feesSaveTbl(env, f) {
     stmts.push(env.DB.prepare("INSERT INTO rel_fee_pay (id, member_key, member_id, cat_id, year_label, amount, ts, who, voided, note, data) VALUES (?,?,?,?,?,?,?,?,?,?,?::jsonb)")
       .bind(Number(y.id) || 0, String(y.key || ""), Number(y.member_id || 0), Number(y.cat_id || 0), String(y.year || ""), Number(y.amount || 0), y.ts || null, String(y.who || ""), !!y.voided, String(y.note || ""), JSON.stringify(y)));
   }
-  return tqRun(env, stmts);
+  for (const st of stmts) await st.run();
+  return true;
 }
 async function passLoadTbl(env) {
   return (await tq(env, "SELECT id, username, name, sector, stage, ts, done, confirmed, matched, checked, by_nid, checked_at, decided_by, decided_at FROM pass_requests ORDER BY ts NULLS LAST, id"))
