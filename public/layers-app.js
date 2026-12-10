@@ -749,8 +749,10 @@
             '</div>' +
             (x.code ? '<div class="mrow-s">فيه كلمة سر مؤقتة شغالة للحساب ده من ' + esc(String(x.code_at || '').slice(0, 10)) + '</div>' : '')
           : '';
-        return '<div class="v3"><div class="mhead"><b>' + esc(x.name || x.user) + '</b><span class="chip due">نسيت كلمة السر</span></div>' +
+        const vchip = x.confirmed ? '<span class="chip paid">متأكد من البيانات</span>' : '<span class="chip request">محتاج تراجع الشخص</span>';
+        return '<div class="v3"><div class="mhead"><b>' + esc(x.name || x.user) + '</b><span class="chip due">نسيت كلمة السر</span>' + vchip + '</div>' +
           '<div class="mrow-s">' + esc(x.sector || '') + ' · ' + esc(String(x.ts || '').slice(0, 10)) + '</div>' +
+          (x.confirmed ? '' : '<div class="mrow-s">البيانات اللي كتبها مش مطابقة لملفه — اتأكد من الشخص بنفسك قبل ما تصدر.</div>') +
           acts +
           '<button class="btn ghost" data-pd="' + esc(x.id) + '" style="margin-top:6px">تم</button></div>';
       }).join('');

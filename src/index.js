@@ -726,7 +726,7 @@ var maskMember = /* @__PURE__ */ __name((sess, o) => {
   if (!o) return o;
   const c = Object.assign({}, o);
   if (c.ph == null && c.phone1 != null) c.ph = c.phone1;
-  if (!canSee(sess, "nid")) { delete c.phone1; delete c.phone2; delete c.phone3; delete c.nid; delete c.ph; }
+  if (!canSee(sess, "nid")) { delete c.phone1; delete c.phone2; delete c.phone3; delete c.nid; delete c.ph; delete c.birth; }
   if (!canSee(sess, "notes")) { delete c.notes; delete c.nt; }
   if (!canSee(sess, "health")) { delete c.health; delete c.h; }
   if (!canSee(sess, "paid")) { delete c.paid; delete c.req; delete c.left_amt; delete c.sheet_paid; delete c.pd; delete c.lf; delete c.rq; }
@@ -837,6 +837,38 @@ var resetFind = /* @__PURE__ */ __name(async (env, user, code) => {
   if (String(acc.user) !== u0 && userNorm(acc.user) !== userNorm(u0)) return null;
   return { key, rec, acc, accs };
 }, "resetFind");
+/* ===== تأكيد بيانات طلب الاستعادة: تليفون الفرد + تاريخ الميلاد + الرقم القومي =====
+   المقارنة على صيغة موحّدة، ومفيش أي قيمة من اللي بيكتبها الشخص بتتخزن — بس عدد المطابقات وأسماء الحقول. */
+var resetPhoneKey = /* @__PURE__ */ __name((v) => String(v || "").replace(/\D/g, "").replace(/^0+/, "").slice(-9), "resetPhoneKey");
+var resetBirthKey = /* @__PURE__ */ __name((v) => {
+  const x = String(v || "").trim();
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(x);
+  if (m) return m[1] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[3]).slice(-2);
+  m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/.exec(x);
+  if (m) return m[3] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[1]).slice(-2);
+  return "";
+}, "resetBirthKey");
+var resetNidKey = /* @__PURE__ */ __name((v) => String(v || "").replace(/\D/g, "").slice(0, 14), "resetNidKey");
+var resetCheckMember = /* @__PURE__ */ __name((doc, acc, b) => {
+  const want = { phone: resetPhoneKey(b && b.phone), birth: resetBirthKey(b && b.birth), nid: resetNidKey(b && b.nid) };
+  if (!want.phone && !want.birth && !want.nid) return { matched: 0, fields: [] };
+  const nm = String((acc && acc.name) || "").replace(/\s+/g, " ").trim();
+  const cands = (doc && Array.isArray(doc.members) ? doc.members : []).filter((m) => String(m.name || "").replace(/\s+/g, " ").trim() === nm);
+  let best = 0, bestF = [];
+  for (const m of cands) {
+    let n = 0;
+    const f = [];
+    const ph = resetPhoneKey(m.phone1 || m.phone2 || m.phone3 || "");
+    if (want.phone && ph && ph === want.phone) { n++; f.push("phone"); }
+    const bd = resetBirthKey(m.birth || "");
+    if (want.birth && bd && bd === want.birth) { n++; f.push("birth"); }
+    const nd = resetNidKey(m.nid || "");
+    if (want.nid && nd && nd === want.nid) { n++; f.push("nid"); }
+    if (n > best) { best = n; bestF = f; }
+  }
+  return { matched: best, fields: bestF };
+}, "resetCheckMember");
+
 var ACT_AR = { resets: "كلمة سر مؤقتة" };
 var permGate = /* @__PURE__ */ __name((sess, p, method) => {
   if (String(p).indexOf("/api/") !== 0) return null;
@@ -1228,6 +1260,7 @@ var memberPatchCheck = /* @__PURE__ */ __name((patch) => {
 var MEMBER_FIELDS = {
   name: { max: 80, check: /* @__PURE__ */ __name((v) => nameCheck(v), "check") },
   nid: { max: 20, perm: "nid", check: /* @__PURE__ */ __name((v) => (!String(v || "").trim() ? "" : nidCheck(v)), "check") },
+  birth: { max: 20, perm: "nid", check: /* @__PURE__ */ __name((v) => (!String(v || "").trim() ? "" : dateOk(String(v).trim()) ? "" : "تاريخ الميلاد لازم يكون بالشكل 2001-11-24"), "check") },
   status: { max: 10, check: /* @__PURE__ */ __name((v) => (MEMBER_STATUS.indexOf(String(v || "").trim()) >= 0 ? "" : "الحالة لازم تكون: نشط أو مجمد أو محذوف"), "check") },
   stage: { max: 20, check: /* @__PURE__ */ __name((v) => String(v || "").trim() ? "" : "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0645\u0637\u0644\u0648\u0628\u0629", "check") },
   phone1: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
@@ -1832,6 +1865,8 @@ async function docLoad(env) {
     stage: r.st || "",
     ps: r.ps || "",
     phone1: r.ph || "",
+    birth: String(r.bd || r.birth || "").trim(),
+    nid: nidDigits(r.nid || ""),
     sib: r.sib || "",
     sib_name: r.sibn || "",
     sib_sector: r.sibs || "",
@@ -2026,7 +2061,7 @@ function docRowOut(m, doc) {
 }
 function docMemberOut(m, doc) {
   return { id: m.id, sector: m.sector, roster_no: m.roster_no, sheet_row: m.sheet_row, name: m.name, stage: m.stage,
-    phone1: m.phone1, notes: m.notes || "", p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: docReq(m), camp_req: docCampCharge(m), left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid,
+    phone1: m.phone1, birth: m.birth || "", notes: m.notes || "", p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: docReq(m), camp_req: docCampCharge(m), left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid,
     overpaid: docReq(m) > 0 ? Math.max(0, Number((docPaid(m, doc) - docReq(m)).toFixed(2))) : 0,
     req_rows: docReqRows(m, doc).rows, req_year: docReqRows(m, doc).year, req_total: docReqRows(m, doc).total,
     req_left: docReqRows(m, doc).left_total, req_sub_left: docReqRows(m, doc).sub_left, req_act_left: docReqRows(m, doc).act_left,
@@ -2442,12 +2477,14 @@ async function docRoute(p, req, env, sess, u) {
     const sectorN = String(b.sector || "").trim();
     const stageN = String(b.stage || "").trim();
     const nidN = nidDigits(b.nid || "");
+    const birthN = String(b.birth || "").trim();
     const notesN = String(b.notes || "");
     const statusN = String(b.status || "نشط").trim();
     const errsN = {};
     const eName = nameCheck(nameN); if (eName) errsN.name = eName;
     ["phone1", "phone2", "phone3"].forEach((k) => { const v = String(b[k] || "").trim(); if (v) { const e = phoneCheck(v); if (e) errsN[k] = e; } });
     if (nidN) { const eNid = nidCheck(nidN); if (eNid) errsN.nid = eNid; }
+    if (birthN && !dateOk(birthN)) errsN.birth = "تاريخ الميلاد لازم يكون بالشكل 2001-11-24";
     if (!sectorN) errsN.sector = "اختار القطاع";
     else if (Object.keys(STAGE_BY_SECTOR).indexOf(sectorN) < 0) errsN.sector = "القطاع مش من قايمة القطاعات";
     if (!stageN) errsN.stage = "اختار المرحلة";
@@ -2468,7 +2505,7 @@ async function docRoute(p, req, env, sess, u) {
     const mN = { id: idN, k: sectorN + "|" + rosterN, sector: sectorN, roster_no: String(rosterN), sheet_row: "",
       name: nameN, stage: stageN, ps: "", phone1: String(b.phone1 || ""), sib: String(b.has_sib || ""), sib_name: String(b.sib_name || ""),
       sib_sector: String(b.sib_sector || ""), p1: "0", p2: "0", p3: "0", sheet_paid: "0", lf: "", req: Number(b.req || 0),
-      health: String(b.health || ""), notes: notesN, nid: nidN, status: statusN, created_at: nowN, created_by: whoN };
+      birth: birthN, health: String(b.health || ""), notes: notesN, nid: nidN, status: statusN, created_at: nowN, created_by: whoN };
     doc.members.push(mN);
     doc.updated_at = nowN;
     docLog(doc, { at: nowN, actor: whoN, kind: "add", memberId: Number(idN), member: nameN, field: "فرد جديد",
@@ -3199,16 +3236,26 @@ var index_default = {
       return new Response(authPage("كلمة سر مؤقتة", innerR), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (p === "/forgot" && req.method === "GET") {
-      const innerF = '<h1>نسيت كلمة السر</h1><p>اكتب اسم المستخدم، والطلب يوصل للإدارة. مش بنقول إذا كان الحساب موجود ولا لأ.</p>' +
-        '<label>اسم المستخدم</label><input id="u" placeholder="اسم المستخدم" autocomplete="username">' +
-        '<button id="b">ابعت الطلب</button><div class="err" id="e"></div><div class="ok" id="ok" style="display:none"></div>' +
+      const innerF = '<h1>نسيت كلمة السر</h1><p>اكتب اسم المستخدم أو رقمك القومي، وثلاث حاجات عنك انت: تليفونك انت (مش تليفون ولي الأمر)، تاريخ ميلادك، ورقمك القومي. لو دخلت باسم المستخدم، أي اتنين من التلاتة لازم يطابقوا ملفك. ولو دخلت بالرقم القومي، الرقم القومي نفسه مش بيتحسب — لازم تليفونك وتاريخ ميلادك يطابقوا الاتنين. ولو مش مطابقين، الطلب بيوصل للإدارة برضه والمسؤول بيتأكد منك بنفسه قبل ما يطلعلك كلمة سر مؤقتة. مش بنقول إذا كان الحساب موجود ولا لأ.</p>' +
+        '<label>اسم المستخدم أو الرقم القومي</label><input id="u" placeholder="اسم المستخدم أو ١٤ رقم" autocomplete="username">' +
+        '<label>تليفونك انت (مش تليفون ولي الأمر)</label><input id="p" inputmode="numeric" autocomplete="off" placeholder="01xxxxxxxxx">' +
+        '<label>تاريخ الميلاد</label><input id="d" type="date" autocomplete="off">' +
+        '<div id="nwrap"><label>الرقم القومي</label><input id="n" inputmode="numeric" maxlength="14" autocomplete="off" placeholder="١٤ رقم"></div>' +
+        '<button id="b">ابعت الطلب</button><div class="err" id="e"></div>' +
+        '<div class="ok" id="okC" style="display:none"></div>' +
+        '<div id="okU" style="display:none;margin-top:10px;padding:10px;border-radius:10px;background:#fff4e5;color:#8a4b00;font-size:13.5px;line-height:1.7"></div>' +
         '<div style="margin-top:10px;text-align:center"><a href="/reset">معايا كلمة سر مؤقتة من الإدارة</a></div>' +
         '<div style="margin-top:12px;text-align:center"><a href="/login">رجوع للدخول</a></div>' +
-        '<script>document.getElementById("b").onclick=async function(){var e=document.getElementById("e");e.textContent="";' +
-        'var u=document.getElementById("u").value.trim();if(!u){e.textContent="اكتب اسم المستخدم";return;}' +
-        'var r=await fetch("/api/forgot",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:u})});' +
+        '<script>var UW=document.getElementById("nwrap"),UN=document.getElementById("n");' +
+        'document.getElementById("u").oninput=function(){var q=String(this.value||"").replace(/\\s/g,"");var isNid=/^\\d{14}$/.test(q);if(UW)UW.style.display=isNid?"none":"block";if(UN)UN.disabled=isNid;};' +
+        'document.getElementById("b").onclick=async function(){var e=document.getElementById("e");e.textContent="";' +
+        'var u=document.getElementById("u").value.trim();if(!u){e.textContent="اكتب اسم المستخدم أو الرقم القومي";return;}' +
+        'var p=document.getElementById("p").value.trim(),d=document.getElementById("d").value.trim(),n=(UN&&!UN.disabled)?UN.value.trim():"";' +
+        'var c=document.getElementById("okC"),w=document.getElementById("okU");c.style.display="none";w.style.display="none";' +
+        'var r=await fetch("/api/forgot",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:u,phone:p,birth:d,nid:n})});' +
         'var j={};try{j=await r.json();}catch(x){}' +
-        'var ok=document.getElementById("ok");ok.style.display="block";ok.textContent=j.message||"لو الحساب موجود عندنا، الطلب وصل للإدارة.";};<\/script>';
+        'if(j.state==="confirmed"){c.style.display="block";c.textContent=j.message||"تم التأكيد — الطلب وصل للإدارة.";}' +
+        'else{w.style.display="block";w.textContent=j.message||"لا أستطيع التأكيد — الطلب وصل للإدارة برضه.";}};<\/script>';
       return new Response(authPage("نسيت كلمة السر", innerF), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (p === "/api/wa/inbound") {
@@ -3245,20 +3292,40 @@ var index_default = {
     if (p === "/api/forgot" && req.method === "POST") {
       const bF = await req.json().catch(() => ({}));
       const uF = String(bF.user || "").trim().slice(0, 60);
-      const generic = { ok: true, message: "لو الحساب موجود عندنا، الطلب وصل للإدارة وهيتواصلوا معاك." };
-      if (!uF) return json(generic);
+      const noF = { ok: true, state: "unconfirmed", message: "لا أستطيع التأكيد — البيانات اللي كتبتها مش مطابقة للي عندنا، أو مش مكتملة. طلبك وصل للإدارة برضه، والمسؤول هيتأكد منك بنفسه قبل ما يطلعلك كلمة سر مؤقتة." };
+      const yesF = { ok: true, state: "confirmed", message: "تم التأكيد — البيانات مطابقة. طلبك وصل للإدارة، والمسؤول هيطلعلك كلمة سر مؤقتة." };
+      if (!uF) return json(noF);
       const accsF = await kvJson(env, "accounts", []);
-      const accF = accsF.find((a) => a.user === uF) || accsF.find((a) => userNorm(a.user) === userNorm(uF));
-      if (accF) {
-        const reqsF = await kvJson(env, "pass_requests", []);
-        if (!reqsF.some((r) => r.user === accF.user && !r.done)) {
-          reqsF.push({ id: "p" + Date.now(), user: accF.user, name: accF.name || "", sector: accF.sector || "", stage: accF.stage || "", ts: (new Date()).toISOString(), done: false });
-          if (reqsF.length > 500) reqsF.splice(0, reqsF.length - 500);
-          await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsF));
-          await logEdit(env, { who: accF.name || accF.user, what: "طلب استرجاع كلمة سر", target: accF.user, field: "الحالة", before: "", after: "مفتوح" });
-        }
+      let accF = accsF.find((a) => a.user === uF) || accsF.find((a) => userNorm(a.user) === userNorm(uF)) || null;
+      let byNidF = false;
+      if (!accF) {
+        const dgF = String(uF).replace(/\D/g, "");
+        if (dgF.length === 14) { accF = accsF.find((a) => String(a.nid || "").replace(/\D/g, "") === dgF) || null; byNidF = !!accF; }
       }
-      return json(generic);
+      if (!accF) return json(noF);
+      const tkF = "forgot:try:" + userNorm(uF);
+      let triesF = [];
+      try { triesF = JSON.parse((await env.SCOUT_KV.get(tkF)) || "[]") || []; } catch (e) { triesF = []; }
+      const nowF = Date.now();
+      triesF = (Array.isArray(triesF) ? triesF : []).filter((t) => nowF - Number(t) < 3600 * 1e3);
+      const manyF = triesF.length >= 10;
+      if (!manyF) await env.SCOUT_KV.put(tkF, JSON.stringify(triesF.concat([nowF]).slice(-10)));
+      /* اللي بيدخل بالرقم القومي: الرقم نفسه مش بيتحسب مطابقة، فالمطلوب تليفون + تاريخ ميلاد الاتنين */
+      const chkF = manyF ? { matched: 0, fields: [] } : resetCheckMember(await docLoad(env), accF, byNidF ? { phone: bF.phone, birth: bF.birth, nid: "" } : bF);
+      const okF = chkF.matched >= 2;
+      const reqsF = await kvJson(env, "pass_requests", []);
+      const atF = (/* @__PURE__ */ new Date()).toISOString();
+      const iF = reqsF.findIndex((r) => r.user === accF.user && !r.done);
+      const wasF = iF >= 0 ? !!reqsF[iF].confirmed : null;
+      const recF = { confirmed: okF, matched: chkF.matched, checked: chkF.fields, by_nid: byNidF, checked_at: atF };
+      if (iF >= 0) Object.assign(reqsF[iF], recF);
+      else reqsF.push(Object.assign({ id: "p" + nowF, user: accF.user, name: accF.name || "", sector: accF.sector || "", stage: accF.stage || "", ts: atF, done: false }, recF));
+      if (reqsF.length > 500) reqsF.splice(0, reqsF.length - 500);
+      await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsF));
+      if (iF < 0 || wasF !== okF) {
+        await logEdit(env, { who: accF.name || accF.user, what: "طلب استرجاع كلمة سر", target: accF.user, field: "الحالة", before: "", after: okF ? "متأكد من البيانات" : "محتاج مراجعة الشخص" });
+      }
+      return json(okF ? yesF : noF);
     }
     if (p === "/account" && req.method === "GET") {
       const sessAcc0 = await getSession(req, env);
@@ -3387,7 +3454,7 @@ var index_default = {
             const rawC = await env.SCOUT_KV.get("auth:reset:acc:" + aP.id);
             if (rawC) { hasCode = true; try { codeAt = (JSON.parse(rawC) || {}).at || ""; } catch (e) { codeAt = ""; } }
           }
-          resetsOut.push({ id: r.id, user: r.user, name: r.name || "", sector: r.sector || "", ts: r.ts, code: hasCode, code_at: codeAt });
+          resetsOut.push({ id: r.id, user: r.user, name: r.name || "", sector: r.sector || "", ts: r.ts, code: hasCode, code_at: codeAt, confirmed: !!r.confirmed, matched: Number(r.matched || 0), checked: Array.isArray(r.checked) ? r.checked : [] });
         }
         return json({
           pending: pendP.map((a) => ({ id: a.id, name: a.name || "", sector: a.sector || "", stage: a.stage || "", user: a.user || "", created: a.created || "", note: a.note || "", approver: a.approver || "", phone: a.phone || "", phone_verified: !!a.phone_verified })),

@@ -4512,11 +4512,11 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const n = (v) => Number(v || 0).toLocaleString('en-US');
   const api = (u, b) => fetch(u, b ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) } : { cache: 'no-store' }).then((r) => r.json().catch(() => ({})));
-  const FIELDS = [['name', 'الاسم'], ['stage', 'المرحلة'], ['notes', 'ملاحظات'], ['status', 'الحالة'], ['nid', 'الرقم القومي']];
+  const FIELDS = [['name', 'الاسم'], ['stage', 'المرحلة'], ['notes', 'ملاحظات'], ['status', 'الحالة'], ['nid', 'الرقم القومي'], ['birth', 'تاريخ الميلاد']];
   const gridCanNid = () => { try { const p = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(p.nid || 'none') !== 'none'; } catch (e) { return false; } };
   // الأزرار الممنوعة بتتخفي مش بتترفض بس: من غير صلاحية تعديل مفيش «أضف الفرد» ولا «حذف».
   const gridCanEdit = () => { try { const p = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(p.edit || 'none') === 'edit'; } catch (e) { return false; } };
-  const gridCols = () => FIELDS.filter((f) => f[0] !== 'nid' || gridCanNid());
+  const gridCols = () => FIELDS.filter((f) => (f[0] !== 'nid' && f[0] !== 'birth') || gridCanNid());
   const G = { q: '', st: '', rows: [], sel: {}, page: 0, msg: '', pend: null, last: null };
   window.GRID = G;
   window.quickEdit = function (q) { G.q = q || ''; G.page = 0; G.sel = {}; try { if (typeof go === 'function') go('grid'); } catch (e) {} };
@@ -4535,7 +4535,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   S.grid = function (root) {
     const load = async function () {
       const d = await api('/api/members?limit=60&offset=' + G.page * 60 + (G.q ? '&q=' + encodeURIComponent(G.q) : '') + (G.st ? '&status=' + encodeURIComponent(G.st) : ''));
-      G.rows = (d.rows || []).map((m) => ({ id: m.id, key: (m.sector || '') + '|' + (m.roster_no || m.sheet_row || ''), sector: m.sector, name: m.name, stage: m.stage, notes: m.notes, status: m.status || 'نشط', nid: m.nid || '', no: m.roster_no || m.sheet_row }));
+      G.rows = (d.rows || []).map((m) => ({ id: m.id, key: (m.sector || '') + '|' + (m.roster_no || m.sheet_row || ''), sector: m.sector, name: m.name, stage: m.stage, notes: m.notes, status: m.status || 'نشط', nid: m.nid || '', birth: m.birth || '', no: m.roster_no || m.sheet_row }));
       draw();
     };
     const draw = function () {
@@ -4561,6 +4561,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         '<input class="in" id="at" placeholder="المرحلة" style="width:125px">' +
         '<input class="in" id="ap" placeholder="تليفون" style="width:110px">' +
         '<input class="in" id="aid" placeholder="رقم قومي (اختياري)" style="width:145px">' +
+        '<input class="in" id="abd" placeholder="تاريخ الميلاد" style="width:150px" inputmode="numeric">' +
         '<input class="in" id="ant" placeholder="ملاحظات" style="flex:1;min-width:110px">' +
         '<select class="in" id="ast" style="width:90px"><option>نشط</option><option>مجمد</option></select>' +
         (gridCanEdit() ? '<button class="btn sm" id="gadd">أضف الفرد</button>' : '<span class="hint">الإضافة محتاجة صلاحية تعديل</span>') + '</div>' +
@@ -4636,7 +4637,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const gadd = root.querySelector('#gadd');
       if (gadd) gadd.onclick = async function () {
         const v = function (id) { const el = root.querySelector(id); return el ? el.value : ''; };
-        const body = { name: v('#an'), sector: v('#as'), stage: v('#at'), phone1: v('#ap'), nid: v('#aid'), notes: v('#ant'), status: v('#ast') || 'نشط' };
+        const body = { name: v('#an'), sector: v('#as'), stage: v('#at'), phone1: v('#ap'), nid: v('#aid'), birth: v('#abd'), notes: v('#ant'), status: v('#ast') || 'نشط' };
         const r = await api('/api/member/add', body);
         if (r && r.ok) {
           G.msg = 'اتضاف فرد جديد: ' + (r.key || '') + ((r.warnings && r.warnings.length) ? ' · ' + r.warnings.join(' · ') : '');
@@ -5046,15 +5047,17 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 /* ===== ٣٦. الفورم الكامل: كل حقول العضو في مرة واحدة ===== */
 (function () {
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const LAB = { name: 'الاسم', stage: 'المرحلة', phone1: 'تليفون ١', phone2: 'تليفون ٢', phone3: 'تليفون ٣', notes: 'ملاحظات', sib_name: 'اسم الإخوة', has_sib: 'فيه إخوة', req: 'المطلوب', fee_cat_id: 'فئة السعر (رقم)', health: 'ملاحظات صحية' };
+  const LAB = { name: 'الاسم', stage: 'المرحلة', phone1: 'تليفون ١', phone2: 'تليفون ٢', phone3: 'تليفون ٣', birth: 'تاريخ الميلاد (2001-11-24)', nid: 'الرقم القومي', notes: 'ملاحظات', sib_name: 'اسم الإخوة', has_sib: 'فيه إخوة', req: 'المطلوب', fee_cat_id: 'فئة السعر (رقم)', health: 'ملاحظات صحية' };
+  const canIdF = () => { try { const p = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(p.nid || 'none') !== 'none'; } catch (e) { return false; } };
   window.fullForm = async function (key) {
     const d = await fetch('/api/member?key=' + encodeURIComponent(key), { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
     const m = d && (d.member || d.row || d);
     if (!m) { if (typeof toast === 'function') toast('مش قادر أجيب بيانات العضو', 'bad'); return; }
     const cur = {};
     Object.keys(LAB).forEach((k) => { cur[k] = m[k] == null ? '' : String(m[k]); });
+    const keys = Object.keys(LAB).filter((k) => (k !== 'nid' && k !== 'birth') || canIdF());
     const body = '<div class="hint">التغيير بس اللي هيتكتب. كل تعديل بيمر على بوابة السيرفر (تحقق + صلاحية + تدقيق قبل/بعد).</div>' +
-      Object.keys(LAB).map((k) => '<div style="margin-top:8px"><div class="hint">' + LAB[k] + '</div><input class="in" data-k="' + k + '" value="' + esc(cur[k]) + '"></div>').join('');
+      keys.map((k) => '<div style="margin-top:8px"><div class="hint">' + LAB[k] + '</div><input class="in" data-k="' + k + '" value="' + esc(cur[k]) + '"></div>').join('');
     modal('تعديل كامل', esc(m.name || key) + ' · ' + esc(key), body, [
       { label: 'احفظ', cls: 'btn', onClick: async (mask) => {
           const patch = {};
