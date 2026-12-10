@@ -4607,7 +4607,7 @@ var index_default = {
             docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowP.toISOString(), receipt: receiptP, slot: slotP, voided: false,
               over_reason: amount > leftP + 0.001 ? overP : "", over_amount: amount > leftP + 0.001 ? Number((amount - leftP).toFixed(2)) : 0 });
             if (amount > leftP + 0.001) docLog(docP, { at: nowP.toISOString(), actor: actor, kind: "overpay", memberId: mP.id, member: mP.name, field: "دفعة أكبر من الباقي", before: leftP, after: amount, receipt: receiptP, note: "سبب الزيادة: " + overP });
-            await docSave(env, docP);
+            try { await docSave(env, docP); } catch (e) { return bad("الدفعة ما اتسجلتش — مخزن البيانات مش متاح دلوقتي. جرّب تاني.", 503); }
             let cashAdded = 0;
             try {
               const rawC = await env.SCOUT_KV.get("cash");
