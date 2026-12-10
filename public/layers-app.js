@@ -744,11 +744,10 @@
       const rr = resets.map(function (x) {
         const acts = canReset
           ? '<div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">' +
-            '<button class="btn sm" data-rp="' + esc(x.id) + '">كلمة سر جديدة</button>' +
-            '<button class="btn ghost sm" data-rc="' + esc(x.id) + '">كود</button>' +
-            (x.code ? '<button class="btn ghost sm" data-rx="' + esc(x.id) + '">إلغاء الكود</button>' : '') +
+            '<button class="btn sm" data-rc="' + esc(x.id) + '">كلمة سر مؤقتة</button>' +
+            (x.code ? '<button class="btn ghost sm" data-rx="' + esc(x.id) + '">إلغاء كلمة السر المؤقتة</button>' : '') +
             '</div>' +
-            (x.code ? '<div class="mrow-s">فيه كود شغال للحساب ده من ' + esc(String(x.code_at || '').slice(0, 10)) + '</div>' : '')
+            (x.code ? '<div class="mrow-s">فيه كلمة سر مؤقتة شغالة للحساب ده من ' + esc(String(x.code_at || '').slice(0, 10)) + '</div>' : '')
           : '';
         return '<div class="v3"><div class="mhead"><b>' + esc(x.name || x.user) + '</b><span class="chip due">نسيت كلمة السر</span></div>' +
           '<div class="mrow-s">' + esc(x.sector || '') + ' · ' + esc(String(x.ts || '').slice(0, 10)) + '</div>' +
@@ -796,22 +795,26 @@
       el.querySelectorAll('[data-ok]').forEach(function (b) { b.onclick = function () { ask(b, 'approve'); }; });
       el.querySelectorAll('[data-no]').forEach(function (b) { b.onclick = function () { ask(b, 'reject'); }; });
       el.querySelectorAll('[data-pd]').forEach(function (b) { b.onclick = function () { post({ op: 'passdone', id: b.dataset.pd }); }; });
-      el.querySelectorAll('[data-rp]').forEach(function (b) {
-        b.onclick = function () {
-          const v = window.prompt('كلمة السر الجديدة للحساب (٨ حروف على الأقل)');
-          if (v == null) return;
-          if (v.length < 8) { if (window.toast) window.toast('كلمة السر قصيرة', 'bad'); return; }
-          postTo('/api/reset/pass', { rid: b.dataset.rp, pass: v }).then(function () { paint(true); });
-        };
-      });
+      /* خطوة تأكيد واحدة قبل ما تتولد كلمة السر المؤقتة: أول ضغطة بتفتح التأكيد، والتوليد بيحصل من «أيوه، أصدر» بس. */
       el.querySelectorAll('[data-rc]').forEach(function (b) {
         b.onclick = function () {
-          postTo('/api/reset/code', { rid: b.dataset.rc }).then(function (j) {
-            if (j && j.ok && j.code) {
-              window.prompt('كود الاسترجاع لـ ' + (j.user || '') + ' — ابعتهم للشخص على واتساب. يفتح /reset ويكتب اسم المستخدم والكود ويحط كلمة سر جديدة', j.code);
-            }
-            paint(true);
-          });
+          const id = b.dataset.rc;
+          const who = resets.filter(function (r) { return String(r.id) === String(id); })[0] || {};
+          const rowBox = b.closest('.row') || b.parentNode;
+          if (!rowBox || !rowBox.parentNode) return;
+          rowBox.innerHTML = '<div class="notice" style="margin:0 0 6px">تأكيد إصدار كلمة سر مؤقتة: <b>' + esc(who.name || who.user || '') + '</b>' +
+            (who.user ? '<div class="hint">اسم المستخدم: <b dir="ltr">' + esc(who.user) + '</b> — اتأكد بنفسك إن اللي طالب الاستعادة ده هو الشخص صاحب الحساب قبل ما تصدر.</div>' : '') + '</div>' +
+            '<div class="row" style="gap:6px"><button class="btn" data-ryes="' + esc(id) + '" style="flex:1">أيوه، أصدر</button>' +
+            '<button class="btn ghost" data-rcancel="1" style="flex:1">إلغاء</button></div>';
+          rowBox.querySelector('[data-rcancel]').onclick = function () { paint(true); };
+          rowBox.querySelector('[data-ryes]').onclick = function () {
+            postTo('/api/reset/code', { rid: id }).then(function (j) {
+              if (j && j.ok && j.code) {
+                window.prompt('كلمة سر مؤقتة لـ ' + (j.user || '') + ' — ابعتها للشخص على واتساب. يفتح /reset ويكتب اسم المستخدم وكلمة السر المؤقتة ويحط كلمة سر جديدة', j.code);
+              }
+              paint(true);
+            });
+          };
         };
       });
       el.querySelectorAll('[data-rx]').forEach(function (b) {

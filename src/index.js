@@ -799,7 +799,7 @@ var ROUTE_ACT = {
   "/api/export": "export", "/api/export/full": "export", "/api/export/csv": "export", "/api/export/doc": "export",
   "/api/export/members": "export", "/api/export/reference": "export", "/api/import": "edit",
   "/api/pass": "view",
-  "/api/accounts": "accounts", "/api/master-pass": "accounts", "/api/reset/code": "resets", "/api/reset/cancel": "resets", "/api/reset/pass": "resets", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "audit", "/api/logins": "accounts",
+  "/api/accounts": "accounts", "/api/master-pass": "accounts", "/api/reset/code": "resets", "/api/reset/cancel": "resets", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "audit", "/api/logins": "accounts",
   "/api/backup": "accounts", "/api/doc/seed": "accounts", "/api/migrate21": "accounts",
   "/api/settings": "view", "/api/tpl": "view", "/api/rules": "view",
   "/api/structure": "view", "/api/graph": "struct", "/api/struct/parse": "edit",
@@ -808,7 +808,7 @@ var ROUTE_ACT = {
 };
 // مسارات الدخول نفسها: مبتتحسبش على البوابة (مفيش جلسة قبلها)
 var PUBLIC_API = ["/api/login", "/api/forgot", "/api/setup", "/api/signup", "/api/verify/status", "/api/logout", "/api/me", "/api/health", "/api/sectors-public", "/api/visit", "/api/wa/inbound", "/api/reset/verify", "/api/reset/use", "/api/export/reference"];
-// ===== كود الاسترجاع: صلاحية لوحدها (resets) + كود لمرة واحدة بالعد مش بالوقت =====
+// ===== كلمة السر المؤقتة: صلاحية لوحدها (resets) + بتشتغل مرة واحدة بالعد مش بالوقت =====
 var RESET_ALPHA = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 var resetCanEdit = /* @__PURE__ */ __name((sess) => lv(sess, "resets") === "edit", "resetCanEdit");
 var resetCodeNew = /* @__PURE__ */ __name(() => {
@@ -837,7 +837,7 @@ var resetFind = /* @__PURE__ */ __name(async (env, user, code) => {
   if (String(acc.user) !== u0 && userNorm(acc.user) !== userNorm(u0)) return null;
   return { key, rec, acc, accs };
 }, "resetFind");
-var ACT_AR = { resets: "كود الاسترجاع وكلمة السر" };
+var ACT_AR = { resets: "كلمة سر مؤقتة" };
 var permGate = /* @__PURE__ */ __name((sess, p, method) => {
   if (String(p).indexOf("/api/") !== 0) return null;
   if (PUBLIC_API.indexOf(p) >= 0) return null;
@@ -3182,10 +3182,10 @@ var index_default = {
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: h });
     }
     if (p === "/reset" && req.method === "GET") {
-      const innerR = '<h1>كود استرجاع</h1><p>اكتب اسم المستخدم والكود اللي وصلك من الإدارة، وبعدها انت اللي بتحط كلمة السر الجديدة.</p>' +
+      const innerR = '<h1>كلمة سر مؤقتة</h1><p>اكتب اسم المستخدم وكلمة السر المؤقتة اللي وصلك من الإدارة، وبعدها انت اللي بتحط كلمة السر الجديدة بنفسك.</p>' +
         '<div id="s1">' +
         '<label>اسم المستخدم</label><input id="ru" autocomplete="username" dir="ltr">' +
-        '<label>الكود</label><input id="rc" autocomplete="one-time-code" dir="ltr" placeholder="XXXX-XXXX">' +
+        '<label>كلمة السر المؤقتة</label><input id="rc" autocomplete="one-time-code" dir="ltr" placeholder="XXXX-XXXX">' +
         '<button id="r1">كمّل</button><div class="err" id="re"></div></div>' +
         '<div id="s2" style="display:none">' +
         '<div class="ok" id="rwho"></div>' +
@@ -3194,15 +3194,15 @@ var index_default = {
         '<button id="r2">احفظ كلمة السر</button><div class="err" id="re2"></div></div>' +
         '<div class="ok" id="rdone" style="display:none"></div>' +
         '<div style="margin-top:12px;text-align:center"><a href="/login">رجوع للدخول</a></div>' +
-        '<script>var RU="",RC="";document.getElementById("r1").onclick=async function(){var e=document.getElementById("re");e.textContent="";var u=document.getElementById("ru").value.trim(),c=document.getElementById("rc").value.trim();if(!u||!c){e.textContent="اكتب اسم المستخدم والكود";return;}var r=await fetch("/api/reset/verify",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:u,code:c})});var j={};try{j=await r.json()}catch(x){}if(!r.ok){e.textContent=j.error||"الكود غلط";return;}RU=u;RC=c;document.getElementById("s1").style.display="none";document.getElementById("s2").style.display="block";document.getElementById("rwho").textContent="الحساب: "+(j.name||u);};' +
+        '<script>var RU="",RC="";document.getElementById("r1").onclick=async function(){var e=document.getElementById("re");e.textContent="";var u=document.getElementById("ru").value.trim(),c=document.getElementById("rc").value.trim();if(!u||!c){e.textContent="اكتب اسم المستخدم وكلمة السر المؤقتة";return;}var r=await fetch("/api/reset/verify",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:u,code:c})});var j={};try{j=await r.json()}catch(x){}if(!r.ok){e.textContent=j.error||"كلمة السر المؤقتة غلط";return;}RU=u;RC=c;document.getElementById("s1").style.display="none";document.getElementById("s2").style.display="block";document.getElementById("rwho").textContent="الحساب: "+(j.name||u);};' +
         'document.getElementById("r2").onclick=async function(){var e=document.getElementById("re2");e.textContent="";var n=document.getElementById("rn").value,n2=document.getElementById("rn2").value;if(n.length<8){e.textContent="كلمة السر الجديدة لازم ٨ حروف على الأقل";return;}if(n!==n2){e.textContent="كلمتين السر مش زي بعض";return;}var r=await fetch("/api/reset/use",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:RU,code:RC,next:n})});var j={};try{j=await r.json()}catch(x){}if(!r.ok){e.textContent=j.error||"مش قادر";return;}document.getElementById("s2").style.display="none";var d=document.getElementById("rdone");d.style.display="block";d.textContent="اتظبطت. ادخل باسم المستخدم وكلمة السر الجديدة من شاشة الدخول.";};<\/script>';
-      return new Response(authPage("كود استرجاع", innerR), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      return new Response(authPage("كلمة سر مؤقتة", innerR), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (p === "/forgot" && req.method === "GET") {
       const innerF = '<h1>نسيت كلمة السر</h1><p>اكتب اسم المستخدم، والطلب يوصل للإدارة. مش بنقول إذا كان الحساب موجود ولا لأ.</p>' +
         '<label>اسم المستخدم</label><input id="u" placeholder="اسم المستخدم" autocomplete="username">' +
         '<button id="b">ابعت الطلب</button><div class="err" id="e"></div><div class="ok" id="ok" style="display:none"></div>' +
-        '<div style="margin-top:10px;text-align:center"><a href="/reset">معايا كود استرجاع من الإدارة</a></div>' +
+        '<div style="margin-top:10px;text-align:center"><a href="/reset">معايا كلمة سر مؤقتة من الإدارة</a></div>' +
         '<div style="margin-top:12px;text-align:center"><a href="/login">رجوع للدخول</a></div>' +
         '<script>document.getElementById("b").onclick=async function(){var e=document.getElementById("e");e.textContent="";' +
         'var u=document.getElementById("u").value.trim();if(!u){e.textContent="اكتب اسم المستخدم";return;}' +
@@ -3711,7 +3711,7 @@ var index_default = {
       if (ok && sess && sess.kind !== "public") return Response.redirect(u.origin + "/", 302);
       return new Response(LOGIN_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    // المسارات المفتوحة (زي كود الاسترجاع) بتعدي من غير جلسة، والباقي زي ما هو
+    // المسارات المفتوحة (زي صفحة كلمة السر المؤقتة) بتعدي من غير جلسة، والباقي زي ما هو
     if (!ok && PUBLIC_API.indexOf(p) < 0) {
       if (p.startsWith("/api/")) return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644" }, 401);
       return new Response(LOGIN_HTML, { status: 401, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
@@ -3753,14 +3753,20 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return new Response(JSON.stringify({ ok: true }), { status: 200, headers: hdrM });
       }
       if (p === "/api/reset/code" && req.method === "POST") {
-        if (!resetCanEdit(sess)) return json({ error: "محتاج صلاحية كود الاسترجاع", need: "resets", code: 403 }, 403);
+        if (!resetCanEdit(sess)) return json({ error: "محتاج صلاحية «كلمة سر مؤقتة»", need: "resets", code: 403 }, 403);
         const bRC = await req.json().catch(() => ({}));
-        const reqsRC = await kvJson(env, "pass_requests", []);
-        const rRC = reqsRC.find((r) => String(r.id) === String(bRC.rid || ""));
-        if (!rRC) return bad("الطلب مش موجود", 404);
         const accsRC = await kvJson(env, "accounts", []);
-        const aRC = accsRC.find((a) => a.user === rRC.user);
-        if (!aRC) return bad("الحساب مش موجود", 404);
+        let aRC = null;
+        if (bRC.id) {
+          aRC = accsRC.find((a) => a.id === String(bRC.id)) || null;
+          if (!aRC) return bad("الحساب مش موجود", 404);
+        } else {
+          const reqsRC = await kvJson(env, "pass_requests", []);
+          const rRC = reqsRC.find((r) => String(r.id) === String(bRC.rid || ""));
+          if (!rRC) return bad("الطلب مش موجود", 404);
+          aRC = accsRC.find((a) => a.user === rRC.user) || null;
+          if (!aRC) return bad("الحساب مش موجود", 404);
+        }
         const whoRC = String(sess.name || sess.user || "");
         const oldRC = await env.SCOUT_KV.get("auth:reset:acc:" + aRC.id);
         if (oldRC) { try { const oO = JSON.parse(oldRC); if (oO && oO.k) await env.SCOUT_KV.delete(oO.k); } catch (e) {} }
@@ -3769,11 +3775,11 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const atRC = (/* @__PURE__ */ new Date()).toISOString();
         await env.SCOUT_KV.put(keyRC, JSON.stringify({ acc: aRC.id, user: aRC.user, by: whoRC, at: atRC }));
         await env.SCOUT_KV.put("auth:reset:acc:" + aRC.id, JSON.stringify({ k: keyRC, by: whoRC, at: atRC }));
-        await logEdit(env, { who: whoRC, what: "إصدار كود استرجاع", target: aRC.user, field: "الكود", before: oldRC ? "كود قديم" : "", after: "كود جديد", note: "الحدث بس في السجل — الكود نفسه مش بيتخزن" });
+        await logEdit(env, { who: whoRC, what: "إصدار كلمة سر مؤقتة", target: aRC.user, field: "كلمة السر المؤقتة", before: oldRC ? "مؤقتة قديمة" : "", after: "مؤقتة جديدة", note: "الحدث بس في السجل — كلمة السر المؤقتة نفسها مش بتتخزن" });
         return json({ ok: true, code: codeRC, user: aRC.user, name: aRC.name || "" });
       }
       if (p === "/api/reset/cancel" && req.method === "POST") {
-        if (!resetCanEdit(sess)) return json({ error: "محتاج صلاحية كود الاسترجاع", need: "resets", code: 403 }, 403);
+        if (!resetCanEdit(sess)) return json({ error: "محتاج صلاحية «كلمة سر مؤقتة»", need: "resets", code: 403 }, 403);
         const bRX = await req.json().catch(() => ({}));
         const reqsRX = await kvJson(env, "pass_requests", []);
         const rRX = reqsRX.find((r) => String(r.id) === String(bRX.rid || ""));
@@ -3782,40 +3788,16 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const aRX = accsRX.find((a) => a.user === rRX.user);
         if (!aRX) return bad("الحساب مش موجود", 404);
         const pvRX = await env.SCOUT_KV.get("auth:reset:acc:" + aRX.id);
-        if (!pvRX) return bad("مفيش كود شغال للحساب ده", 400);
+        if (!pvRX) return bad("مفيش كلمة سر مؤقتة شغالة للحساب ده", 400);
         try { const oX = JSON.parse(pvRX); if (oX && oX.k) await env.SCOUT_KV.delete(oX.k); } catch (e) {}
         await env.SCOUT_KV.delete("auth:reset:acc:" + aRX.id);
-        await logEdit(env, { who: String(sess.name || sess.user || ""), what: "إلغاء كود استرجاع", target: aRX.user, field: "الكود", before: "شغال", after: "ملغي" });
+        await logEdit(env, { who: String(sess.name || sess.user || ""), what: "إلغاء كلمة سر مؤقتة", target: aRX.user, field: "كلمة السر المؤقتة", before: "شغالة", after: "ملغية" });
         return json({ ok: true });
-      }
-      if (p === "/api/reset/pass" && req.method === "POST") {
-        if (!resetCanEdit(sess)) return json({ error: "محتاج صلاحية كود الاسترجاع", need: "resets", code: 403 }, 403);
-        const bRP = await req.json().catch(() => ({}));
-        const passRP = String(bRP.pass || "");
-        if (passRP.length < 8 || passRP.length > 200) return bad("كلمة السر لازم ٨ حروف على الأقل");
-        const reqsRP = await kvJson(env, "pass_requests", []);
-        const rRP = reqsRP.find((r) => String(r.id) === String(bRP.rid || ""));
-        if (!rRP) return bad("الطلب مش موجود", 404);
-        const accsRP = await kvJson(env, "accounts", []);
-        const aRP = accsRP.find((a) => a.user === rRP.user);
-        if (!aRP) return bad("الحساب مش موجود", 404);
-        const whoRP = String(sess.name || sess.user || "");
-        aRP.salt = randHex(16);
-        aRP.hash = await hashPass(passRP, aRP.salt);
-        aRP.pass_changed = (/* @__PURE__ */ new Date()).toISOString();
-        aRP.pass_by = whoRP;
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accsRP));
-        const pvRP = await env.SCOUT_KV.get("auth:reset:acc:" + aRP.id);
-        if (pvRP) { try { const oP = JSON.parse(pvRP); if (oP && oP.k) await env.SCOUT_KV.delete(oP.k); } catch (e) {} await env.SCOUT_KV.delete("auth:reset:acc:" + aRP.id); }
-        reqsRP.forEach((r) => { if (r.user === aRP.user && !r.done) { r.done = true; r.done_at = (/* @__PURE__ */ new Date()).toISOString(); r.done_by = whoRP; } });
-        await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsRP));
-        await logEdit(env, { who: whoRP, what: "كلمة سر جديدة من كارت الطلبات", target: aRP.user, field: "كلمة السر", before: "", after: "اتغيرت", note: pvRP ? "اتلغى كود كان شغال" : "" });
-        return json({ ok: true, user: aRP.user });
       }
       if (p === "/api/reset/verify" && req.method === "POST") {
         const bRV = await req.json().catch(() => ({}));
         const hitRV = await resetFind(env, bRV.user, bRV.code);
-        if (!hitRV) return json({ error: "الكود غلط أو اتستخدم قبل كده" }, 400);
+        if (!hitRV) return json({ error: "كلمة السر المؤقتة غلط أو اتستخدمت قبل كده" }, 400);
         return json({ ok: true, user: hitRV.acc.user, name: hitRV.acc.name || "" });
       }
       if (p === "/api/reset/use" && req.method === "POST") {
@@ -3823,7 +3805,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const nextRU = String(bRU.next || "");
         if (nextRU.length < 8 || nextRU.length > 200) return bad("كلمة السر الجديدة لازم ٨ حروف على الأقل");
         const hitRU = await resetFind(env, bRU.user, bRU.code);
-        if (!hitRU) return bad("الكود غلط أو اتستخدم قبل كده", 400);
+        if (!hitRU) return bad("كلمة السر المؤقتة غلط أو اتستخدمت قبل كده", 400);
         const accRU = hitRU.acc;
         accRU.salt = randHex(16);
         accRU.hash = await hashPass(nextRU, accRU.salt);
@@ -3834,9 +3816,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
         await env.SCOUT_KV.delete("auth:reset:acc:" + accRU.id);
         const reqsRU = await kvJson(env, "pass_requests", []);
         let closedRU = 0;
-        reqsRU.forEach((r) => { if (r.user === accRU.user && !r.done) { r.done = true; r.done_at = (/* @__PURE__ */ new Date()).toISOString(); r.done_by = "كود استرجاع"; closedRU++; } });
+        reqsRU.forEach((r) => { if (r.user === accRU.user && !r.done) { r.done = true; r.done_at = (/* @__PURE__ */ new Date()).toISOString(); r.done_by = "كلمة سر مؤقتة"; closedRU++; } });
         if (closedRU) await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsRU));
-        await logEdit(env, { who: accRU.name || accRU.user, what: "دخول بكود استرجاع", target: accRU.user, field: "كلمة السر", before: "", after: "اتغيرت", note: "الكود اتستخدم مرة واحدة واتشال" });
+        await logEdit(env, { who: accRU.name || accRU.user, what: "دخول بكلمة سر مؤقتة", target: accRU.user, field: "كلمة السر", before: "", after: "اتغيرت", note: "كلمة السر المؤقتة اتستخدمت مرة واحدة واتشالت" });
         return json({ ok: true });
       }
           if (p === "/api/fees") {
@@ -4054,14 +4036,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return json({ ok: true });
       }
       if (op === "pass") {
-        if (!resetCanEdit(sess)) return json({ error: "محتاج صلاحية كود الاسترجاع", need: "resets", code: 403 }, 403);
-        const pass = String(b.pass || "");
-        if (pass.length < 8) return bad("\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u0642\u0635\u064A\u0631\u0629");
-        accounts[i2].salt = randHex(16);
-        accounts[i2].hash = await hashPass(pass, accounts[i2].salt);
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
-        await logEdit(env, { who: sess.name, what: "\u062A\u063A\u064A\u064A\u0631 \u0643\u0644\u0645\u0629 \u0633\u0631", target: accounts[i2].user, field: "", before: "", after: "" });
-        return json({ ok: true });
+        // كلمة السر مابقتش تتغير بالإيد من الشاشة: الطريق الوحيد كلمة سر مؤقتة
+        if (!resetCanEdit(sess)) return json({ error: "محتاج صلاحية «كلمة سر مؤقتة»", need: "resets", code: 403 }, 403);
+        return bad("كلمة السر بتتغير بكلمة سر مؤقتة بس — أصدر واحدة وابعتها للشخص");
       }
       if (op === "scope") {
         accounts[i2].sector = String(b.sector || "").slice(0, 40);

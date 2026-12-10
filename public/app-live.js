@@ -2470,7 +2470,7 @@
   const who = () => (typeof viewerName === 'function' ? viewerName() : 'أدمن');
   const dt = (ts) => { try { return new Date(ts).toLocaleDateString('ar-EG'); } catch (e) { return ts || ''; } };
   const ROLES = ['أدمن', 'قائد قطاع', 'قائد مجموعة'];
-  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كود استرجاع وكلمة سر'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
+  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كلمة سر مؤقتة'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
   const DEF = {
     yearStart: '2026-09-01', yearEnd: '2027-08-31',
     freezeLevel: 'sheet',
@@ -2527,7 +2527,7 @@
   const C = (t, body, sub) => '<div class="card"><div class="sec-h"><span class="sec-n">' + t + '</span>' + (sub ? '<span class="sec-c">' + sub + '</span>' : '') + '</div>' + (body || '') + '</div>';
   const api = (p, o) => fetch(p, o).then((r) => r.json());
   const post = (p, b) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
-  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كود استرجاع وكلمة سر'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
+  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كلمة سر مؤقتة'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
   const BASE_ROLES = [
     { id: 'r1', name: 'أدمن', perms: { view: 'edit', edit: 'edit', add: 'edit', del: 'edit', money: 'edit', paid: 'edit', export: 'edit', nid: 'edit', health: 'edit', accounts: 'edit', resets: 'edit' } },
     { id: 'r2', name: 'قائد قطاع', perms: { view: 'edit', edit: 'edit', add: 'edit', del: 'none', money: 'edit', paid: 'edit', export: 'none', nid: 'none', health: 'edit', accounts: 'none' } },
@@ -3536,7 +3536,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   const api = (p, o) => fetch(p, o).then((r) => r.json());
   const post = (p, b) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
   const C = (t, body, sub) => '<div class="card"><div class="sec-h"><span class="sec-n">' + t + '</span>' + (sub ? '<span class="sec-c">' + sub + '</span>' : '') + '</div>' + (body || '') + '</div>';
-  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كود استرجاع وكلمة سر'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
+  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كلمة سر مؤقتة'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
   const LVC = { none: 'ممنوع', view: 'قراءة', edit: 'كامل' };
   const n = (x) => String(Number(x || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const S = (window.SCREENS = window.SCREENS || {});
@@ -3704,7 +3704,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           '<div class="mrow-s">' + esc(a.user) + ' · ' + esc(role.name) + '</div>' +
           '<div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">' +
           '<select class="in" data-role="' + esc(a.id) + '" style="max-width:120px;padding:8px">' + roleOpts(a.roleId) + '</select>' +
-          (d.can_reset ? '<button class="btn ghost sm" data-apass="' + esc(a.id) + '">كلمة سر جديدة</button>' : '') +
+          (d.can_reset ? '<button class="btn ghost sm" data-acode="' + esc(a.id) + '">كلمة سر مؤقتة</button>' : '') +
           '<button class="btn ghost sm" data-aact="' + esc(a.id) + '" data-on="' + (a.active ? '1' : '0') + '">' + (a.active ? 'إيقاف' : 'تفعيل') + '</button>' +
           '<button class="btn ghost sm" data-acdel="' + esc(a.id) + '">حذف</button></div></div>';
       }).join('') : (pendRows || '<div class="hint">مفيش حسابات لسه — كل واحد بيدخل بكلمة سر البرنامج العامة، أو يسجّل من شاشة «حساب جديد».</div>');
@@ -3731,12 +3731,17 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     box.querySelectorAll('[data-role]').forEach(function (sel) {
       sel.onchange = function () { ap({ op: 'role', id: sel.dataset.role, roleId: sel.value }); };
     });
-    box.querySelectorAll('[data-apass]').forEach(function (b) {
+    box.querySelectorAll('[data-acode]').forEach(function (b) {
       b.onclick = function () {
-        const v = window.prompt('كلمة السر الجديدة (٨ حروف على الأقل)');
-        if (v == null) return;
-        if (v.length < 8) { if (typeof toast === 'function') toast('كلمة السر قصيرة', 'bad'); return; }
-        ap({ op: 'pass', id: b.dataset.apass, pass: v });
+        fetch('/api/reset/code', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: b.dataset.acode }) })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (j && j.ok && j.code) {
+              window.prompt('كلمة سر مؤقتة لـ ' + (j.user || '') + ' — ابعتها للشخص على واتساب. يفتح /reset ويكتب اسم المستخدم وكلمة السر المؤقتة ويحط كلمة سر جديدة', j.code);
+            } else if (typeof toast === 'function') {
+              toast((j && j.error) || 'مش قادر', 'bad');
+            }
+          });
       };
     });
     /* C91: نفس قاعدة كارت الطلبات — تأكيد بكتابة اسم المستخدم قبل الموافقة أو الرفض،
@@ -5566,7 +5571,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
    بيرفض العملية نفسها لو حد ناداها من بره الشاشة. */
 (function () {
   var GATED = [
-    { p: 'accounts', sel: '#acctCard,#approveHost,[data-approve],[data-reject],[data-ok],[data-no],[data-pd],[data-vf],[data-acdel],[data-apass],[data-aact],[data-role],#acAdd,#addRole,#newRole,#exq,#exSearch,[data-rp],[data-rdel],[data-rn],[data-exdel]' },
+    { p: 'accounts', sel: '#acctCard,#approveHost,[data-approve],[data-reject],[data-ok],[data-no],[data-pd],[data-vf],[data-acdel],[data-acode],[data-aact],[data-role],#acAdd,#addRole,#newRole,#exq,#exSearch,[data-rp],[data-rdel],[data-rn],[data-exdel]' },
     { p: 'money', sel: '#payAmt,#payWay,#psAmt,#psWay,#psNote,#homePay,#moneyPay,#evRegGo,#evRegSel,[data-unreg],#evFinNav,.finpay' },
     { p: 'del', sel: '[data-del]' },
     { p: 'edit', sel: '[data-edit],[data-add],#absGo,#ofAdd,#attSave,#pfSave,#bcAdd,#bgGo,#psUp,#yRun,#yRunAll,#yAll,#yNone,#gapply,#gfile,#fzGo,#shSync,#gadd,#gpvSave,#gundo,#stAdd,#gtplSave' },
