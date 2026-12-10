@@ -1735,10 +1735,21 @@ async function bumpStamp(env) {
     await env.DB.prepare("INSERT INTO cache_stamp(family, ver) VALUES('all', ?) ON CONFLICT(family) DO UPDATE SET ver = excluded.ver").bind(Date.now()).run();
   } catch (e) {}
 }
-function hasSessCookie(req) {
-  const c = String(req.headers.get("cookie") || "");
-  if (/scout_sid=|scout_auth=/.test(c)) return true;
-  return !!String(req.headers.get("x-scout-session") || "");
+// هوية الكاش: بتتحسب من الجلسة نفسها بعد ما الصلاحيات تتقرر، مش من وجود كوكي.
+// مفيش جلسة صحيحة (كوكي غلط، جلسة خلصت، حد خرج، زائر) = مفيش كاش خالص.
+// الصلاحيات الفعلية داخلة في الهوية، فأي تغيير في دور أو صلاحية بيعمل مفتاح جديد ومش بيقرا رد قديم.
+async function cacheId(req, env) {
+  let s = null;
+  try { s = await getSession(req, env); } catch (e) { return null; }
+  if (!s) return null;
+  if (s.kind === "public") return null;
+  if (s.temp) return null;
+  if (s.kind === "master") return "master";
+  const p = s.perms || {};
+  const pk = Object.keys(p).sort().map((k) => k + "=" + p[k]).join("&");
+  let ph = "";
+  try { ph = String(await sha256hex("perms|" + pk)).slice(0, 12); } catch (e) { return null; }
+  return String(s.uid || "") + "|" + String(s.roleId || "") + "|" + ph;
 }
 async function sigOf(req) {
   const c = req.headers.get("cookie") || req.headers.get("x-scout-session") || "";
@@ -1749,37 +1760,37 @@ async function sigOf(req) {
     return "anon";
   }
 }
-async function cacheGet(req, env) {
+async function cacheGet(req, env, cid) {
   const u = new URL(req.url);
   if (CACHE_PATHS.indexOf(u.pathname) < 0) return null;
-  // الرد المخزّن بيتقدم لجلسة بعينها بس: أي طلب من غير كوكي جلسة (زائر) بيتخطى الكاش
-  // وبيعدي على بوابة الصلاحيات، عشان مايتقدملهوش رد اتخزن بصلاحية حد تاني.
-  if (!hasSessCookie(req)) return null;
+  const id = cid === void 0 ? await cacheId(req, env) : cid;
+  if (!id) return null;
   if (u.searchParams.get("nocache") === "1") return null;
   const ver = await stampVer(env);
   if (ver == null) return null;
-  const key = "c:" + ver + ":" + (await sigOf(req)) + ":" + u.pathname + (u.search || "");
+  const key = "c:" + ver + ":" + id + ":" + u.pathname + (u.search || "");
   try {
     const hit = await env.SCOUT_KV.get(key);
     if (hit) return new Response(hit, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-cache": "hit" } });
   } catch (e) {}
   return null;
 }
-async function cachePut(req, env, res) {
+async function cachePut(req, env, res, cid) {
   const u = new URL(req.url);
   if (CACHE_PATHS.indexOf(u.pathname) < 0) return;
-  if (!hasSessCookie(req)) return;
+  const id = cid === void 0 ? await cacheId(req, env) : cid;
+  if (!id) return;
   if (u.searchParams.get("nocache") === "1") return;
   if (!res || res.status !== 200) return;
   const ct = res.headers.get("content-type") || "";
   if (ct.indexOf("json") < 0) return;
-  await lastGoodPut(req, env, res);
+  await lastGoodPut(req, env, res, id);
   const ver = await stampVer(env);
   if (ver == null) return;
   try {
     const body = await res.clone().text();
     if (!body || body.length > 300000) return;
-    const key = "c:" + ver + ":" + (await sigOf(req)) + ":" + u.pathname + (u.search || "");
+    const key = "c:" + ver + ":" + id + ":" + u.pathname + (u.search || "");
     await env.SCOUT_KV.put(key, body, { expirationTtl: CACHE_TTL });
   } catch (e) {}
 }
@@ -1796,22 +1807,26 @@ function normSearch(search) {
   return parts.length ? "?" + parts.join("&") : "";
 }
 function lastKey(path, search, sig) { return "last:" + sig + ":" + path + normSearch(search); }
-async function lastGoodPut(req, env, res) {
+async function lastGoodPut(req, env, res, cid) {
   const u = new URL(req.url);
   if (CACHE_PATHS.indexOf(u.pathname) < 0) return;
   const ct = res.headers.get("content-type") || "";
   if (res.status !== 200 || ct.indexOf("json") < 0) return;
+  const id = cid === void 0 ? await cacheId(req, env) : cid;
+  if (!id) return;
   try {
     const body = await res.clone().text();
     if (!body || body.length > 300000) return;
-    await env.SCOUT_KV.put(lastKey(u.pathname, u.search, await sigOf(req)), JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), body }), { expirationTtl: 2592000 });
+    await env.SCOUT_KV.put(lastKey(u.pathname, u.search, id), JSON.stringify({ at: (/* @__PURE__ */ new Date()).toISOString(), body }), { expirationTtl: 2592000 });
   } catch (e) {}
 }
 async function lastGoodGet(req, env) {
   const u = new URL(req.url);
   if (STALE_BLOCKED.indexOf(u.pathname) >= 0) return null;
+  const id = await cacheId(req, env);
+  if (!id) return null;
   try {
-    const raw = await env.SCOUT_KV.get(lastKey(u.pathname, u.search, await sigOf(req)));
+    const raw = await env.SCOUT_KV.get(lastKey(u.pathname, u.search, id));
     if (!raw) return null;
     const o = JSON.parse(raw);
     if (!o || !o.body) return null;
@@ -3126,8 +3141,10 @@ var index_default = {
       if (isWrite) await bumpStamp(env);
       let res = null;
       let cacheState = "off";
+      let cid = null;
       if (!isWrite) {
-        const hit = await cacheGet(req, env);
+        cid = await cacheId(req, env);
+        const hit = await cacheGet(req, env, cid);
         if (hit) { res = hit; cacheState = "hit"; }
       }
       const u2 = new URL(req.url);
@@ -3168,7 +3185,7 @@ var index_default = {
         if (!isWrite && res) {
           const ct = res.headers.get("content-type") || "";
           if (res.status === 200 && ct.indexOf("json") >= 0) cacheState = "miss";
-          await cachePut(req, env, res);
+          await cachePut(req, env, res, cid);
         }
       }
       if (isWrite) await bumpStamp(env);
