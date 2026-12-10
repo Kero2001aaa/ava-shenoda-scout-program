@@ -5155,10 +5155,12 @@ var index_default = {
         return json({ ok: true, backups: list });
       }
       if (p === "/api/backup" && req.method === "GET" && u.searchParams.get("id")) {
-        if (!canAccounts(sess)) return json({ error: "ممنوع" }, 403);
+        // النسخة الكاملة فيها ملح وهاش الحسابات: تنزيلها للأدمن الرئيسي بس، وبيتسجل مين نزّلها
+        if (!sess || sess.kind !== "master") return json({ error: "تنزيل النسخة الاحتياطية للأدمن الرئيسي بس", need: "master", code: 403 }, 403);
         const idB = String(u.searchParams.get("id")).replace(/[^0-9]/g, "");
         const snapB = await env.SCOUT_KV.get("backup:" + idB);
         if (!snapB) return bad("النسخة مش موجودة", 404);
+        await logEdit(env, { who: String(sess.name || "الأدمن"), what: "تنزيل نسخة احتياطية", target: idB, field: "حجم", before: "", after: String(snapB.length) });
         return new Response(snapB, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
       }
       if (p === "/api/backup" && req.method === "GET") {
@@ -6031,7 +6033,9 @@ var index_default = {
           d1 = rows.results || [];
         } catch (e) {
         }
-        return json({ rows: list.slice(-lim).reverse(), total: list.length, all: all.length, whos, whats, d1 });
+        // صفوف D1 القديمة بتطلع من نفس الباب: بتعدي على نفس الحجب قبل الرد
+        const d1out = d1.map(function (r) { const o = {}; Object.keys(r).forEach(function (k) { const v = r[k]; o[k] = typeof v === "string" ? redactSecrets(v) : v; }); return o; });
+        return json({ rows: list.slice(-lim).reverse(), total: list.length, all: all.length, whos, whats, d1: d1out });
       }
       return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
     } catch (e) {
