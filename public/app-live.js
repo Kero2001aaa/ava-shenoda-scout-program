@@ -1303,6 +1303,9 @@
     const act = ((a && a.acts) || []).find((x) => x.id === 'camp2027');
     ST.regs = act ? (act.regs || []) : [];
     ST.closed = act ? !!act.closed : false;
+    // تفصيل المطلوب بالسعر: كل مسجل بسعره، والإجمالي مجموع (سعر × عدد اللي على السعر ده)
+    const t = await api('/api/camptiers?id=camp2027').catch(() => null);
+    ST.tiers = (t && Array.isArray(t.tiers)) ? t : null;
     ST.ready = true;
   }
   const regRows = () => ST.regs.map((k) => R.byKey[k]).filter(Boolean);
@@ -1310,8 +1313,31 @@
   const collected = () => regRows().reduce((a, m) => a + Number(m.paidNow || 0), 0);
   // مصدر واحد لعدد المسجلين: تسجيلات المعسكر في مخزن الأنشطة (acts) — نفس اللي شاشة المالية بتقراه.
   const regCount = () => (Array.isArray(ST.regs) ? ST.regs.length : 0);
-  const expected = () => regCount() * Number(ST.camp.price || 0);
+  const expected = () => (ST.tiers && Number.isFinite(Number(ST.tiers.total))) ? Number(ST.tiers.total) : regCount() * Number(ST.camp.price || 0);
+  const tierRows = () => (ST.tiers && Array.isArray(ST.tiers.tiers)) ? ST.tiers.tiers : [];
+  const tierAmt = (k) => { const it = (ST.tiers && Array.isArray(ST.tiers.items) ? ST.tiers.items : []).find((x) => x.k === k); return it ? { amount: Number(it.amount || 0), set: !!it.set } : null; };
   const spent = () => (ST.camp.expenses || []).reduce((a, e) => a + Number(e.amount || 0), 0);
+
+  // سعر الفرد في المعسكر: بيتحدد لكل فرد لوحده، والإجمالي بيتجمع (سعر × عدده).
+  // مفيش قاعدة توزيع بتتطبق هنا — اللي بيدخل الرقم هو اللي بيحدد الفرد على أي سعر.
+  function askCampPrice(key, root) {
+    const m = R.byKey[key] || {};
+    const it = tierAmt(key);
+    const cur = it ? it.amount : Number(ST.camp.price || 0);
+    modal('سعر الفرد في المعسكر', esc2(m.name || ''),
+      '<div class="hint" style="margin-bottom:8px">السعر اللي الفرد ده بيتحسب بيه في مطلوب المعسكر. الإجمالي بيتجمع سعر × عدد اللي على نفس السعر.</div>' +
+      '<input class="in" id="prIn" type="number" inputmode="numeric" value="' + cur + '">' +
+      (it && it.set ? '' : '<div class="hint" style="margin-top:8px">حالياً بياخد السعر الافتراضي ' + n(ST.camp.price) + ' جنيه</div>'), [
+      { label: 'حفظ', cls: 'btn', onClick: () => {
+          const v = Number((document.getElementById('prIn') || {}).value || 0);
+          post('/api/act', { op: 'setprice', id: 'camp2027', key, price: v }).then((r) => {
+            if (r && r.ok) { toast('سعر ' + (m.name || '') + ' بقى ' + n(v) + ' جنيه', 'ok'); S.events(root); }
+            else toast((r && r.error) || 'مش قادر', 'bad');
+          });
+        } },
+      { label: 'إلغاء', cls: 'btn ghost' },
+    ]);
+  }
 
   S.events = function (root) {
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل المعسكر…</div></div>';
@@ -1323,11 +1349,15 @@
         const regN = regCount(), noRow = Math.max(regN - rg.length, 0);
         return C('الحجز', row('محجوز', n(regN) + ' فرد') + row('دفعوا', n(pd.length)) + row('لسه', n(regN - pd.length)) +
           (noRow ? '<div class="hint">' + n(noRow) + ' تسجيل مالوش صف فرد في القايمة — بيتحسب في العدد والمتوقع، ومش بيتحسب في الوجبات والأتوبيسات</div>' : '') +
-          row('سعر الفرد', n(ST.camp.price) + ' جنيه') +
-          row('المتوقع', n(expected()) + ' جنيه') + row('المحصّل', n(collected()) + ' جنيه') +
+          (tierRows().length > 1
+            ? row('المطلوب', n(expected()) + ' جنيه') + tierRows().map((t) => row('سعر ' + n(t.amount) + ' × ' + n(t.count) + ' فرد', n(t.amount * t.count) + ' جنيه')).join('')
+            : row('سعر الفرد', n(ST.camp.price) + ' جنيه') + row('المطلوب', n(expected()) + ' جنيه')) +
+          row('المحصّل', n(collected()) + ' جنيه') +
+          (ST.tiers && ST.tiers.no_price ? '<div class="hint">' + n(ST.tiers.no_price) + ' مسجل من غير سعر محدد له — بيتحسب بسعر المعسكر الافتراضي ' + n(ST.camp.price) + ' جنيه. حدد سعره من تاب الأفراد</div>' : '') +
           `<div class="bar" style="margin-top:10px"><i style="width:${expected() ? Math.round(collected() / expected() * 100) : 0}%;background:#16237C"></i></div>
            <div class="hint" style="margin-top:6px">${expected() ? Math.round(collected() / expected() * 100) : 0}٪ من المتوقع</div>
-           <div class="row" style="gap:8px;margin-top:10px"><input class="in" id="cPrice" type="number" value="${Number(ST.camp.price || 0)}" style="flex:1"><button class="btn sm" id="cPriceGo">حفظ سعر الفرد</button></div>
+           <div class="hint" style="margin-top:10px">سعر التسجيل الافتراضي — بيتحط لأي فرد جديد يتسجل، ومش بيغير سعر حد متسجل</div>
+           <div class="row" style="gap:8px;margin-top:6px"><input class="in" id="cPrice" type="number" value="${Number(ST.camp.price || 0)}" style="flex:1"><button class="btn sm" id="cPriceGo">حفظ السعر الافتراضي</button></div>
            ${ST.closed ? '<div class="notice bad" style="margin-top:10px">المعسكر مقفول — التسجيل والفلوس واقفين</div>' : ''}`, 'بيتحسب من التسجيل الحقيقي');
       };
       b.people = () => {
@@ -1336,7 +1366,10 @@
         const list = ST.sec ? all.filter((m) => m.s === ST.sec) : all;
         return C('الأفراد المسجلين',
           `<div class="chips" style="margin-bottom:8px"><button class="chip ${ST.sec ? '' : 'on'}" data-cs="">الكل ${n(all.length)}</button>${secs.map((s) => `<button class="chip ${ST.sec === s ? 'on' : ''}" data-cs="${esc2(s)}">${esc2(s)} ${n(all.filter((m) => m.s === s).length)}</button>`).join('')}</div>` +
-          (list.length ? list.slice(0, 80).map((m) => `<button class="v3" data-cp="${esc2(m.k)}" style="width:100%;text-align:start"><div class="mhead"><b>${esc2(m.name)}</b><span class="chip ${Number(m.paidNow || 0) > 0 ? 'paid' : 'due'}">${Number(m.paidNow || 0) > 0 ? n(m.paidNow) : 'لسه'}</span></div><div class="mrow-s">${esc2(m.s)} · ${esc2(m.st || '')}</div></button>`).join('') : '<div class="empty">مفيش حد مسجل لسه — سجّل من ملف الفرد</div>'),
+          (list.length ? list.slice(0, 80).map((m) => {
+            const am = tierAmt(m.k);
+            return `<div class="row between" style="gap:6px;align-items:stretch"><button class="v3" data-cp="${esc2(m.k)}" style="flex:1;text-align:start"><div class="mhead"><b>${esc2(m.name)}</b><span class="chip ${Number(m.paidNow || 0) > 0 ? 'paid' : 'due'}">${Number(m.paidNow || 0) > 0 ? n(m.paidNow) : 'لسه'}</span></div><div class="mrow-s">${esc2(m.s)} · ${esc2(m.st || '')} · سعره ${am ? n(am.amount) + ' جنيه' : '—'}</div></button><button class="btn ghost sm" data-pr="${esc2(m.k)}">السعر</button></div>`;
+          }).join('') : '<div class="empty">مفيش حد مسجل لسه — سجّل من ملف الفرد</div>'),
           n(list.length) + ' فرد');
       };
       b.meals = () => {
@@ -1383,6 +1416,7 @@
       document.querySelectorAll('[data-ev]').forEach((x) => (x.onclick = () => { ST.tab = x.dataset.ev; S.events(root); }));
       document.querySelectorAll('[data-cs]').forEach((x) => (x.onclick = () => { ST.sec = x.dataset.cs; S.events(root); }));
       document.querySelectorAll('[data-cp]').forEach((x) => (x.onclick = () => window.openMember && window.openMember(x.dataset.cp)));
+      document.querySelectorAll('[data-pr]').forEach((x) => (x.onclick = () => askCampPrice(x.dataset.pr, root)));
       const pg = document.getElementById('cPriceGo');
       if (pg) pg.onclick = async () => { const v = Number(document.getElementById('cPrice').value || 0); const r = await post('/api/camp', { op: 'set', patch: { price: v } }); if (r.ok) { ST.camp = r.camp; toast('اتحفظ سعر الفرد ' + n(v), 'ok'); S.events(root); } else toast('مش قادر', 'bad'); };
       document.querySelectorAll('[data-del]').forEach((x) => (x.onclick = async () => {
@@ -1470,6 +1504,13 @@
   };
 
   // ===== الإيصال =====
+  // اسم الفرد على الإيصال مربوط بملفه: الاسم زرار ظاهر إنه بيتدوس، وبيفتح كارت الفرد.
+  // لو الدفعة مش مربوطة بفرد (مفيش مفتاح) الاسم بيفضل نص عادي، مش زرار مش شغال.
+  function nmCell(p) {
+    const k = String((p && (p.key || p.memberKey)) || '');
+    if (!k || typeof window.openMember !== 'function') return '<b>' + esc2((p && p.name) || '') + '</b>';
+    return '<button type="button" class="nm-link" data-nmk="' + esc2(k) + '">' + esc2(p.name || '') + '<span class="nm-go">الملف ›</span></button>';
+  }
   window.openReceipt = function (p) {
     if (!p) return;
     const body = `<div class="paper" style="background:#fff;padding:6px">
@@ -1484,7 +1525,7 @@
         ${p.bookName || p.book ? `<tr><td style="padding:6px 0;color:#667">الخزنة</td><td style="text-align:end"><b>${esc2(p.bookName || p.book)}</b></td></tr>` : ''}
         <tr><td style="padding:6px 0;color:#667">النشاط</td><td style="text-align:end"><b>${esc2(p.activity || 'معسكر ٢٠٢٧')}</b></td></tr>
       </table></div>`;
-    modal('إيصال ' + (p.receipt || ''), p.name || '', body, [
+    const mk = modal('إيصال ' + (p.receipt || ''), nmCell(p), body, [
       { label: 'اطبع الإيصال', cls: 'btn', onClick: () => {
           window.printDoc('إيصال استلام', 'جمعية أڤا شنودة الكشفية', `<table><tr><th>رقم الإيصال</th><td dir="ltr">${esc2(p.receipt || '')}</td></tr>
             <tr><th>الاسم</th><td>${esc2(p.name || '')}</td></tr><tr><th>المبلغ</th><td>${n(p.amount)} جنيه</td></tr>
@@ -1495,6 +1536,11 @@
         } },
       { label: 'إغلاق', cls: 'btn ghost' },
     ]);
+    if (mk) mk.querySelectorAll('[data-nmk]').forEach((b) => (b.onclick = () => {
+      const k = b.getAttribute('data-nmk');
+      if (typeof closeModal === 'function') closeModal();
+      if (typeof window.openMember === 'function') window.openMember(k);
+    }));
   };
 
   // ===== دفعة في ثواني =====
@@ -1776,12 +1822,21 @@
   };
   S.events = function (root) {
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>';
-    api('/api/events').then(function (d) {
+    api('/api/events').then(async function (d) {
       EV.list = d.events || [];
       if (!EV.cur && EV.list.length) EV.cur = EV.list[0].id;
       const ev = cur();
       if (!ev) { root.innerHTML = '<div class="card"><div class="empty">مفيش فعاليات — ضيف واحدة</div></div>'; return; }
+      // تفصيل المطلوب بالسعر: كل مسجل بسعره، والإجمالي مجموع (سعر × عدد اللي على السعر ده)
+      const tEv = await api('/api/camptiers?id=' + encodeURIComponent(ev.id)).catch(() => null);
+      EV.tiers = (tEv && Array.isArray(tEv.tiers)) ? tEv : null;
+      const evTierRows = () => (EV.tiers && Array.isArray(EV.tiers.tiers)) ? EV.tiers.tiers : [];
+      const evExpected = () => (EV.tiers && Number.isFinite(Number(EV.tiers.total))) ? Number(EV.tiers.total) : (ev.regs || []).length * Number(ev.price || 0);
+      const evCases = () => (EV.tiers && Array.isArray(EV.tiers.cases)) ? EV.tiers.cases : [];
+      const evHasCases = () => !!(EV.tiers && EV.tiers.has_cases);
       const tabs = [['book', 'الحجز'], ['people', 'الأفراد'], ['meals', 'الوجبات'], ['bus', 'الأتوبيسات'], ['rooms', 'الأوض'], ['cash', 'المالية'], ['sched', 'الجدول'], ['duty', 'المناوبات'], ['comp', 'المسابقات'], ['occ', 'المناسبات']];
+      // الحالات تاب للمعسكر بس — هو اللي بيعرّف حالاته وأسعارها
+      if (ev.kind === 'معسكر') tabs.splice(1, 0, ['cases', 'الحالات']);
       (ev.tabs || []).forEach((t2) => { if (t2 && t2.id && t2.name) tabs.push(['ct_' + t2.id, String(t2.name)]); });
       const b = {};
       const rg = regRows(ev);
@@ -1789,16 +1844,32 @@
       const regN = (ev.regs || []).length;
       b.book = () => C('الحجز', row('محجوز', n(regN) + ' فرد') + row('دفعوا', n(rg.filter((m) => Number(m.paidNow || 0) > 0).length)) +
         (regN > rg.length ? '<div class="hint">' + n(regN - rg.length) + ' تسجيل مالوش صف فرد في القايمة — بيتحسب في العدد والمتوقع، ومش بيتحسب في الوجبات والأتوبيسات</div>' : '') +
-        row('سعر الفرد', n(ev.price) + ' جنيه') + row('المتوقع', n(regN * Number(ev.price || 0)) + ' جنيه') + row('المحصّل', n(collected(ev)) + ' جنيه') +
+        (evHasCases()
+          ? row('المطلوب', n(evExpected()) + ' جنيه') + evCases().map((c) => row(esc2(c.name) + ' <span class="hint">· سعر ' + n(c.price) + ' × ' + n(c.count) + ' فرد</span>', n(c.sum) + ' جنيه')).join('')
+          : (evTierRows().length > 1
+            ? row('المطلوب', n(evExpected()) + ' جنيه') + evTierRows().map((t) => row('سعر ' + n(t.amount) + ' × ' + n(t.count) + ' فرد', n(t.amount * t.count) + ' جنيه')).join('')
+            : row('سعر الفرد', n(ev.price) + ' جنيه') + row('المطلوب', n(evExpected()) + ' جنيه'))) +
+        row('المحصّل', n(collected(ev)) + ' جنيه') +
+        (evHasCases() && EV.tiers && EV.tiers.no_case ? '<div class="hint">' + n(EV.tiers.no_case) + ' مسجل من غير حالة — مش داخل في المطلوب. حدد حالته من تاب «الأفراد».</div>' : '') +
+        (!evHasCases() && EV.tiers && EV.tiers.no_price ? '<div class="hint">' + n(EV.tiers.no_price) + ' مسجل من غير سعر محدد له — بيتحسب بسعر المعسكر الافتراضي</div>' : '') +
         row('نسبة الاكتمال', n(donePct(ev, rg)) + '%') +
         row('الناقص', doneMissing(ev, rg).join(' · ') || 'مفيش — كله تمام') +
-        '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="evPrice" type="number" value="' + Number(ev.price || 0) + '" style="flex:1"><button class="btn sm" id="evPriceGo">حفظ السعر</button></div>', ev.closed ? 'مقفول' : 'مفتوح');
+        (evHasCases()
+          ? '<div class="hint" style="margin-top:10px">الأسعار بتتحدد في تاب «الحالات» — كل حالة ليها سعر، والفرد بياخد سعر حالته. مفيش سعر بيتكتب لفرد لوحده.</div>'
+          : '<div class="hint" style="margin-top:10px">سعر التسجيل الافتراضي — بيتحط لأي فرد جديد يتسجل، ومش بيغير سعر حد متسجل</div><div class="row" style="gap:8px;margin-top:6px"><input class="in" id="evPrice" type="number" value="' + Number(ev.price || 0) + '" style="flex:1"><button class="btn sm" id="evPriceGo">حفظ السعر الافتراضي</button></div>'), ev.closed ? 'مقفول' : 'مفتوح');
       b.people = () => {
         const secs = []; rg.forEach((m) => { if (secs.indexOf(m.s) < 0) secs.push(m.s); });
         const list = EV.sec ? rg.filter((m) => m.s === EV.sec) : rg;
         return C('الأفراد المسجلين', '<div class="chips" style="margin-bottom:8px"><button class="chip ' + (EV.sec ? '' : 'on') + '" data-cs="">الكل ' + n(rg.length) + '</button>' + secs.map((s) => '<button class="chip ' + (EV.sec === s ? 'on' : '') + '" data-cs="' + esc2(s) + '">' + esc2(s) + '</button>').join('') + '</div>' +
-          (list.slice(0, 60).map((m) => '<button class="v3" data-cp="' + esc2(m.k) + '" style="width:100%;text-align:start"><div class="mhead"><b>' + esc2(m.name) + '</b><span class="chip ' + (Number(m.paidNow || 0) > 0 ? 'paid' : 'due') + '">' + (Number(m.paidNow || 0) > 0 ? n(m.paidNow) : 'لسه') + '</span></div><div class="mrow-s">' + esc2(m.s) + ' · ' + esc2(m.st || '') + '</div></button>').join('') || '<div class="empty">مفيش حد مسجل — سجّل من ملف الفرد</div>'), n(list.length));
+          (list.slice(0, 60).map((m) => {
+            const itP = ((EV.tiers && EV.tiers.items) || []).find((x) => x.k === m.k) || null;
+            const caseTxt = (itP && itP.caseName) ? esc2(itP.caseName) + ' · ' + n(itP.amount) + ' جنيه' : ((itP && itP.amount != null) ? 'سعره ' + n(itP.amount) + ' جنيه' : 'بدون حالة');
+            return '<button class="v3" data-cp="' + esc2(m.k) + '" style="width:100%;text-align:start"><div class="mhead"><b>' + esc2(m.name) + '</b><span class="chip ' + (Number(m.paidNow || 0) > 0 ? 'paid' : 'due') + '">' + (Number(m.paidNow || 0) > 0 ? n(m.paidNow) : 'لسه') + '</span></div><div class="mrow-s">' + esc2(m.s) + ' · ' + esc2(m.st || '') + ' · ' + caseTxt + '</div></button>';
+          }).join('') || '<div class="empty">مفيش حد مسجل — سجّل من ملف الفرد</div>'), n(list.length));
       };
+      b.cases = () => C('حالات المعسكر وأسعارها', (evCases().map((c) => '<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6;gap:6px;align-items:flex-start"><span><b>' + esc2(c.name) + '</b><div class="mrow-s">سعر ' + n(c.price) + ' جنيه · ' + n(c.count) + ' فرد · ' + n(c.sum) + ' جنيه</div></span><span class="row" style="gap:6px"><button class="btn ghost sm" data-cedit="' + esc2(c.id) + '">تعديل</button><button class="btn ghost sm" data-cdel="' + esc2(c.id) + '">حذف</button></span></div>').join('') || '<div class="hint">مفيش حالات لسه — ضيف أول حالة وسعرها</div>') +
+        '<div class="hint" style="margin-top:10px">الحالة هي اللي بتحدد سعر الفرد: اللي عليها بياخد سعرها. تغيير السعر بيمشي على كل اللي على الحالة، وكل تغيير بيتسجل في السجل.</div>' +
+        '<div class="row" style="gap:8px;margin-top:8px"><input class="in" id="csName" placeholder="اسم الحالة (مثال: شبل مقيم)" style="flex:2"><input class="in" id="csPrice" type="number" inputmode="numeric" placeholder="السعر" style="flex:1"><button class="btn sm" id="csAdd">+</button></div>', n(evCases().length) + ' حالة');
       b.meals = () => C('الوجبات', row('عدد الأكل', n(rg.length)) + row('أيام', n(ev.days)) + row('عدد الوجبات', n(rg.length * Number(ev.days || 0))) +
         row('حساسية', n(rg.filter((m) => m.h).length)) + row('خبز', n(rg.length * Number(ev.days || 0)) + ' رغيف') +
         '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="evDays" type="number" value="' + Number(ev.days || 1) + '" style="flex:1"><button class="btn sm" id="evDaysGo">حفظ الأيام</button></div>', 'محسوب');
@@ -1831,7 +1902,7 @@
       };
       root.innerHTML = '<div class="card tight" style="padding:10px"><div class="row between"><b style="font-size:14px">الفعاليات</b><button class="btn ghost sm" id="evNew">+ فعالية</button></div><div class="chips" style="margin-top:8px">' +
         EV.list.map((x) => '<button class="chip ' + (x.id === ev.id ? 'on' : '') + '" data-ec="' + esc2(x.id) + '">' + esc2(x.name) + (x.closed ? ' · مقفول' : '') + '</button>').join('') + '</div></div>' +
-        '<div class="card tight" style="padding:12px;margin-bottom:10px"><div class="row between"><b style="font-size:15px">' + esc2(ev.name) + '</b><span class="chip ' + (ev.closed ? 'none' : 'request') + '">' + esc2(ev.kind) + '</span></div><div class="hint">' + n((ev.regs || []).length) + ' مسجل · محصّل ' + n(collected(ev)) + ' من ' + n((ev.regs || []).length * Number(ev.price || 0)) + ' جنيه</div></div>' +
+        '<div class="card tight" style="padding:12px;margin-bottom:10px"><div class="row between"><b style="font-size:15px">' + esc2(ev.name) + '</b><span class="chip ' + (ev.closed ? 'none' : 'request') + '">' + esc2(ev.kind) + '</span></div><div class="hint">' + n((ev.regs || []).length) + ' مسجل · محصّل ' + n(collected(ev)) + ' من ' + n(evExpected()) + ' جنيه</div></div>' +
         '<div class="tabs wrap">' + tabs.map((t) => '<button class="tab ' + (EV.tab === t[0] ? 'on' : '') + '" data-ev="' + t[0] + '">' + esc2(t[1]) + '</button>').join('') + '<button class="tab" id="evAddTab">+ تبويب</button></div>' +
         '<div id="evBody">' + (b[EV.tab] || b.book)() + '</div>';
       const re = () => S.events(root);
@@ -1839,6 +1910,55 @@
       root.querySelectorAll('[data-ev]').forEach((x) => (x.onclick = () => { EV.tab = x.dataset.ev; re(); }));
       root.querySelectorAll('[data-cs]').forEach((x) => (x.onclick = () => { EV.sec = x.dataset.cs; re(); }));
       root.querySelectorAll('[data-cp]').forEach((x) => (x.onclick = () => window.openMember && window.openMember(x.dataset.cp)));
+      // حالة الفرد: سعره بييجي من حالته، مفيش سعر بيتكتب لفرد لوحده
+      const askCase = (key) => {
+        const mm = (window.REAL && window.REAL.byKey[key]) || {};
+        const it = ((EV.tiers && EV.tiers.items) || []).find((x) => x.k === key) || null;
+        const cs = evCases();
+        if (!cs.length) { toast('مفيش حالات — ضيفها من تاب «الحالات» الأول', 'bad'); return; }
+        const opts = '<option value="">بدون حالة</option>' + cs.map((c) => '<option value="' + esc2(c.id) + '"' + (it && it.caseId === c.id ? ' selected' : '') + '>' + esc2(c.name) + ' — ' + n(c.price) + ' جنيه</option>').join('');
+        modal('حالة الفرد في ' + ev.name, esc2(mm.name || ''),
+          '<div class="hint" style="margin-bottom:8px">سعر الفرد بييجي من حالته. اختار الحالة وهو ياخد سعرها على طول.</div>' +
+          '<select class="in" id="csPick">' + opts + '</select>',
+          [{ label: 'حفظ', cls: 'btn', onClick: () => {
+              const v = (document.getElementById('csPick') || {}).value || '';
+              post('/api/act', { op: 'setcase', id: ev.id, key, caseId: v }).then((r) => {
+                if (r && r.ok) { toast('اتحفظ', 'ok'); re(); }
+                else toast((r && r.error) || 'مش قادر', 'bad');
+              });
+            } },
+           { label: 'إلغاء', cls: 'btn ghost' }]);
+      };
+      const csAddB = root.querySelector('#csAdd');
+      if (csAddB) csAddB.onclick = async () => {
+        const nm = ((root.querySelector('#csName') || {}).value || '').trim();
+        const pr = Number((root.querySelector('#csPrice') || {}).value || 0);
+        if (!nm) { toast('اكتب اسم الحالة', 'bad'); return; }
+        const r = await post('/api/act', { op: 'addcase', id: ev.id, name: nm, price: pr });
+        if (r && r.ok) { toast('اتضافت الحالة', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
+      };
+      root.querySelectorAll('[data-cedit]').forEach((bE) => (bE.onclick = () => {
+        const c = evCases().find((x) => x.id === bE.dataset.cedit);
+        if (!c) return;
+        modal('تعديل الحالة', esc2(c.name),
+          '<input class="in" id="ceName" value="' + esc2(c.name) + '">' +
+          '<input class="in" id="cePrice" type="number" inputmode="numeric" value="' + Number(c.price) + '" style="margin-top:8px">' +
+          '<div class="hint" style="margin-top:8px">تغيير السعر بيمشي على ' + n(c.count) + ' فرد عليها، وكل تغيير بيتسجل في السجل</div>',
+          [{ label: 'حفظ', cls: 'btn', onClick: () => {
+              const nm2 = ((document.getElementById('ceName') || {}).value || '').trim();
+              const pr2 = Number((document.getElementById('cePrice') || {}).value || 0);
+              post('/api/act', { op: 'editcase', id: ev.id, caseId: c.id, name: nm2, price: pr2 }).then((r) => {
+                if (r && r.ok) { toast('اتحفظ', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
+              });
+            } }, { label: 'إلغاء', cls: 'btn ghost' }]);
+      }));
+      root.querySelectorAll('[data-cdel]').forEach((bD) => (bD.onclick = async () => {
+        const c = evCases().find((x) => x.id === bD.dataset.cdel);
+        if (!c) return;
+        if (!window.confirm('أحذف حالة «' + c.name + '»؟')) return;
+        const r = await post('/api/act', { op: 'delcase', id: ev.id, caseId: c.id });
+        if (r && r.ok) { toast('اتحذفت الحالة', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
+      }));
       const nw = root.querySelector('#evNew');
       if (nw) nw.onclick = () => modal('فعالية جديدة', 'معسكر، رحلة، اجتماع، يوم كشفي — كل واحد بتاباته',
         '<input class="in" id="neName" placeholder="اسم الفعالية"><input class="in" id="neKind" placeholder="النوع (معسكر/رحلة/اجتماع)" style="margin-top:8px">',
@@ -1867,9 +1987,12 @@
         const free = (R.rows || []).filter((m) => taken.indexOf(m.k) < 0).slice(0, 300);
         const box = document.createElement('div');
         box.id = 'evRegCard';
+        const csReg = evCases();
         box.innerHTML = '<div class="card tight" style="padding:12px;margin-top:10px"><b style="font-size:14px">تسجيل فرد في ' + esc2(ev.name) + '</b>' +
-          (free.length ? '<div class="row" style="gap:8px;margin-top:8px"><select class="in" id="evRegSel" style="flex:1">' + free.map((m) => '<option value="' + esc2(m.k) + '">' + esc2(m.name) + ' — ' + esc2(m.s) + '</option>').join('') + '</select><button class="btn sm" id="evRegGo">تسجيل</button></div>' : '<div class="hint" style="margin-top:8px">كل الأفراد المسجلين في الفعالية خلاص.</div>') +
-          '<div class="hint" style="margin-top:6px">التسجيل بيحط الفرد في قايمة الفعالية وبيحسبه في المتوقع. مش بيدفع فلوس لوحده.</div></div>';
+          (free.length ? '<div class="row" style="gap:8px;margin-top:8px"><select class="in" id="evRegSel" style="flex:1">' + free.map((m) => '<option value="' + esc2(m.k) + '">' + esc2(m.name) + ' — ' + esc2(m.s) + '</option>').join('') + '</select><button class="btn sm" id="evRegGo">تسجيل</button></div>' +
+            (csReg.length ? '<select class="in" id="evRegCase" style="margin-top:8px">' + csReg.map((c) => '<option value="' + esc2(c.id) + '">' + esc2(c.name) + ' — ' + n(c.price) + ' جنيه</option>').join('') + '</select>' : '')
+            : '<div class="hint" style="margin-top:8px">كل الأفراد المسجلين في الفعالية خلاص.</div>') +
+          '<div class="hint" style="margin-top:6px">' + (csReg.length ? 'السعر بييجي من الحالة اللي بتختارها.' : 'التسجيل بيحط الفرد في قايمة الفعالية وبيحسبه في المتوقع.') + ' مش بيدفع فلوس لوحده.</div></div>';
         body.appendChild(box);
         body.querySelectorAll('[data-cp]').forEach(function (rb) {
           if (!rb.dataset.cp || rb.dataset.uwrap) return;
@@ -1890,13 +2013,21 @@
             if (r.ok) { if (r.events) EV.list = r.events; toast('اتشال من الفعالية', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
           };
           host.appendChild(ub);
+          // سعر الفرد في التسجيل ده: زرار جنب «شيل»، بيفتح نافذة تعديل السعر
+          const pb = document.createElement('button');
+          pb.className = 'btn ghost sm';
+          pb.setAttribute('data-pc', key);
+          pb.textContent = 'الحالة';
+          pb.onclick = (ev3) => { ev3.stopPropagation(); askCase(key); };
+          host.insertBefore(pb, ub);
         });
         const go = box.querySelector('#evRegGo');
         if (go) go.onclick = async () => {
           const sel = box.querySelector('#evRegSel');
           const key = sel ? sel.value : '';
           if (!key) { toast('اختار فرد', 'bad'); return; }
-          const r = await post('/api/events', { op: 'register', id: ev.id, key });
+          const cid = ((box.querySelector('#evRegCase') || {}).value || '');
+          const r = await post('/api/events', { op: 'register', id: ev.id, key, caseId: cid });
           if (r.ok) { if (r.events) EV.list = r.events; toast('اتسجل في الفعالية', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
         };
       })();

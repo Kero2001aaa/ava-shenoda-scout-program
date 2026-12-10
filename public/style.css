@@ -70,6 +70,10 @@ input:focus,select:focus{outline:2px solid var(--brand2);outline-offset:-1px;bor
 .cardhead.nm-head{display:block}
 .cardhead.nm-head b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cardhead.nm-head .hint{display:block;margin-top:2px}
+/* اسم الفرد على الإيصال: بيبان إنه لينك بيفتح ملفه */
+.nm-link{display:inline-flex;align-items:center;gap:6px;background:none;border:0;border-bottom:1px dashed currentColor;padding:0 0 1px;margin:0;font:inherit;font-weight:700;color:var(--brand);cursor:pointer;text-align:start;line-height:1.4}
+.nm-link:active{opacity:.55}
+.nm-link .nm-go{font-size:11px;font-weight:600;border:1px solid currentColor;border-radius:999px;padding:0 6px;line-height:1.6;opacity:.9}
 h2{font-size:15px;margin:0 0 2px}
 h3{font-size:15px;margin:0 0 6px}
 p{margin:0}
