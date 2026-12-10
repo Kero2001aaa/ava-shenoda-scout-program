@@ -3625,10 +3625,22 @@ async function tblDocSave(env, doc) {
     (rc.results || []).forEach((x) => { if (x.kid) campByKid[String(x.kid)] = Number(x.id); });
   } catch (e) {}
   const wantReg = {};
+  const campName = {};
   for (const m of members) {
     const list = Array.isArray(m.camp_charges) ? m.camp_charges : [];
     for (const c of list) {
-      const cid = campByKid[String(c.id)];
+      const kid = String(c.id || "");
+      if (!kid) continue;
+      if (c.name && !campName[kid]) campName[kid] = String(c.name).slice(0, 60);
+      if (!campByKid[kid]) {
+        try {
+          await env.DB.prepare("INSERT INTO rel_camp (id, kid, name, price, days) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_camp), ?,?,?,?) ON CONFLICT (kid) DO NOTHING")
+            .bind(kid, campName[kid] || kid, 0, 0).run();
+          const rr2 = await env.DB.prepare("SELECT id, kid FROM rel_camp").all();
+          (rr2.results || []).forEach((x2) => { if (x2.kid) campByKid[String(x2.kid)] = Number(x2.id); });
+        } catch (e) { }
+      }
+      const cid = campByKid[kid];
       if (!cid) continue;
       wantReg[Number(m.id) + "|" + cid] = { amount: numOr0(c.amount) };
     }
@@ -6810,7 +6822,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
             if (ev.regs.indexOf(String(b.key)) < 0) ev.regs.push(String(b.key));
             if (String(ev.kind || "") === "\u0645\u0639\u0633\u0643\u0631") {
               const actsL2 = await actsNow();
-              const a3 = actsL2.find((x3) => String(x3.id) === String(ev.id));
+              const a3 = actsL2.find((x3) => String(x3.id) === String(ev.id)) || ev;
               if (a3) {
                 a3.regs = Array.isArray(a3.regs) ? a3.regs : [];
                 if (a3.regs.indexOf(String(b.key)) < 0) a3.regs.push(String(b.key));
