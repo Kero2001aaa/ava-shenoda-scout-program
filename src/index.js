@@ -2729,7 +2729,7 @@ async function docRoute(p, req, env, sess, u) {
   if ((p === "/api/card" || p === "/api/member") && !canSee(sess, "view")) return denyP("view");
   if ((p === "/api/card" || p === "/api/member") && req.method !== "GET" && !canWrite(sess, "edit")) return denyP("edit");
   if (req.method !== "GET") {
-    if ((p === "/api/member/edit" || p === "/api/att" || p === "/api/store" || p === "/api/structure" || p === "/api/years/plan") && !canWrite(sess, "edit")) return denyP("edit");
+    if ((p === "/api/member/edit" || p === "/api/att" || p === "/api/store" || p === "/api/structure" || p === "/api/years/plan" || p === "/api/att/chain") && !canWrite(sess, "edit")) return denyP("edit");
     if (p === "/api/pay" && !canWrite(sess, "money")) return denyP("money");
   } else if ((p === "/api/pays" || p === "/api/campfin" || p === "/api/money") && !moneyRead()) {
     return denyP("paid");
@@ -3422,6 +3422,14 @@ async function docRoute(p, req, env, sess, u) {
     attC.forEach((a) => { if (String(a.status) === "present") (presentBy[a.key] = presentBy[a.key] || {})[a.ts] = 1; });
     const contacts = {};
     (doc.changes || []).forEach((c) => { if (c.kind === "att_contact" && c.memberId) contacts[c.memberId] = c.at; });
+    // في وضع الجداول سجل التواصل بيتحفظ في جدول التدقيق مش في المستند، فبنقراه من هناك
+    // عشان عمود «اتواصل معاه» يفضل ظاهر بعد إعادة التحميل بدل ما يرجع فاضي.
+    try {
+      if (tablesMode(env)) {
+        const raC = await env.DB.prepare("SELECT member_id, MAX(ts) AS last FROM audit WHERE what IN (?, ?) AND member_id IS NOT NULL GROUP BY member_id").bind("att_contact", "تواصل").all();
+        (raC.results || []).forEach((c) => { if (c.member_id != null) contacts[c.member_id] = c.last; });
+      }
+    } catch (e) {}
     const streaks = [];
     // الغياب = اجتماع متسجل مفيش للفرد فيه حضور. بنعدّ الاجتماعات المتتالية الأخيرة اللي فاتته لحد أول حضور.
     if (datesC.length) doc.members.forEach((m) => {
@@ -3493,7 +3501,7 @@ async function docRoute(p, req, env, sess, u) {
       await kvPut(env, "settings", settings);
     }
     return json({ ok: true, saved: true, positions: positions.length, titles: titles.length, roles: rolesN, roles_new: rolesNew, src: "kv-doc",
-      note: "الهيكل والقايمة اتحفظوا. ربط المناصب بأفراد محتاج جدول المناصب اللي مش موجود في النظام الجديد، فمفيش صفوف مناصب بتتكتب." });
+      note: "الهيكل والقايمة اتحفظوا. ربط المناصب بالأفراد من شاشة المناصب." });
   }
   if (p === "/api/export/members") {
     const doc = await docLoad(env);
@@ -4160,7 +4168,7 @@ async function structSave(env, obj) {
   cur.forEach((x) => { if (Number(x.id) >= nextId) nextId = Number(x.id) + 1; });
   for (const p of positions) {
     let id = intOrNull(p.id);
-    if (!id || cur.some((x) => Number(x.id) === id) && keep[id]) id = nextId++;
+    if (!id || id > 2147483647 || cur.some((x) => Number(x.id) === id) && keep[id]) id = nextId++;
     keep[id] = 1;
     try {
       await env.DB.prepare("INSERT INTO rel_position (id, title_id, dept_id, member_id, parent_id, label, name, sector) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET title_id = EXCLUDED.title_id, dept_id = EXCLUDED.dept_id, member_id = EXCLUDED.member_id, parent_id = EXCLUDED.parent_id, label = EXCLUDED.label")
@@ -4837,7 +4845,7 @@ var index_default = {
         const label = String(bP2.label || "").trim().slice(0, 80);
         if (!label) return bad("\u0627\u0643\u062a\u0628 \u0627\u0633\u0645 \u0627\u0644\u0645\u0646\u0635\u0628", 400);
         if (st.positions.some((x) => String(x.label) === label && String(x.parent_id || "") === String(bP2.parent_id || ""))) return bad("\u0627\u0644\u0645\u0646\u0635\u0628 \u062f\u0647 \u0645\u0648\u062c\u0648\u062f \u0628\u0627\u0644\u0641\u0639\u0644 \u062a\u062d\u062a \u0646\u0641\u0633 \u0627\u0644\u0623\u0628", 400);
-        const pid = Date.now();
+        const pid = st.positions.reduce((mx, x) => Math.max(mx, Number(x.id) || 0), 0) + 1;
         st.positions.push({ id: pid, label: label, title: String(bP2.title || "").trim().slice(0, 80), dept: String(bP2.dept || "").trim().slice(0, 80), parent_id: bP2.parent_id ? Number(bP2.parent_id) : null, member_key: "", sector: "" });
         await save();
         await logEdit(env, { who: whoP2, what: "\u0625\u0636\u0627\u0641\u0629 \u0645\u0646\u0635\u0628", target: label, field: "\u0627\u0644\u0647\u064a\u0643\u0644", before: "", after: label });
@@ -4874,6 +4882,7 @@ var index_default = {
       }
       if (opP2 === "assign" || opP2 === "clear") {
         const idA = Number(bP2.id || 0);
+        if (!idA) return bad("\u0627\u062E\u062A\u0627\u0631 \u0627\u0644\u0645\u0646\u0635\u0628", 400);
         const xA = st.positions.find((x) => Number(x.id) === idA);
         if (!xA) return bad("\u0627\u0644\u0645\u0646\u0635\u0628 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
         const kkA = opP2 === "clear" ? "" : String(bP2.key || "").slice(0, 120);
@@ -5158,11 +5167,11 @@ if (p === "/api/master-pass" && req.method === "POST") {
         let changed = 0;
         for (const r of plan) {
           if (!r.next) continue;
-          stmts.push(env.DB.prepare("UPDATE members SET stage = ?, updated_at = datetime('now') WHERE sector = ? AND stage = ?").bind(r.next, r.sector, r.stage));
+          stmts.push(env.DB.prepare("UPDATE members SET stage = ?, updated_at = now() WHERE sector = ? AND stage = ?").bind(r.next, r.sector, r.stage));
           changed += Number(r.n || 0);
         }
         if (stmts.length) await env.DB.batch(stmts);
-        await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(datetime('now'), ?, 'year_transition', NULL, ?)").bind(sess.name || sess.user || "?", JSON.stringify(plan)).run();
+        await env.DB.prepare("INSERT INTO audit(id, ts, actor, action, member_id, detail) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM audit), now(), ?, 'year_transition', NULL, ?)").bind(sess.name || sess.user || "?", JSON.stringify(plan)).run();
         return json({ ok: true, applied: true, moved: changed, plan });
       }
 
@@ -5190,7 +5199,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
             if (sc && mm.sector !== sc) return bad("ممنوع — الفرد بره قطاعك", 403);
           }
           await env.DB.prepare("UPDATE rel_position SET member_id = ? WHERE id = ?").bind(mid || null, pid).run();
-          await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(datetime('now'), ?, ?, ?, ?)").bind(sess.name || "?", mid ? "position_assign" : "position_clear", mid || null, JSON.stringify({ position_id: pid, before: before ? before.member_id : null })).run();
+          await env.DB.prepare("INSERT INTO audit(id, ts, actor, action, member_id, detail) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM audit), now(), ?, ?, ?, ?)").bind(sess.name || "?", mid ? "position_assign" : "position_clear", mid || null, JSON.stringify({ position_id: pid, before: before ? before.member_id : null })).run();
           return json({ ok: true, position_id: pid, member_id: mid || null });
         }
         return bad("عملية غير معروفة", 400);
@@ -5204,7 +5213,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const mid = parseInt(b.member_id || "0", 10);
           if (!mid) return bad("محتاج الفرد", 400);
           if (!(sess.kind === "master" || lv(sess, "edit") === "edit")) return bad("ممنوع", 403);
-          await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(datetime('now'), ?, 'att_contact', ?, ?)").bind(sess.name || "?", mid, String(b.note || "تم التواصل")).run();
+          await env.DB.prepare("INSERT INTO audit(id, ts, actor, action, member_id, detail) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM audit), now(), ?, 'att_contact', ?, ?)").bind(sess.name || "?", mid, String(b.note || "تم التواصل")).run();
           return json({ ok: true, member_id: mid });
         }
         const meetings = (await env.DB.prepare("SELECT DISTINCT meeting_date FROM rel_attendance ORDER BY meeting_date DESC LIMIT 12").all()).results || [];
