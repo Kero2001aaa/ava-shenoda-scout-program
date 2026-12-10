@@ -2260,7 +2260,7 @@ async function campCharge(env, a, key, op, actor, amt) {
   const cur = m.camp_charges.find((c) => String(c.id) === String(a.id)) || null;
   const oldAmt = cur ? Number(cur.amount || 0) : null;
   if (op === "add" && !cur) m.camp_charges.push({ id: a.id, name: a.name, amount: Number(price || 0) });
-  else if (op === "del" && cur) m.camp_charges = m.camp_charges.filter((c) => c.id !== a.id);
+  else if (op === "del" && cur) { m.camp_charges = m.camp_charges.filter((c) => c.id !== a.id); doc.__del = true; }
   // set: بيغير المبلغ لو التسجيل موجود، ولو الفرد متسجل من غير مبلغ بيكتبله واحد — مش بينجح من غير ما يعمل حاجة
   else if (op === "set") {
     if (cur) cur.amount = Number(price || 0);
@@ -2740,6 +2740,7 @@ async function docRoute(p, req, env, sess, u) {
       const dateD = String(b.date || "").slice(0, 20);
       const beforeN = doc.att.length;
       doc.att = doc.att.filter((a) => !(a.key === keyD && (!dateD || a.ts === dateD)));
+      doc.__del = true;
       if (doc.att.length === beforeN) return bad("مفيش حضور مسجل بالاسم ده", 404);
       docLog(doc, { at: (/* @__PURE__ */ new Date()).toISOString(), actor: whoA, kind: "att", field: "حضور", before: keyD + (dateD ? " · " + dateD : ""), after: "محذوف", note: "حذف حضور" });
       await docSave(env, doc);
@@ -2758,6 +2759,7 @@ async function docRoute(p, req, env, sess, u) {
       if (!mm) return bad("الاجتماع مش موجود", 404);
       if (doc.att.some((x) => x.event === mm.name && x.ts === mm.date)) return bad("الاجتماع عليه حضور مسجل — امسح الحضور الأول", 409);
       doc.meetings = doc.meetings.filter((x) => x.id !== idM);
+      doc.__del = true;
       docLog(doc, { at: (/* @__PURE__ */ new Date()).toISOString(), actor: whoA, kind: "att", field: "اجتماع", before: mm.name + " · " + mm.date, after: "محذوف", note: "حذف اجتماع فاضي" });
       await docSave(env, doc);
       return json({ ok: true, src: "kv-doc" });
@@ -3584,7 +3586,7 @@ async function tblDocSave(env, doc) {
   }
   for (const old of curMe) {
     if (keepMe[Number(old.id)]) continue;
-    try { if (doc.__loaded === true) await env.DB.prepare("DELETE FROM lk_meeting WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+    try { if (doc.__del === true) await env.DB.prepare("DELETE FROM lk_meeting WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
   }
   const att = Array.isArray(doc.att) ? doc.att : [];
   const byKey = {};
@@ -3610,9 +3612,10 @@ async function tblDocSave(env, doc) {
     } catch (e) { }
   }
   for (const old of curA) {
+    if (old.member_id == null) continue;
     const kk = Number(old.member_id) + "|" + String(old.meeting_date || "").slice(0, 10);
     if (keepA[kk]) continue;
-    try { if (doc.__loaded === true) await env.DB.prepare("DELETE FROM rel_attendance WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+    try { if (doc.__del === true) await env.DB.prepare("DELETE FROM rel_attendance WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
   }
   let curR = [];
   try { curR = ((await env.DB.prepare("SELECT id, camp_id, member_id, amount FROM rel_camp_reg").all()).results) || []; } catch (e) { curR = []; }
@@ -3642,7 +3645,7 @@ async function tblDocSave(env, doc) {
   }
   for (const old of curR) {
     if (wantReg[Number(old.member_id) + "|" + Number(old.camp_id)]) continue;
-    try { if (doc.__loaded === true) await env.DB.prepare("DELETE FROM rel_camp_reg WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+    try { if (doc.__del === true) await env.DB.prepare("DELETE FROM rel_camp_reg WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
   }
   const ch = Array.isArray(doc.changes) ? doc.changes : [];
   for (const c of ch) {
@@ -3693,7 +3696,8 @@ async function storeItemsSave(env, arr) {
   }
   for (const old of cur) {
     if (keep[Number(old.id)]) continue;
-    try { if (doc.__loaded === true) await env.DB.prepare("DELETE FROM lk_item WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+    // الأصناف مش بتتمسح من هنا: الحذف بيتم من /api/store بنفسه (item.del)
+    try { void old; } catch (e) { }
   }
   return true;
 }
