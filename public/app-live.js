@@ -1262,16 +1262,14 @@
       if (!leftRows.length) {
         html = '<div class="hint">\u0644\u0627 \u064a\u0648\u062c\u062f \u0645\u0628\u0627\u0644\u063a \u0645\u0637\u0644\u0648\u0628\u0629</div>';
       } else {
-        html = row('\u0627\u0644\u0625\u062c\u0645\u0627\u0644\u064a \u0627\u0644\u0645\u0637\u0644\u0648\u0628', n(mm.req_left) + ' \u062c\u0646\u064a\u0647') +
-          (Number(mm.req_sub_left || 0) > 0 ? row('\u0627\u0634\u062a\u0631\u0627\u0643 \u0633\u0646\u0648\u064a ' + esc2(mm.req_year || ''), n(mm.req_sub_left) + ' \u062c\u0646\u064a\u0647') : '') +
-          (Number(mm.req_act_left || 0) > 0 ? row('\u0623\u0646\u0634\u0637\u0629', n(mm.req_act_left) + ' \u062c\u0646\u064a\u0647') : '') +
-          
-          leftRows.map(function (x, i) {
-            return row(n(i + 1) + '. ' + n(x.left) + ' \u062c\u0646\u064a\u0647', esc2(x.label || ''));
-          }).join('');
+        html = row('الإجمالي المطلوب', n(mm.req_left) + ' جنيه') +
+          (leftRows.length > 1 ? leftRows.map(function (x) {
+            return row(esc2(x.label || ''), n(x.left) + ' جنيه');
+          }).join('') : '');
       }
-      if (!mm.req_has_act) html += '<div class="hint" style="margin-top:8px">\u0645\u0634 \u0645\u0633\u062c\u0644 \u0641\u064a \u0645\u0639\u0633\u0643\u0631</div>';
-      if (leftRows.length && Number(mm.req_sheet || 0) > 0) html += '<div class="hint" style="margin-top:6px">\u0645\u0631\u062c\u0639 \u0646\u0633\u062e\u0629 \u0627\u0644\u0634\u064a\u062a: ' + n(mm.req_sheet) + ' \u062c\u0646\u064a\u0647 (\u0644\u0644\u0642\u0631\u0627\u0621\u0629 \u0628\u0633)</div>';
+      if (!mm.req_has_act) html += '<div class="hint" style="margin-top:8px">مش مسجل في معسكر</div>';
+      const sheetRef = Number(mm.req_sheet || 0);
+      if (leftRows.length && sheetRef > 0 && Math.abs(sheetRef - Number(mm.req_left || 0)) >= 0.5) html += '<div class="hint" style="margin-top:10px;border-top:1px solid #e6e9f2;padding-top:8px">قيمة الشيت الأصلية: ' + n(sheetRef) + ' جنيه — مش مطلوب، للقراءة بس</div>';
       box.innerHTML = html;
     }).catch(function () {});
 
@@ -5093,11 +5091,9 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const rqLeft = rqRows.filter(function (x) { return Number(x.left || 0) > 0; });
       const moneySee = function () { try { const p = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(p.paid || 'none') !== 'none' || String(p.money || 'none') !== 'none'; } catch (e) { return false; } };
       const reqBlock = rqLeft.length
-        ? '<div class="card"><div class="cardhead"><b>\u0627\u0644\u0645\u0628\u0644\u063a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</b></div>' +
-          '<div class="kv"><span>\u0627\u0644\u0625\u062c\u0645\u0627\u0644\u064a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</span><b>' + money(m.req_left) + '</b></div>' +
-          (Number(m.req_sub_left || 0) > 0 ? '<div class="kv"><span>\u0627\u0634\u062a\u0631\u0627\u0643 \u0633\u0646\u0648\u064a ' + esc(m.req_year || '') + '</span><b>' + money(m.req_sub_left) + '</b></div>' : '') +
-          (Number(m.req_act_left || 0) > 0 ? '<div class="kv"><span>\u0623\u0646\u0634\u0637\u0629</span><b>' + money(m.req_act_left) + '</b></div>' : '') +
-          rqLeft.map(function (x, i) { return '<div class="kv"><span>' + n(i + 1) + '. ' + esc(x.label || '') + '</span><b>' + money(x.left) + '</b></div>'; }).join('') +
+        ? '<div class="card"><div class="cardhead"><b>المبلغ المطلوب</b></div>' +
+          '<div class="kv"><span>الإجمالي المطلوب</span><b>' + money(m.req_left) + '</b></div>' +
+          (rqLeft.length > 1 ? rqLeft.map(function (x) { return '<div class="kv"><span>' + esc(x.label || '') + '</span><b>' + money(x.left) + '</b></div>'; }).join('') : '') +
           '</div>'
         : '<div class="card"><div class="cardhead"><b>\u0627\u0644\u0645\u0628\u0644\u063a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</b></div><div class="hint">\u0644\u0627 \u064a\u0648\u062c\u062f \u0645\u0628\u0627\u0644\u063a \u0645\u0637\u0644\u0648\u0628\u0629</div></div>';
 
