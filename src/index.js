@@ -126,7 +126,8 @@ var masterVerify = /* @__PURE__ */ __name(async (env, pass) => {
 var masterCookieOk = /* @__PURE__ */ __name(async (env, got) => {
   if (!got) return false;
   const rec = await passRecord(env);
-  if (rec && rec.hash && got === await sha256hex("scout-v1|" + rec.hash)) return true;
+  // فيه كلمة سر محفوظة؟ يبقى هي المرجع الوحيد: كوكي متغير البيئة مبيبقاش صالح بعدها
+  if (rec && rec.hash) return got === await sha256hex("scout-v1|" + rec.hash);
   if (String(env.SCOUT_PASS || "") && got === await authCookie(env)) return true;
   return false;
 }, "masterCookieOk");
@@ -701,7 +702,7 @@ var lv = /* @__PURE__ */ __name((sess, act) => {
 // lv(sess, act) === "view" || lv(sess, act) === "edit"
 // الصلاحيات بتتفرض على السيرفر: none ممنوع، view قراءة، edit تعديل كامل.
 // جلسة الزائر (قراءة عامة) بتفضل بتقرا زي ما هي بالظبط، ومبتكتبش.
-var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes", "audit"];
+var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes", "audit", "ownerpass"];
 var canSee = /* @__PURE__ */ __name((sess, act) => {
   if (!sess) return false;
   // الزائر بياخد صلاحياته من perms بتاعته بالظبط، مش "أي حاجة": التليفونات والرقم القومي
@@ -798,7 +799,7 @@ var ROUTE_ACT = {
   "/api/export": "export", "/api/export/full": "export", "/api/export/csv": "export", "/api/export/doc": "export",
   "/api/export/members": "export", "/api/export/reference": "export", "/api/import": "edit",
   "/api/pass": "view",
-  "/api/accounts": "accounts", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "audit", "/api/logins": "accounts",
+  "/api/accounts": "accounts", "/api/master-pass": "accounts", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "audit", "/api/logins": "accounts",
   "/api/backup": "accounts", "/api/doc/seed": "accounts", "/api/migrate21": "accounts",
   "/api/settings": "view", "/api/tpl": "view", "/api/rules": "view",
   "/api/structure": "view", "/api/graph": "struct", "/api/struct/parse": "edit",
@@ -1283,6 +1284,21 @@ var stripRow = /* @__PURE__ */ __name((sess, r) => {
   return o;
 }, "stripRow");
 var canAccounts = /* @__PURE__ */ __name((sess) => !!sess && (sess.kind === "master" || (sess.perms || {}).accounts === "edit"), "canAccounts");
+// حساب القمة في الهيكل: الأدمن الرئيسي بالدخول الفاضي، أو حساب دوره هو أول دور في القايمة، أو دور أخد صلاحية «كلمة سر الأدمن» صريحة
+var isTopAdmin = /* @__PURE__ */ __name(async (env, sess) => {
+  if (!sess) return false;
+  if (sess.kind === "master") return true;
+  if (sess.kind !== "account") return false;
+  if (lv(sess, "ownerpass") === "edit") return true;
+  try {
+    const st = await kvJson(env, "settings", {});
+    const roles = (st && st.roles) || [];
+    if (!roles.length || !sess.roleId) return false;
+    return sess.roleId === roles[0].id;
+  } catch (e) {
+    return false;
+  }
+}, "isTopAdmin");
 var xmlUnesc = /* @__PURE__ */ __name((v) => String(v == null ? "" : v).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (m, d) => String.fromCharCode(Number(d))).replace(/&amp;/g, "&"), "xmlUnesc");
 var xlsxSheets = /* @__PURE__ */ __name((u82) => {
   const files = unzipSync(u82);
@@ -3213,7 +3229,19 @@ var index_default = {
         'var j={};try{j=await r.json();}catch(x){}' +
         'if(!r.ok){e.textContent=j.error||"مش قادر أغيّر";return;}' +
         'var ok=document.getElementById("ok");ok.style.display="block";ok.textContent="كلمة السر اتغيرت. استخدمها في الدخول من دلوقتي.";};<\/script>';
-      return new Response(authPage("حسابي", innerA), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      const topA = await isTopAdmin(env, sessAcc0);
+      // كلمة سر الأدمن الرئيسي: الشاشة دي بتبان لحساب القمة بس
+      const masterA = topA ? `
+      <hr style="margin:24px 0 0;border:0;border-top:1px solid #e3e3ee">
+      <h2 style="font-size:15px;margin:14px 0 4px">كلمة سر الأدمن الرئيسي</h2>
+      <p style="font-size:12.5px;color:#5a6480;margin:0 0 10px">دي كلمة سر الأدمن الرئيسي للبرنامج. انت حساب القمة في الهيكل، فالشاشة دي بتظهرلك انت بس. مش بتغيّر كلمة سر حسابك — دي من الفورم اللي فوق. تغييرها بيلغي أي دخول أدمن قديم.</p>
+      <label>كلمة السر الحالية بتاعتك</label><input id="mo" type="password" autocomplete="current-password">
+      <label>كلمة سر الأدمن الجديدة (٨ حروف على الأقل)</label><input id="mn" type="password" autocomplete="new-password">
+      <label>تأكيدها</label><input id="mn2" type="password" autocomplete="new-password">
+      <button id="mb">غيّر كلمة سر الأدمن الرئيسي</button>
+      <div class="err" id="me2"></div><div class="ok" id="mok" style="display:none"></div>
+      <script>document.getElementById('mb').onclick=async function(){var e=document.getElementById('me2');e.textContent='';var o=document.getElementById('mo').value,n=document.getElementById('mn').value,n2=document.getElementById('mn2').value;if(n.length<8){e.textContent='كلمة السر الجديدة لازم ٨ حروف على الأقل';return;}if(n!==n2){e.textContent='كلمتين السر مش زي بعض';return;}var r=await fetch('/api/master-pass',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({old:o,next:n})});var j={};try{j=await r.json();}catch(x){}if(!r.ok){e.textContent=j.error||'مش قادر أغيّر';return;}var ok=document.getElementById('mok');ok.style.display='block';ok.textContent='اتغيرت. استخدم كلمة السر الجديدة من المرة الجاية.';};<\/script>` : '';
+      return new Response(authPage("حسابي", innerA + masterA), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (p === "/api/account/pass" && req.method === "POST") {
       const sessA = await getSession(req, env);
@@ -3633,7 +3661,37 @@ var index_default = {
       const gateRes = permGate(sess, p, req.method);
       if (gateRes) return gateRes;
     }
-    if (p === "/api/fees") {
+if (p === "/api/master-pass" && req.method === "POST") {
+        // كلمة سر الأدمن الرئيسي (auth:pass) تتغير من جوه البرنامج للأدمن الرئيسي أو لحساب القمة في الهيكل.
+        // التأكيد بكلمة سر اللي بيغير نفسه، والطريق المباشر في قاعدة البيانات بيفضل زي ما هو.
+        if (!(await isTopAdmin(env, sess))) return json({ error: "كلمة سر الأدمن الرئيسي لحساب القمة بس", need: "top", code: 403 }, 403);
+        const bM = await req.json().catch(() => ({}));
+        const oldM = String(bM.old || "");
+        const nextM = String(bM.next || "");
+        if (!oldM) return bad("اكتب كلمة السر الحالية بتاعتك");
+        if (nextM.length < 8 || nextM.length > 200) return bad("كلمة السر الجديدة لازم ٨ حروف على الأقل");
+        if (nextM === oldM) return bad("الجديدة زي القديمة — اكتب واحدة تانية");
+        // التأكيد بكلمة سر اللي بيعمل التغيير نفسه
+        let okWho = false;
+        if (sess.kind === "master") {
+          okWho = await masterVerify(env, oldM);
+        } else {
+          const accsM = await kvJson(env, "accounts", []);
+          const meM = accsM.find((a) => a.id === sess.uid) || accsM.find((a) => a.user === sess.user);
+          okWho = !!(meM && (await hashPass(oldM, meM.salt || "")) === meM.hash);
+        }
+        if (!okWho) return json({ error: "كلمة السر الحالية غلط", field: "old" }, 401);
+        const saltM = randHex(16);
+        const hashM = await passHash(nextM, saltM, PBKDF2_ITER);
+        await env.SCOUT_KV.put("auth:pass", JSON.stringify({ v: 1, alg: "pbkdf2-sha256", iter: PBKDF2_ITER, salt: saltM, hash: hashM, at: (/* @__PURE__ */ new Date()).toISOString() }));
+        // السجل بالحدث بس، من غير أي قيمة من كلمة السر
+        await logEdit(env, { who: String(sess.name || sess.user || "الأدمن"), what: "تغيير كلمة سر الأدمن الرئيسي", target: "admin", field: "كلمة السر", before: "قديمة", after: "جديدة", note: sess.kind === "master" ? "من دخول الأدمن الرئيسي" : "من حساب القمة في الهيكل" });
+        const hdrM = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+        // الجلسة القديمة للأدمن الرئيسي بتبقى لاغية لأن الكوكي مشتق من الكلمة؛ بنجددها لو اللي بيغير هو نفسه
+        if (sess.kind === "master") hdrM["set-cookie"] = "scout_auth=" + (await masterCookieVal(env)) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000";
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: hdrM });
+      }
+          if (p === "/api/fees") {
       if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
       const feeRes = await feesRoute(p, req, env, sess, u);
       if (feeRes) return feeRes;
@@ -3645,7 +3703,7 @@ var index_default = {
     if (p === "/reference") {
       return new Response(referenceHtml(), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (p === "/api/me") return json({ user: sess.user, name: sess.name, role: sess.role, kind: sess.kind, perms: sess.perms, sector: sess.sector || "", roleId: sess.roleId || "", scope: scopeSectorOf(sess) });
+    if (p === "/api/me") return json({ user: sess.user, name: sess.name, role: sess.role, kind: sess.kind, perms: sess.perms, sector: sess.sector || "", roleId: sess.roleId || "", scope: scopeSectorOf(sess), top: await isTopAdmin(env, sess) });
 
       // ===== Layer 11: البحث المركّب (فرد + إيصال + معسكر + عهدة في ضربة واحدة) =====
       if (p === "/api/search") {
