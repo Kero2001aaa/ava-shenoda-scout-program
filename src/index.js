@@ -1928,6 +1928,44 @@ async function docSave(env, doc) {
   doc.updated_at = (/* @__PURE__ */ new Date()).toISOString();
   await env.SCOUT_KV.put(DOC_KEY, JSON.stringify(doc));
 }
+
+// ===== وضع الجداول: الشاشات بتقرا من الجداول العلائقية بدل صف JSON واحد =====
+// env.DATA_MODE = "tables" بيشغل القراءة من الجداول، وأي قيمة تانية (أو مفيش) بيرجع للمستند.
+// الشكل اللي بيرجع هو نفس شكل المستند بالظبط، فكل الشاشات بتكمل من غير أي تغيير.
+async function tableDoc(env) {
+  const out = { v: 2, season: "", source: "tables", members: [], payments: [], seq: 1000, updated_at: (/* @__PURE__ */ new Date()).toISOString() };
+  try {
+    const rm = await env.DB.prepare("SELECT id, k, name, sector, stage, group_id, roster_no, sheet_row, ps, phone1, phone2, phone3, birth, nid, sib, sib_name, sib_sector, fee_cat_id, p1, p2, p3, sheet_paid, lf, paid, req, left_amt, health, notes, status, updated_at FROM members").all();
+    const NUMF = ["p1", "p2", "p3", "sheet_paid", "lf", "paid", "req", "left_amt"];
+    out.members = (rm.results || []).map((r) => {
+      const o = Object.assign({}, r, { id: Number(r.id) });
+      NUMF.forEach((k2) => { o[k2] = Number(r[k2] || 0); });
+      return o;
+    });
+  } catch (e) {}
+  try {
+    const rp = await env.DB.prepare("SELECT id, member_id, amount, voided, ts, receipt, kind, camp_id FROM rel_payment").all();
+    out.payments = (rp.results || []).map((p) => ({
+      id: Number(p.id), memberId: Number(p.member_id), amount: Number(p.amount || 0),
+      voided: p.voided === true || String(p.voided == null ? "" : p.voided) === "1" || String(p.voided) === "true",
+      ts: p.ts, receipt: p.receipt, kind: p.kind, camp_id: p.camp_id
+    }));
+  } catch (e) {}
+  try {
+    const rc = await env.DB.prepare("SELECT r.member_id, r.camp_id, c.name AS camp_name, c.price AS camp_price FROM rel_camp_reg r LEFT JOIN rel_camp c ON c.id = r.camp_id").all();
+    const by = {};
+    (rc.results || []).forEach((x) => {
+      const id = Number(x.member_id);
+      by[id] = by[id] || [];
+      by[id].push({ id: x.camp_id, name: x.camp_name || "", amount: Number(x.camp_price || 0) });
+    });
+    out.members.forEach((m) => { if (by[m.id]) m.camp_charges = by[m.id]; });
+  } catch (e) {}
+  return out;
+}
+async function dataDoc(env) {
+  return String((env && env.DATA_MODE) || "kv").toLowerCase() === "tables" ? tableDoc(env) : docLoad(env);
+}
 // ===== مرآة المستند: أي كتابة على أي مفتاح KV بتتحفظ جوه المستند وبتتسجل في سجل التغييرات =====
 var MIR = { actor: "app" };
 // مفاتيح داخلية البرنامج بيكتبها لوحده (عداد الزيارات، سجل الدخول، فهرس النسخ، سجل التدقيق القديم).
@@ -2311,7 +2349,7 @@ async function docRoute(p, req, env, sess, u) {
     return json(Object.assign({ ok: true, src: "kv-doc" }, outT));
   }
   if (p === "/api/data") {
-    const doc = await docLoad(env);
+    const doc = await dataDoc(env);
     const stD = String(u.searchParams.get("status") || "").trim();
     let listD = scoped(doc.members);
     if (stD && stD !== "الكل") listD = listD.filter((m) => memberStatusOf(m) === stD);
@@ -2323,7 +2361,7 @@ async function docRoute(p, req, env, sess, u) {
     return json({ season: doc.season, source: doc.source, rows, src: "kv-doc", at: doc.updated_at });
   }
   if (p === "/api/counts") {
-    const doc = await docLoad(env);
+    const doc = await dataDoc(env);
     const list = scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف");
     const out = { members: list.length, paid_n: 0, req: 0, no_reg: 0, src: "kv-doc", at: doc.updated_at };
     list.forEach((m) => { if (docPaid(m, doc) > 0) out.paid_n++; out.req += docReq(m); });
@@ -2331,7 +2369,7 @@ async function docRoute(p, req, env, sess, u) {
     return json(out);
   }
   if (p === "/api/summary") {
-    const doc = await docLoad(env);
+    const doc = await dataDoc(env);
     const secs = docSectorAgg(scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف"), doc);
     const tot = { n: 0, paid: 0, req: 0, left_amt: 0 };
     secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; });
@@ -2339,7 +2377,7 @@ async function docRoute(p, req, env, sess, u) {
     return json({ sectors: secs, totals: tot, edits: 0, src: "kv-doc", at: doc.updated_at });
   }
   if (p === "/api/members") {
-    const doc = await docLoad(env);
+    const doc = await dataDoc(env);
     const q = String(u.searchParams.get("q") || "").trim();
     const sec = String(u.searchParams.get("sector") || "").trim();
     const lim = Math.min(parseInt(u.searchParams.get("limit") || "60", 10) || 60, 300);
@@ -2734,7 +2772,7 @@ async function docRoute(p, req, env, sess, u) {
     return json(out);
   }
   if (p === "/api/member" && req.method === "GET") {
-    const docM = await docLoad(env);
+    const docM = await dataDoc(env);
     const kkM = String(u.searchParams.get("key") || "");
     const cidM = parseInt(u.searchParams.get("id") || "0", 10);
     let mM = cidM ? docM.members.find((x) => x.id === cidM) : null;
@@ -3073,7 +3111,7 @@ async function docRoute(p, req, env, sess, u) {
   }
   if (p === "/api/money") {
     if (!money && !paid) return json({ error: "ممنوع — مالكش صلاحية" }, 403);
-    const doc = await docLoad(env);
+    const doc = await dataDoc(env);
     const rule = "المدفوع = مجموع الأقساط المسجلة على الفرد (أو قيمة الشيت لو مفيش أقساط)";
     const one = Number(u.searchParams.get("member") || 0);
     const byKey = String(u.searchParams.get("key") || "").trim();
