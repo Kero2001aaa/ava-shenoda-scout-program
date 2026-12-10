@@ -548,7 +548,7 @@ var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
   const note = String(o.note || "\u062F\u0641\u0639\u0629 " + who).slice(0, 120);
   const rawId = String(Date.now());
   const stmts = [
-    env.DB.prepare("INSERT INTO rel_payment(member_id, amount, kind, receipt, ts, voided, raw_key, actor, reflected, camp_id, year_id) VALUES(?,?,?,?,?,0,?,?,1, (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?), (SELECT c.year_id FROM rel_camp c WHERE c.id = (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?)))").bind(mem ? mem.id : null, amount, way, receipt, ts, String(o.key || "").slice(0, 120), actor, mem ? mem.id : -1, mem ? mem.id : -1),
+    env.DB.prepare("INSERT INTO rel_payment(id, member_id, amount, kind, receipt, ts, voided, raw_key, actor, reflected, camp_id, year_id) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_payment),?,?,?,?,?,0,?,?,1, (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?), (SELECT c.year_id FROM rel_camp c WHERE c.id = (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?)))").bind(mem ? mem.id : null, amount, way, receipt, ts, String(o.key || "").slice(0, 120), actor, mem ? mem.id : -1, mem ? mem.id : -1),
     env.DB.prepare("INSERT INTO rel_cash(book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE receipt = ?").bind(o.book || "camp2027", ts, "in", amount, note, rawId, actor, receipt)
   ];
   let yearId = null;
@@ -558,7 +558,7 @@ var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
       const y0 = await env.DB.prepare("SELECT id FROM lk_year WHERE label = ?").bind(yl).first();
       if (y0) yearId = y0.id;
       else {
-        await env.DB.prepare("INSERT INTO lk_year(label, price, closed_at, closed_by, people) VALUES(?,0,NULL,'',0)").bind(yl).run();
+        await env.DB.prepare("INSERT INTO lk_year(id, label, price, closed_at, closed_by, people) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM lk_year),?,0,NULL,'',0)").bind(yl).run();
         const y1 = await env.DB.prepare("SELECT id FROM lk_year WHERE label = ?").bind(yl).first();
         yearId = y1 ? y1.id : null;
       }
@@ -5621,7 +5621,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
             }
             continue;
           }
-          await env.DB.prepare("INSERT INTO rel_payment(member_id, amount, kind, receipt, ts, voided, raw_key, actor, voided_by, voided_ts) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(mid, Number(x2.amount || 0), String(x2.way || "Cash").slice(0, 20), receipt, x2.ts || null, x2.voided ? 1 : 0, key, String(x2.actor || "\u0623\u062F\u0645\u0646").slice(0, 40), String(x2.voidWho || "") || null, String(x2.voidTs || "") || null).run();
+          await env.DB.prepare("INSERT INTO rel_payment(id, member_id, amount, kind, receipt, ts, voided, raw_key, actor, voided_by, voided_ts) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_payment),?,?,?,?,?,?,?,?,?,?)").bind(mid, Number(x2.amount || 0), String(x2.way || "Cash").slice(0, 20), receipt, x2.ts || null, x2.voided ? 1 : 0, key, String(x2.actor || "\u0623\u062F\u0645\u0646").slice(0, 40), String(x2.voidWho || "") || null, String(x2.voidTs || "") || null).run();
           rep.pays.inserted.push({ receipt, memberId: mid, by: how, amount: x2.amount, voided: !!x2.voided });
           if (mid == null) rep.pays.noFk.push({ receipt, key, why: how });
         }
@@ -6843,7 +6843,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
             ev.regs = ev.regs.filter((k) => k !== String(b.key));
             if (String(ev.kind || "") === "\u0645\u0639\u0633\u0643\u0631") {
               const actsL3 = await actsNow();
-              const a4 = actsL3.find((x3) => String(x3.id) === String(ev.id));
+              const a4 = actsL3.find((x3) => String(x3.id) === String(ev.id)) || ev;
               if (a4) {
                 a4.regs = (Array.isArray(a4.regs) ? a4.regs : []).filter((k) => k !== String(b.key));
                 if (a4.caseOf) delete a4.caseOf[String(b.key)];
@@ -6872,8 +6872,17 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return json({ ok: true, events: await overlayActs(list) });
       }
       if (p === "/api/settings") {
-        const raw = await env.SCOUT_KV.get("settings");
-        let st = raw ? JSON.parse(raw) : { subPrice: 0, subLog: [] };
+        // جداول: الصلاحيات محفوظة في lk_role — لازم تتقرأ من نفس المكان اللي بتتكتب فيه،
+        // وإلا الشاشة ترجع للقيم الافتراضية والتبديل يبان كأنه مش بيتحفظ.
+        let st;
+        if (tablesMode(env)) {
+          st = await settingsLoadTbl(env);
+          if (!st.subPrice && st.subPrice !== 0) st.subPrice = 0;
+          if (!Array.isArray(st.subLog)) st.subLog = [];
+        } else {
+          const raw = await env.SCOUT_KV.get("settings");
+          st = raw ? JSON.parse(raw) : { subPrice: 0, subLog: [] };
+        }
         if (req.method === "GET") {
           // الملاحظات: بتتعرض في المصفوفة بقيمة صريحة دايمًا — لو الدور مش محددها،
           // بتظهر بمستوى «edit» بتاعه (نفس اللي السيرفر بيفرضه)، من غير ما تتكتب في التخزين.
