@@ -1681,8 +1681,12 @@ var MEMBER_FIELDS = {
   has_sib: { max: 10 },
   req: { perm: "paid", check: /* @__PURE__ */ __name((v) => Number(v) >= 0 ? "" : "\u0627\u0644\u0645\u0628\u0644\u063A \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0635\u0641\u0631 \u0623\u0648 \u0623\u0643\u062A\u0631", "check") },
   fee_cat_id: { perm: "paid", check: /* @__PURE__ */ __name((v) => v === "" || v == null || Number(v) >= 0 ? "" : "\u0641\u0626\u0629 \u0633\u0639\u0631 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D\u0629", "check") },
-  health: { max: 200, perm: "health" }
+  health: { max: 200, perm: "health" },
+  p1: { max: 20, perm: "money", check: /* @__PURE__ */ __name((v) => (v === "" || v == null || (isFinite(Number(v)) && Number(v) >= 0) ? "" : "\u0627\u0644\u0645\u0628\u0644\u063A \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0635\u0641\u0631 \u0623\u0648 \u0623\u0643\u062A\u0631"), "check") },
+  p2: { max: 20, perm: "money", check: /* @__PURE__ */ __name((v) => (v === "" || v == null || (isFinite(Number(v)) && Number(v) >= 0) ? "" : "\u0627\u0644\u0645\u0628\u0644\u063A \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0635\u0641\u0631 \u0623\u0648 \u0623\u0643\u062A\u0631"), "check") },
+  p3: { max: 20, perm: "money", check: /* @__PURE__ */ __name((v) => (v === "" || v == null || (isFinite(Number(v)) && Number(v) >= 0) ? "" : "\u0627\u0644\u0645\u0628\u0644\u063A \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0635\u0641\u0631 \u0623\u0648 \u0623\u0643\u062A\u0631"), "check") }
 };
+var MEMBER_NUM_FIELDS = { req: 1, p1: 1, p2: 1, p3: 1 };
 var applyMemberEdit = /* @__PURE__ */ __name(async (env, sess, ids, patch, actor, dry) => {
   const keys = Object.keys(patch || {});
   if (!keys.length) return { error: "\u0645\u0641\u064A\u0634 \u062D\u0642\u0644 \u0627\u062A\u0639\u062F\u0644", code: 400 };
@@ -1713,10 +1717,10 @@ var applyMemberEdit = /* @__PURE__ */ __name(async (env, sess, ids, patch, actor
       const before = m[k] == null ? "" : String(m[k]);
       const raw = patch[k];
       const rawV = k === "birth" ? birthNorm(raw) : raw;
-      const after = k === "req" ? String(Number(raw || 0)) : rawV == null ? "" : String(rawV);
+      const after = MEMBER_NUM_FIELDS[k] ? String(Number(raw || 0)) : rawV == null ? "" : String(rawV);
       if (before === after) continue;
       sets.push(k + " = ?");
-      binds.push(k === "req" ? Number(raw || 0) : rawV);
+      binds.push(MEMBER_NUM_FIELDS[k] ? Number(raw || 0) : rawV);
       ch.push({ field: k, before, after });
     }
     if (!ch.length) continue;
