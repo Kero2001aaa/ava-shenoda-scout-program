@@ -2470,11 +2470,11 @@
   const who = () => (typeof viewerName === 'function' ? viewerName() : 'أدمن');
   const dt = (ts) => { try { return new Date(ts).toLocaleDateString('ar-EG'); } catch (e) { return ts || ''; } };
   const ROLES = ['أدمن', 'قائد قطاع', 'قائد مجموعة'];
-  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
+  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كود استرجاع وكلمة سر'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
   const DEF = {
     yearStart: '2026-09-01', yearEnd: '2027-08-31',
     freezeLevel: 'sheet',
-    perms: { 'أدمن': { view: 'edit', edit: 'edit', add: 'edit', del: 'edit', money: 'edit', nid: 'edit', health: 'edit', accounts: 'edit' }, 'قائد قطاع': { view: 'edit', edit: 'edit', add: 'edit', del: 'none', money: 'edit', nid: 'none', health: 'edit', accounts: 'none' }, 'قائد مجموعة': { view: 'view', edit: 'none', add: 'none', del: 'none', money: 'none', nid: 'none', health: 'none', accounts: 'none' } },
+    perms: { 'أدمن': { view: 'edit', edit: 'edit', add: 'edit', del: 'edit', money: 'edit', nid: 'edit', health: 'edit', accounts: 'edit', resets: 'edit' }, 'قائد قطاع': { view: 'edit', edit: 'edit', add: 'edit', del: 'none', money: 'edit', nid: 'none', health: 'edit', accounts: 'none' }, 'قائد مجموعة': { view: 'view', edit: 'none', add: 'none', del: 'none', money: 'none', nid: 'none', health: 'none', accounts: 'none' } },
     store: { add: 'أدمن', del: 'أدمن', type: 'أدمن', ret: 'أدمن' },
     reportForm: 'tabs', reportWho: 'أدمن',
   };
@@ -2527,9 +2527,9 @@
   const C = (t, body, sub) => '<div class="card"><div class="sec-h"><span class="sec-n">' + t + '</span>' + (sub ? '<span class="sec-c">' + sub + '</span>' : '') + '</div>' + (body || '') + '</div>';
   const api = (p, o) => fetch(p, o).then((r) => r.json());
   const post = (p, b) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
-  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
+  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كود استرجاع وكلمة سر'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
   const BASE_ROLES = [
-    { id: 'r1', name: 'أدمن', perms: { view: 'edit', edit: 'edit', add: 'edit', del: 'edit', money: 'edit', paid: 'edit', export: 'edit', nid: 'edit', health: 'edit', accounts: 'edit' } },
+    { id: 'r1', name: 'أدمن', perms: { view: 'edit', edit: 'edit', add: 'edit', del: 'edit', money: 'edit', paid: 'edit', export: 'edit', nid: 'edit', health: 'edit', accounts: 'edit', resets: 'edit' } },
     { id: 'r2', name: 'قائد قطاع', perms: { view: 'edit', edit: 'edit', add: 'edit', del: 'none', money: 'edit', paid: 'edit', export: 'none', nid: 'none', health: 'edit', accounts: 'none' } },
     { id: 'r3', name: 'قائد مجموعة', perms: { view: 'view', edit: 'none', add: 'none', del: 'none', money: 'none', paid: 'none', export: 'none', nid: 'none', health: 'none', accounts: 'none' } },
   ];
@@ -3536,13 +3536,13 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   const api = (p, o) => fetch(p, o).then((r) => r.json());
   const post = (p, b) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
   const C = (t, body, sub) => '<div class="card"><div class="sec-h"><span class="sec-n">' + t + '</span>' + (sub ? '<span class="sec-c">' + sub + '</span>' : '') + '</div>' + (body || '') + '</div>';
-  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
+  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كود استرجاع وكلمة سر'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل']];
   const LVC = { none: 'ممنوع', view: 'قراءة', edit: 'كامل' };
   const n = (x) => String(Number(x || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const S = (window.SCREENS = window.SCREENS || {});
   const PS = (window.PS = window.PS || { roles: [], exceptions: [], loaded: false });
   const BASE_ROLES = [
-    { id: 'r1', name: 'أدمن', perms: { view: 'edit', edit: 'edit', add: 'edit', del: 'edit', money: 'edit', nid: 'edit', health: 'edit', accounts: 'edit' } },
+    { id: 'r1', name: 'أدمن', perms: { view: 'edit', edit: 'edit', add: 'edit', del: 'edit', money: 'edit', nid: 'edit', health: 'edit', accounts: 'edit', resets: 'edit' } },
     { id: 'r2', name: 'قائد قطاع', perms: { view: 'edit', edit: 'edit', add: 'edit', del: 'none', money: 'edit', nid: 'none', health: 'edit', accounts: 'none' } },
     { id: 'r3', name: 'قائد مجموعة', perms: { view: 'view', edit: 'none', add: 'none', del: 'none', money: 'none', nid: 'none', health: 'none', accounts: 'none' } },
   ];
@@ -3704,7 +3704,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           '<div class="mrow-s">' + esc(a.user) + ' · ' + esc(role.name) + '</div>' +
           '<div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">' +
           '<select class="in" data-role="' + esc(a.id) + '" style="max-width:120px;padding:8px">' + roleOpts(a.roleId) + '</select>' +
-          '<button class="btn ghost sm" data-apass="' + esc(a.id) + '">كلمة سر جديدة</button>' +
+          (d.can_reset ? '<button class="btn ghost sm" data-apass="' + esc(a.id) + '">كلمة سر جديدة</button>' : '') +
           '<button class="btn ghost sm" data-aact="' + esc(a.id) + '" data-on="' + (a.active ? '1' : '0') + '">' + (a.active ? 'إيقاف' : 'تفعيل') + '</button>' +
           '<button class="btn ghost sm" data-acdel="' + esc(a.id) + '">حذف</button></div></div>';
       }).join('') : (pendRows || '<div class="hint">مفيش حسابات لسه — كل واحد بيدخل بكلمة سر البرنامج العامة، أو يسجّل من شاشة «حساب جديد».</div>');

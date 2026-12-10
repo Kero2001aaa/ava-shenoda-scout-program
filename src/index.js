@@ -642,7 +642,7 @@ var cardDrop = /* @__PURE__ */ __name(async (env, id) => {
 var PUBLIC_SESSION = {
   kind: "public", uid: "guest", user: "guest", name: "\u0632\u0627\u0626\u0631", role: "\u0642\u0631\u0627\u0621\u0629 \u0641\u0642\u0637", roleId: "", sector: "",
   // nid = التليفونات والرقم القومي، health = الأمراض: الاتنين مش قراءة عامة. الباقي زي ما هو.
-  perms: { view: "view", edit: "view", add: "view", del: "view", money: "view", paid: "view", export: "none", nid: "none", health: "none", accounts: "none", struct: "view", settings: "view" }
+  perms: { view: "view", edit: "view", add: "view", del: "view", money: "view", paid: "view", export: "none", nid: "none", health: "none", accounts: "none", resets: "none", struct: "view", settings: "view" }
 };
 function publicSessionFor(req) {
   return req && req.method === "GET" ? PUBLIC_SESSION : null;
@@ -702,7 +702,7 @@ var lv = /* @__PURE__ */ __name((sess, act) => {
 // lv(sess, act) === "view" || lv(sess, act) === "edit"
 // الصلاحيات بتتفرض على السيرفر: none ممنوع، view قراءة، edit تعديل كامل.
 // جلسة الزائر (قراءة عامة) بتفضل بتقرا زي ما هي بالظبط، ومبتكتبش.
-var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes", "audit", "ownerpass"];
+var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes", "audit", "ownerpass", "resets"];
 var canSee = /* @__PURE__ */ __name((sess, act) => {
   if (!sess) return false;
   // الزائر بياخد صلاحياته من perms بتاعته بالظبط، مش "أي حاجة": التليفونات والرقم القومي
@@ -799,7 +799,7 @@ var ROUTE_ACT = {
   "/api/export": "export", "/api/export/full": "export", "/api/export/csv": "export", "/api/export/doc": "export",
   "/api/export/members": "export", "/api/export/reference": "export", "/api/import": "edit",
   "/api/pass": "view",
-  "/api/accounts": "accounts", "/api/master-pass": "accounts", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "audit", "/api/logins": "accounts",
+  "/api/accounts": "accounts", "/api/master-pass": "accounts", "/api/reset/code": "resets", "/api/reset/cancel": "resets", "/api/reset/pass": "resets", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "audit", "/api/logins": "accounts",
   "/api/backup": "accounts", "/api/doc/seed": "accounts", "/api/migrate21": "accounts",
   "/api/settings": "view", "/api/tpl": "view", "/api/rules": "view",
   "/api/structure": "view", "/api/graph": "struct", "/api/struct/parse": "edit",
@@ -807,7 +807,37 @@ var ROUTE_ACT = {
   "/api/store": "view", "/api/att": "view"
 };
 // مسارات الدخول نفسها: مبتتحسبش على البوابة (مفيش جلسة قبلها)
-var PUBLIC_API = ["/api/login", "/api/forgot", "/api/setup", "/api/signup", "/api/verify/status", "/api/logout", "/api/me", "/api/health", "/api/sectors-public", "/api/visit", "/api/wa/inbound", "/api/export/reference"];
+var PUBLIC_API = ["/api/login", "/api/forgot", "/api/setup", "/api/signup", "/api/verify/status", "/api/logout", "/api/me", "/api/health", "/api/sectors-public", "/api/visit", "/api/wa/inbound", "/api/reset/verify", "/api/reset/use", "/api/export/reference"];
+// ===== كود الاسترجاع: صلاحية لوحدها (resets) + كود لمرة واحدة بالعد مش بالوقت =====
+var RESET_ALPHA = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+var resetCanEdit = /* @__PURE__ */ __name((sess) => lv(sess, "resets") === "edit", "resetCanEdit");
+var resetCodeNew = /* @__PURE__ */ __name(() => {
+  const b = crypto.getRandomValues(new Uint8Array(8));
+  let t = "";
+  for (let i = 0; i < 8; i++) t += RESET_ALPHA[b[i] % RESET_ALPHA.length];
+  return t.slice(0, 4) + "-" + t.slice(4);
+}, "resetCodeNew");
+var resetCodeKey = /* @__PURE__ */ __name(async (code) => {
+  const c = String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return "auth:reset:code:" + await sha256hex("resetch|" + c);
+}, "resetCodeKey");
+var resetFind = /* @__PURE__ */ __name(async (env, user, code) => {
+  const u0 = String(user || "").trim();
+  const c0 = String(code || "").trim();
+  if (!u0 || !c0) return null;
+  const key = await resetCodeKey(c0);
+  const raw = await env.SCOUT_KV.get(key);
+  if (!raw) return null;
+  let rec = null;
+  try { rec = JSON.parse(raw); } catch (e) { return null; }
+  if (!rec || !rec.acc) return null;
+  const accs = await kvJson(env, "accounts", []);
+  const acc = accs.find((a) => a.id === rec.acc);
+  if (!acc) return null;
+  if (String(acc.user) !== u0 && userNorm(acc.user) !== userNorm(u0)) return null;
+  return { key, rec, acc, accs };
+}, "resetFind");
+var ACT_AR = { resets: "كود الاسترجاع وكلمة السر" };
 var permGate = /* @__PURE__ */ __name((sess, p, method) => {
   if (String(p).indexOf("/api/") !== 0) return null;
   if (PUBLIC_API.indexOf(p) >= 0) return null;
@@ -816,10 +846,10 @@ var permGate = /* @__PURE__ */ __name((sess, p, method) => {
   if (!isW) {
     if (act === "money" && (canSee(sess, "money") || canSee(sess, "paid"))) return null;
     if (canSee(sess, act)) return null;
-    return json({ error: "ممنوع — مالكش صلاحية «" + act + "»", need: act, code: 403 }, 403);
+    return json({ error: "ممنوع — مالكش صلاحية «" + (ACT_AR[act] || act) + "»", need: act, code: 403 }, 403);
   }
   if (canWrite(sess, act)) return null;
-  return json({ error: "ممنوع — التعديل محتاج صلاحية تعديل على «" + act + "»", need: act, code: 403 }, 403);
+  return json({ error: "ممنوع — التعديل محتاج صلاحية تعديل على «" + (ACT_AR[act] || act) + "»", need: act, code: 403 }, 403);
 }, "permGate");
 
 // ===== فئات الأسعار والاشتراك السنوي: كيان لوحده، بيتخزن في مفتاح جديد، ومابيكتبش فوق أي قيمة موجودة =====
@@ -3151,10 +3181,28 @@ var index_default = {
       h.append("set-cookie", "scout_sid=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: h });
     }
+    if (p === "/reset" && req.method === "GET") {
+      const innerR = '<h1>كود استرجاع</h1><p>اكتب اسم المستخدم والكود اللي وصلك من الإدارة، وبعدها انت اللي بتحط كلمة السر الجديدة.</p>' +
+        '<div id="s1">' +
+        '<label>اسم المستخدم</label><input id="ru" autocomplete="username" dir="ltr">' +
+        '<label>الكود</label><input id="rc" autocomplete="one-time-code" dir="ltr" placeholder="XXXX-XXXX">' +
+        '<button id="r1">كمّل</button><div class="err" id="re"></div></div>' +
+        '<div id="s2" style="display:none">' +
+        '<div class="ok" id="rwho"></div>' +
+        '<label>كلمة السر الجديدة (٨ حروف على الأقل)</label><input id="rn" type="password" autocomplete="new-password">' +
+        '<label>تأكيد كلمة السر</label><input id="rn2" type="password" autocomplete="new-password">' +
+        '<button id="r2">احفظ كلمة السر</button><div class="err" id="re2"></div></div>' +
+        '<div class="ok" id="rdone" style="display:none"></div>' +
+        '<div style="margin-top:12px;text-align:center"><a href="/login">رجوع للدخول</a></div>' +
+        '<script>var RU="",RC="";document.getElementById("r1").onclick=async function(){var e=document.getElementById("re");e.textContent="";var u=document.getElementById("ru").value.trim(),c=document.getElementById("rc").value.trim();if(!u||!c){e.textContent="اكتب اسم المستخدم والكود";return;}var r=await fetch("/api/reset/verify",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:u,code:c})});var j={};try{j=await r.json()}catch(x){}if(!r.ok){e.textContent=j.error||"الكود غلط";return;}RU=u;RC=c;document.getElementById("s1").style.display="none";document.getElementById("s2").style.display="block";document.getElementById("rwho").textContent="الحساب: "+(j.name||u);};' +
+        'document.getElementById("r2").onclick=async function(){var e=document.getElementById("re2");e.textContent="";var n=document.getElementById("rn").value,n2=document.getElementById("rn2").value;if(n.length<8){e.textContent="كلمة السر الجديدة لازم ٨ حروف على الأقل";return;}if(n!==n2){e.textContent="كلمتين السر مش زي بعض";return;}var r=await fetch("/api/reset/use",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:RU,code:RC,next:n})});var j={};try{j=await r.json()}catch(x){}if(!r.ok){e.textContent=j.error||"مش قادر";return;}document.getElementById("s2").style.display="none";var d=document.getElementById("rdone");d.style.display="block";d.textContent="اتظبطت. ادخل باسم المستخدم وكلمة السر الجديدة من شاشة الدخول.";};<\/script>';
+      return new Response(authPage("كود استرجاع", innerR), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+    }
     if (p === "/forgot" && req.method === "GET") {
       const innerF = '<h1>نسيت كلمة السر</h1><p>اكتب اسم المستخدم، والطلب يوصل للإدارة. مش بنقول إذا كان الحساب موجود ولا لأ.</p>' +
         '<label>اسم المستخدم</label><input id="u" placeholder="اسم المستخدم" autocomplete="username">' +
         '<button id="b">ابعت الطلب</button><div class="err" id="e"></div><div class="ok" id="ok" style="display:none"></div>' +
+        '<div style="margin-top:10px;text-align:center"><a href="/reset">معايا كود استرجاع من الإدارة</a></div>' +
         '<div style="margin-top:12px;text-align:center"><a href="/login">رجوع للدخول</a></div>' +
         '<script>document.getElementById("b").onclick=async function(){var e=document.getElementById("e");e.textContent="";' +
         'var u=document.getElementById("u").value.trim();if(!u){e.textContent="اكتب اسم المستخدم";return;}' +
@@ -3327,12 +3375,24 @@ var index_default = {
         return mineP.some((x) => coversScope(x, acc.sector, acc.stage));
       };
       const pendP = accsP.filter((a) => String(a.status || "") === "pending" && coversP(a));
-      const reqsP = (await kvJson(env, "pass_requests", [])).filter((r) => !r.done && (masterP || mineP.some((x) => coversScope(x, r.sector, r.stage))));
+      const reqsP = (await kvJson(env, "pass_requests", [])).filter((r) => !r.done && (masterP || resetCanEdit(sessP) || mineP.some((x) => coversScope(x, r.sector, r.stage))));
       if (req.method === "GET") {
+        const accByUserP = {};
+        accsP.forEach((a) => { accByUserP[a.user] = a; });
+        const resetsOut = [];
+        for (const r of reqsP) {
+          const aP = accByUserP[r.user];
+          let hasCode = false, codeAt = "";
+          if (aP) {
+            const rawC = await env.SCOUT_KV.get("auth:reset:acc:" + aP.id);
+            if (rawC) { hasCode = true; try { codeAt = (JSON.parse(rawC) || {}).at || ""; } catch (e) { codeAt = ""; } }
+          }
+          resetsOut.push({ id: r.id, user: r.user, name: r.name || "", sector: r.sector || "", ts: r.ts, code: hasCode, code_at: codeAt });
+        }
         return json({
           pending: pendP.map((a) => ({ id: a.id, name: a.name || "", sector: a.sector || "", stage: a.stage || "", user: a.user || "", created: a.created || "", note: a.note || "", approver: a.approver || "", phone: a.phone || "", phone_verified: !!a.phone_verified })),
-          resets: reqsP.map((r) => ({ id: r.id, user: r.user, name: r.name || "", sector: r.sector || "", ts: r.ts })),
-          me: { name: sessP.name || sessP.user || "", master: masterP, scope: masterP ? "الكل" : mineP.map((x) => scopeText(x)).join(" ، ") }
+          resets: resetsOut,
+          me: { name: sessP.name || sessP.user || "", master: masterP, can_reset: resetCanEdit(sessP), scope: masterP ? "الكل" : mineP.map((x) => scopeText(x)).join(" ، ") }
         });
       }
       const bP = await req.json().catch(() => ({}));
@@ -3606,7 +3666,7 @@ var index_default = {
     if (isPublicRead) {
       sess = {
         kind: "public", uid: "guest", user: "guest", name: "\u0632\u0627\u0626\u0631", role: "\u0642\u0631\u0627\u0621\u0629 \u0641\u0642\u0637", roleId: "", sector: "",
-        perms: { view: "view", edit: "view", add: "view", del: "view", money: "view", paid: "view", export: "none", nid: "none", health: "none", accounts: "none", struct: "view", settings: "view" }
+        perms: { view: "view", edit: "view", add: "view", del: "view", money: "view", paid: "view", export: "none", nid: "none", health: "none", accounts: "none", resets: "none", struct: "view", settings: "view" }
       };
       ok = true;
     }
@@ -3651,7 +3711,8 @@ var index_default = {
       if (ok && sess && sess.kind !== "public") return Response.redirect(u.origin + "/", 302);
       return new Response(LOGIN_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (!ok) {
+    // المسارات المفتوحة (زي كود الاسترجاع) بتعدي من غير جلسة، والباقي زي ما هو
+    if (!ok && PUBLIC_API.indexOf(p) < 0) {
       if (p.startsWith("/api/")) return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644" }, 401);
       return new Response(LOGIN_HTML, { status: 401, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
@@ -3690,6 +3751,93 @@ if (p === "/api/master-pass" && req.method === "POST") {
         // الجلسة القديمة للأدمن الرئيسي بتبقى لاغية لأن الكوكي مشتق من الكلمة؛ بنجددها لو اللي بيغير هو نفسه
         if (sess.kind === "master") hdrM["set-cookie"] = "scout_auth=" + (await masterCookieVal(env)) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000";
         return new Response(JSON.stringify({ ok: true }), { status: 200, headers: hdrM });
+      }
+      if (p === "/api/reset/code" && req.method === "POST") {
+        if (!resetCanEdit(sess)) return json({ error: "محتاج صلاحية كود الاسترجاع", need: "resets", code: 403 }, 403);
+        const bRC = await req.json().catch(() => ({}));
+        const reqsRC = await kvJson(env, "pass_requests", []);
+        const rRC = reqsRC.find((r) => String(r.id) === String(bRC.rid || ""));
+        if (!rRC) return bad("الطلب مش موجود", 404);
+        const accsRC = await kvJson(env, "accounts", []);
+        const aRC = accsRC.find((a) => a.user === rRC.user);
+        if (!aRC) return bad("الحساب مش موجود", 404);
+        const whoRC = String(sess.name || sess.user || "");
+        const oldRC = await env.SCOUT_KV.get("auth:reset:acc:" + aRC.id);
+        if (oldRC) { try { const oO = JSON.parse(oldRC); if (oO && oO.k) await env.SCOUT_KV.delete(oO.k); } catch (e) {} }
+        const codeRC = resetCodeNew();
+        const keyRC = await resetCodeKey(codeRC);
+        const atRC = (/* @__PURE__ */ new Date()).toISOString();
+        await env.SCOUT_KV.put(keyRC, JSON.stringify({ acc: aRC.id, user: aRC.user, by: whoRC, at: atRC }));
+        await env.SCOUT_KV.put("auth:reset:acc:" + aRC.id, JSON.stringify({ k: keyRC, by: whoRC, at: atRC }));
+        await logEdit(env, { who: whoRC, what: "إصدار كود استرجاع", target: aRC.user, field: "الكود", before: oldRC ? "كود قديم" : "", after: "كود جديد", note: "الحدث بس في السجل — الكود نفسه مش بيتخزن" });
+        return json({ ok: true, code: codeRC, user: aRC.user, name: aRC.name || "" });
+      }
+      if (p === "/api/reset/cancel" && req.method === "POST") {
+        if (!resetCanEdit(sess)) return json({ error: "محتاج صلاحية كود الاسترجاع", need: "resets", code: 403 }, 403);
+        const bRX = await req.json().catch(() => ({}));
+        const reqsRX = await kvJson(env, "pass_requests", []);
+        const rRX = reqsRX.find((r) => String(r.id) === String(bRX.rid || ""));
+        if (!rRX) return bad("الطلب مش موجود", 404);
+        const accsRX = await kvJson(env, "accounts", []);
+        const aRX = accsRX.find((a) => a.user === rRX.user);
+        if (!aRX) return bad("الحساب مش موجود", 404);
+        const pvRX = await env.SCOUT_KV.get("auth:reset:acc:" + aRX.id);
+        if (!pvRX) return bad("مفيش كود شغال للحساب ده", 400);
+        try { const oX = JSON.parse(pvRX); if (oX && oX.k) await env.SCOUT_KV.delete(oX.k); } catch (e) {}
+        await env.SCOUT_KV.delete("auth:reset:acc:" + aRX.id);
+        await logEdit(env, { who: String(sess.name || sess.user || ""), what: "إلغاء كود استرجاع", target: aRX.user, field: "الكود", before: "شغال", after: "ملغي" });
+        return json({ ok: true });
+      }
+      if (p === "/api/reset/pass" && req.method === "POST") {
+        if (!resetCanEdit(sess)) return json({ error: "محتاج صلاحية كود الاسترجاع", need: "resets", code: 403 }, 403);
+        const bRP = await req.json().catch(() => ({}));
+        const passRP = String(bRP.pass || "");
+        if (passRP.length < 8 || passRP.length > 200) return bad("كلمة السر لازم ٨ حروف على الأقل");
+        const reqsRP = await kvJson(env, "pass_requests", []);
+        const rRP = reqsRP.find((r) => String(r.id) === String(bRP.rid || ""));
+        if (!rRP) return bad("الطلب مش موجود", 404);
+        const accsRP = await kvJson(env, "accounts", []);
+        const aRP = accsRP.find((a) => a.user === rRP.user);
+        if (!aRP) return bad("الحساب مش موجود", 404);
+        const whoRP = String(sess.name || sess.user || "");
+        aRP.salt = randHex(16);
+        aRP.hash = await hashPass(passRP, aRP.salt);
+        aRP.pass_changed = (/* @__PURE__ */ new Date()).toISOString();
+        aRP.pass_by = whoRP;
+        await env.SCOUT_KV.put("accounts", JSON.stringify(accsRP));
+        const pvRP = await env.SCOUT_KV.get("auth:reset:acc:" + aRP.id);
+        if (pvRP) { try { const oP = JSON.parse(pvRP); if (oP && oP.k) await env.SCOUT_KV.delete(oP.k); } catch (e) {} await env.SCOUT_KV.delete("auth:reset:acc:" + aRP.id); }
+        reqsRP.forEach((r) => { if (r.user === aRP.user && !r.done) { r.done = true; r.done_at = (/* @__PURE__ */ new Date()).toISOString(); r.done_by = whoRP; } });
+        await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsRP));
+        await logEdit(env, { who: whoRP, what: "كلمة سر جديدة من كارت الطلبات", target: aRP.user, field: "كلمة السر", before: "", after: "اتغيرت", note: pvRP ? "اتلغى كود كان شغال" : "" });
+        return json({ ok: true, user: aRP.user });
+      }
+      if (p === "/api/reset/verify" && req.method === "POST") {
+        const bRV = await req.json().catch(() => ({}));
+        const hitRV = await resetFind(env, bRV.user, bRV.code);
+        if (!hitRV) return json({ error: "الكود غلط أو اتستخدم قبل كده" }, 400);
+        return json({ ok: true, user: hitRV.acc.user, name: hitRV.acc.name || "" });
+      }
+      if (p === "/api/reset/use" && req.method === "POST") {
+        const bRU = await req.json().catch(() => ({}));
+        const nextRU = String(bRU.next || "");
+        if (nextRU.length < 8 || nextRU.length > 200) return bad("كلمة السر الجديدة لازم ٨ حروف على الأقل");
+        const hitRU = await resetFind(env, bRU.user, bRU.code);
+        if (!hitRU) return bad("الكود غلط أو اتستخدم قبل كده", 400);
+        const accRU = hitRU.acc;
+        accRU.salt = randHex(16);
+        accRU.hash = await hashPass(nextRU, accRU.salt);
+        accRU.pass_changed = (/* @__PURE__ */ new Date()).toISOString();
+        accRU.pass_via = "code";
+        await env.SCOUT_KV.put("accounts", JSON.stringify(hitRU.accs));
+        await env.SCOUT_KV.delete(hitRU.key);
+        await env.SCOUT_KV.delete("auth:reset:acc:" + accRU.id);
+        const reqsRU = await kvJson(env, "pass_requests", []);
+        let closedRU = 0;
+        reqsRU.forEach((r) => { if (r.user === accRU.user && !r.done) { r.done = true; r.done_at = (/* @__PURE__ */ new Date()).toISOString(); r.done_by = "كود استرجاع"; closedRU++; } });
+        if (closedRU) await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsRU));
+        await logEdit(env, { who: accRU.name || accRU.user, what: "دخول بكود استرجاع", target: accRU.user, field: "كلمة السر", before: "", after: "اتغيرت", note: "الكود اتستخدم مرة واحدة واتشال" });
+        return json({ ok: true });
       }
           if (p === "/api/fees") {
       if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
@@ -3872,7 +4020,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
     if (p === "/api/accounts") {
       if (!canAccounts(sess)) return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
       const accounts = await kvJson(env, "accounts", []);
-      if (req.method === "GET") return json({ accounts: accounts.map((a) => ({ id: a.id, user: a.user, name: a.name, roleId: a.roleId, active: a.active !== false, status: a.status || "active", perms: a.perms || {}, created: a.created || "", nid: a.nid || "", phone: a.phone || "", sector: a.sector || "", stage: a.stage || "", note: a.note || "", roleReq: a.roleReq || "", source: a.source || "" })) });
+      if (req.method === "GET") return json({ accounts: accounts.map((a) => ({ id: a.id, user: a.user, name: a.name, roleId: a.roleId, active: a.active !== false, status: a.status || "active", perms: a.perms || {}, created: a.created || "", nid: a.nid || "", phone: a.phone || "", sector: a.sector || "", stage: a.stage || "", note: a.note || "", roleReq: a.roleReq || "", source: a.source || "" })), can_reset: resetCanEdit(sess) });
       const b = await req.json().catch(() => ({}));
       const op = String(b.op || "");
       if (op === "add") {
@@ -3906,6 +4054,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return json({ ok: true });
       }
       if (op === "pass") {
+        if (!resetCanEdit(sess)) return json({ error: "محتاج صلاحية كود الاسترجاع", need: "resets", code: 403 }, 403);
         const pass = String(b.pass || "");
         if (pass.length < 8) return bad("\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u0642\u0635\u064A\u0631\u0629");
         accounts[i2].salt = randHex(16);

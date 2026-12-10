@@ -740,9 +740,19 @@
           '<button class="btn ghost" data-no="' + esc(a.id) + '" style="flex:1">رفض</button></div>' +
           (a.phone_verified ? '' : '<button class="btn ghost" data-vf="' + esc(a.id) + '" style="margin-top:6px">وثّق التليفون يدوي</button>') + '</div>';
       }).join('');
+      const canReset = !!(d.me && d.me.can_reset);
       const rr = resets.map(function (x) {
+        const acts = canReset
+          ? '<div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">' +
+            '<button class="btn sm" data-rp="' + esc(x.id) + '">كلمة سر جديدة</button>' +
+            '<button class="btn ghost sm" data-rc="' + esc(x.id) + '">كود</button>' +
+            (x.code ? '<button class="btn ghost sm" data-rx="' + esc(x.id) + '">إلغاء الكود</button>' : '') +
+            '</div>' +
+            (x.code ? '<div class="mrow-s">فيه كود شغال للحساب ده من ' + esc(String(x.code_at || '').slice(0, 10)) + '</div>' : '')
+          : '';
         return '<div class="v3"><div class="mhead"><b>' + esc(x.name || x.user) + '</b><span class="chip due">نسيت كلمة السر</span></div>' +
           '<div class="mrow-s">' + esc(x.sector || '') + ' · ' + esc(String(x.ts || '').slice(0, 10)) + '</div>' +
+          acts +
           '<button class="btn ghost" data-pd="' + esc(x.id) + '" style="margin-top:6px">تم</button></div>';
       }).join('');
       el.innerHTML = card('طلبات في انتظار موافقتك', '', rows + rr);
@@ -750,6 +760,11 @@
       const post = function (body) {
         return fetch('/api/approvals', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
           .then(function (r) { return r.json(); }).then(function (j) { if (window.toast) window.toast(j && j.ok ? 'اتعمل' : 'مش قادر', j && j.ok ? 'ok' : 'bad'); paint(true); });
+      };
+      const postTo = function (url, body) {
+        return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+          .then(function (r) { return r.json().catch(function () { return {}; }); })
+          .then(function (j) { if (window.toast) window.toast(j && j.ok ? 'اتعمل' : ((j && j.error) || 'مش قادر'), j && j.ok ? 'ok' : 'bad'); return j; });
       };
       /* C91: خطوتين قبل أي موافقة أو رفض — أول ضغطة تأكيد باسم الحساب ونوع العملية، والتانية بتنفّذ.
          والتنفيذ من شاشة الصلاحيات بس (اللي فيها كارت الحسابات)، ومش من كارت مخفي. */
@@ -781,6 +796,29 @@
       el.querySelectorAll('[data-ok]').forEach(function (b) { b.onclick = function () { ask(b, 'approve'); }; });
       el.querySelectorAll('[data-no]').forEach(function (b) { b.onclick = function () { ask(b, 'reject'); }; });
       el.querySelectorAll('[data-pd]').forEach(function (b) { b.onclick = function () { post({ op: 'passdone', id: b.dataset.pd }); }; });
+      el.querySelectorAll('[data-rp]').forEach(function (b) {
+        b.onclick = function () {
+          const v = window.prompt('كلمة السر الجديدة للحساب (٨ حروف على الأقل)');
+          if (v == null) return;
+          if (v.length < 8) { if (window.toast) window.toast('كلمة السر قصيرة', 'bad'); return; }
+          postTo('/api/reset/pass', { rid: b.dataset.rp, pass: v }).then(function () { paint(true); });
+        };
+      });
+      el.querySelectorAll('[data-rc]').forEach(function (b) {
+        b.onclick = function () {
+          postTo('/api/reset/code', { rid: b.dataset.rc }).then(function (j) {
+            if (j && j.ok && j.code) {
+              window.prompt('كود الاسترجاع لـ ' + (j.user || '') + ' — ابعتهم للشخص على واتساب. يفتح /reset ويكتب اسم المستخدم والكود ويحط كلمة سر جديدة', j.code);
+            }
+            paint(true);
+          });
+        };
+      });
+      el.querySelectorAll('[data-rx]').forEach(function (b) {
+        b.onclick = function () {
+          postTo('/api/reset/cancel', { rid: b.dataset.rx }).then(function () { paint(true); });
+        };
+      });
       el.querySelectorAll('[data-vf]').forEach(function (b) { b.onclick = function () { post({ op: 'verified', id: b.dataset.vf }); }; });
     };
     const schedule = function () { clearTimeout(timer); timer = setTimeout(function () { paint(false); }, 600); };
