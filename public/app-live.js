@@ -355,24 +355,28 @@
       { id: 'other', name: 'أنشطة تانية', paid: 0, left: 0, req: 0, who: 0 },
     ];
     const cur = acts.find((a) => a.id === MT) || acts[0];
+    // خطوة ٧٣: كل تاب بيحسب نشاطه — الدفعات والحركات بتتقسّم بالنشاط بدل ما تتكتب على كل التابات
+    const actOf = (p) => String(p.activity || 'معسكر ٢٠٢٧');
+    const inTab = (p) => (MT === 'camp' ? /معسكر/.test(actOf(p)) : MT === 'sub' ? /اشتراك/.test(actOf(p)) : !/معسكر|اشتراك/.test(actOf(p)));
+    const tabPays = (R.pays || []).filter(inTab);
     root.innerHTML = `
       <div class="chips" style="margin-bottom:10px">${acts.map((a) => `<button class="chip ${MT === a.id ? 'on' : ''}" data-mt="${a.id}">${esc2(a.name)}</button>`).join('')}</div>
       <div class="hero"><div class="hint">${esc2(cur.name)} — اللي اتحصّل</div><div class="big" id="mPaid">${n(cur.paid)} <span class="cur">جنيه</span></div>
         <div class="row between" style="margin-top:10px"><span>الباقي</span><b id="mLeft">${n(cur.left)} جنيه</b></div>
-        <div class="row between"><span>مطلوب المعسكرات</span><b id="mReq">${n(cur.req)} جنيه</b></div>
+        ${MT === 'camp' ? `<div class="row between"><span>مطلوب المعسكرات</span><b id="mReq">${n(cur.req)} جنيه</b></div>
         <div class="hint" id="mCampNote" style="margin-top:6px">مطلوب المعسكرات بيتحسب من تسجيلات المعسكرات × سعر المعسكر</div>
         <div class="row between" id="mFeeRow"><span>المطلوب (فئات الأسعار)</span><b id="mFeeReq">—</b></div>
-        <div class="hint" id="mFeeNote"></div>
-        <div class="hint" style="margin-top:8px">${cur.fixed ? 'الاشتراك السنوي ثابت — بيتسدد مرة في السنة ومش بيتقسم أقساط' : 'دفعات مسجلة من البرنامج: ' + n(appPays.reduce((a, p) => a + p.amount, 0)) + ' جنيه'}</div></div>
+        <div class="hint" id="mFeeNote"></div>` : `<div class="hint" id="mCampNote" style="margin-top:6px">أرقام المعسكر (المطلوب واللي اتحصّل) في تاب المعسكر ٢٠٢٧ — التاب ده بيحسب ${esc2(cur.name)} لوحده</div>`}
+        <div class="hint" style="margin-top:8px">${cur.fixed ? 'الاشتراك السنوي ثابت — بيتسدد مرة في السنة ومش بيتقسم أقساط' : 'دفعات مسجلة من البرنامج على النشاط ده: ' + n(tabPays.reduce((a, p) => a + p.amount, 0)) + ' جنيه'}</div></div>
       <div class="stats">
         <div class="stat brand"><div class="v">${n(cur.who)}</div><div class="l">${cur.fixed ? 'سددوا' : 'دفعوا'}</div></div>
         <div class="stat"><div class="v">${n(R.rows.length - cur.who)}</div><div class="l">لسه</div></div>
-        <div class="stat ok"><div class="v">${n(R.pays.length)}</div><div class="l">حركة مسجلة</div></div>
+        <div class="stat ok"><div class="v">${n(tabPays.length)}</div><div class="l">حركة على النشاط ده</div></div>
       </div>
       ${MT === 'camp' ? '<div id="mSecHost">' + C('لكل قطاع — المعسكر', (R.sectors || []).map((s) => row(esc2(s.sector) + ' <span class="hint">· ' + n(s.n) + ' فرد</span>', n(s.paid) + ' / ' + n(s.req))).join(''), 'مبالغ المعسكر') + '</div>' : ''}
       ${MT === 'sub' ? C('الاشتراك السنوي', row('سددوا', n(subsN)) + row('لسه', n(R.rows.length - subsN)) + '<div class="hint" style="margin-top:8px">بتعلّم الاشتراك من ملف الفرد — ده اللي ثابت ومتفق عليه، والمعسكر نشاط لوحده.</div>', 'ثابت') : ''}
       ${MT === 'other' ? C('أنشطة تانية', '<div class="empty">أي نشاط تاني (رحلة، مؤتمر، يوم كشفي) بيتفتح لوحده من المعسكرات والفعاليات، وفلوسه بتتحسب عليه لوحده ومش بتختلط بالمعسكر ولا بالاشتراك.</div>', 'منفصل') : ''}
-      ${C('آخر الدفعات', R.pays.length ? R.pays.slice().reverse().slice(0, 8).map((p) => row(esc2(p.name || '') + ' <span class="hint">' + esc2(p.receipt || '') + ' · ' + esc2(p.way) + '</span>', '<span style="color:#0E7A57">+' + n(p.amount) + '</span>')).join('') : '<div class="empty">لسه مفيش دفعات</div>', n(R.pays.length) + ' حركة')}
+      ${C('آخر الدفعات', tabPays.length ? tabPays.slice().reverse().slice(0, 8).map((p) => row(esc2(p.name || '') + ' <span class="hint">' + esc2(p.receipt || '') + ' · ' + esc2(p.way) + ' · ' + esc2(actOf(p)) + '</span>', '<span style="color:#0E7A57">+' + n(p.amount) + '</span>')).join('') : '<div class="empty">لسه مفيش دفعات على ' + esc2(cur.name) + (R.pays.length > tabPays.length ? ' — فيه ' + n(R.pays.length - tabPays.length) + ' دفعة مسجلة على تاب تاني، شوفها في تابها' : '') + '</div>', esc2(cur.name) + ' · ' + n(tabPays.length) + ' حركة')}
       <div class="card"><button class="btn wide" id="mGoMem">افتح الأفراد وسجّل دفعة</button></div>`;
     $$('[data-mt]').forEach((b) => (b.onclick = () => { MT = b.dataset.mt; S.money(root); }));
     const g = $('#mGoMem'); if (g) g.onclick = () => go('members');
@@ -393,6 +397,7 @@
     }).catch(function () {});
     // خطوة ٢٨: الأرقام من /api/money — المطلوب من تسجيلات المعسكرات بس
     fetch('/api/money', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+      if (MT !== 'camp') return; // أرقام المعسكر متتكتبش على تاب تاني
       const t = d.totals || {};
       const N = (v) => Number(v || 0).toLocaleString('en-US');
       const set = function (id, html) { const el = document.getElementById(id); if (el) el.innerHTML = html; };
