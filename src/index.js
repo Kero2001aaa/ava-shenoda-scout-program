@@ -551,7 +551,7 @@ var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
   const rawId = String(Date.now());
   const stmts = [
     env.DB.prepare("INSERT INTO rel_payment(id, member_id, amount, kind, receipt, ts, voided, raw_key, actor, reflected, camp_id, year_id) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_payment),?,?,?,?,?,0,?,?,1, (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?), (SELECT c.year_id FROM rel_camp c WHERE c.id = (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?)))").bind(mem ? mem.id : null, amount, way, receipt, ts, String(o.key || "").slice(0, 120), actor, mem ? mem.id : -1, mem ? mem.id : -1),
-    env.DB.prepare("INSERT INTO rel_cash(book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE receipt = ?").bind(o.book || "camp2027", ts, "in", amount, note, rawId, actor, receipt)
+    env.DB.prepare("INSERT INTO rel_cash(id, book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT (SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE receipt = ?").bind(o.book || "camp2027", ts, "in", amount, note, rawId, actor, receipt)
   ];
   let yearId = null;
   if (o.year) {
@@ -596,7 +596,7 @@ var voidPayment = /* @__PURE__ */ __name(async (env, receipt, actor) => {
   const ts = (/* @__PURE__ */ new Date()).toISOString();
   const stmts = [
     env.DB.prepare("UPDATE rel_payment SET voided = 1, voided_by = ?, voided_ts = ? WHERE id = ? AND voided = 0").bind(who, ts, p0.id),
-    env.DB.prepare("INSERT INTO rel_cash(book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE id = ?").bind("camp2027", ts, "out", p0.amount, "\u0639\u0643\u0633 \u062F\u0641\u0639\u0629 " + receipt, String(Date.now()), who, p0.id)
+    env.DB.prepare("INSERT INTO rel_cash(id, book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT (SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE id = ?").bind("camp2027", ts, "out", p0.amount, "\u0639\u0643\u0633 \u062F\u0641\u0639\u0629 " + receipt, String(Date.now()), who, p0.id)
   ];
   const reflected = !!(p0.member_id && p0.reflected);
   if (reflected) stmts.push(env.DB.prepare("UPDATE members SET paid = MAX(paid - ?, 0), left_amt = CASE WHEN req > 0 THEN MAX(req - MAX(paid - ?, 0), 0) ELSE 0 END, updated_at = ? WHERE id = ?").bind(p0.amount, p0.amount, ts, p0.member_id));
@@ -6149,6 +6149,18 @@ if (p === "/api/master-pass" && req.method === "POST") {
         } catch (e) {
         }
         // D5 (دفعة سريعة / مسار d1): نفس قاعدة الباقي — مفيش زيادة من غير سبب مكتوب، والحساب من نفس مصدر المطلوب
+        let knownQ = false;
+        try {
+          const dkQ = await docLoad(env);
+          knownQ = (dkQ.members || []).some((x) => String(x.k) === String(key));
+        } catch (e) {}
+        if (!knownQ) {
+          try {
+            const rdQ = await env.SCOUT_KV.get("real_data");
+            if (rdQ) knownQ = (JSON.parse(rdQ).rows || []).some((r) => r.k === key);
+          } catch (e) {}
+        }
+        if (!knownQ) return bad("الفرد مش موجود في قايمة الأفراد", 400);
         const overReasonQ = String(b.over_reason || "").trim().slice(0, 200);
         let leftQ = 0;
         try {
