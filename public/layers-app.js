@@ -507,6 +507,8 @@
     setTimeout(async function () {
       const page = document.getElementById('page');
       if (!page || document.getElementById('yearWiz')) return;
+      // خطوة ٧٦: المعالج ده بيخص انتقال السنة (تغيير المرحلة) — مبيظهرش تحت مسار تاني
+      if (window.__yearOp && window.__yearOp !== 'stage') return;
       let d = null;
       try { d = await fetch('/api/years/plan', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
       if (!d || !d.plan) return;

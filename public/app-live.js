@@ -831,6 +831,7 @@
   const YR = { op: 'stage', sector: '', stage: '', to: '', sel: {} };
 
   S.year = function (root) {
+    window.__yearOp = YR.op;
     const stages = [...new Set(R.rows.map((m) => (m.st || '').trim()).filter(Boolean))];
     const secs = (R.sectors || []).map((s) => s.sector);
     const op = OPS.find((o) => o.id === YR.op);
@@ -838,7 +839,15 @@
     const selKeys = Object.keys(YR.sel).filter((k) => YR.sel[k]);
     const targets = YR.op === 'stage' ? stages : YR.op === 'sector' ? secs : [];
     const canRun = (YR.op === 'pass' || YR.op === 'handkerchief' || (YR.to && targets.indexOf(YR.to) >= 0));
-    const preview = scope.slice(0, 30).map((m) => `<label class="v3" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" data-ck="${esc2(m.k)}" ${YR.sel[m.k] ? 'checked' : ''} style="width:18px;height:18px"><span style="flex:1"><b>${esc2(m.name)}</b><span class="hint" style="display:block">${esc2(m.st || '')} · ${esc2(m.s)}</span></span><span class="chip read">${esc2(m.ps || 'لسه')}</span></div>`).join('');
+    // خطوة ٧٦: المعاينة بتقول لكل فرد إيه اللي هيتغير — من إيه لإيه — مش بس هو مين
+    const toTxt = canRun ? (YR.op === 'pass' ? 'مجتاز' : YR.op === 'handkerchief' ? 'استلم المنديل' : YR.to) : 'اختار الهدف الأول';
+    const fieldLbl = YR.op === 'stage' ? 'المرحلة' : YR.op === 'sector' ? 'القطاع' : 'الحالة';
+    const fromOf = (m) => YR.op === 'stage' ? (m.st || '—') : YR.op === 'sector' ? (m.s || '—') : (m.ps || 'لسه');
+    const preview = scope.slice(0, 30).map((m) => {
+      const from = String(fromOf(m));
+      const same = canRun && from === String(toTxt);
+      return `<label class="v3 pvrow" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" data-ck="${esc2(m.k)}" ${YR.sel[m.k] ? 'checked' : ''} style="width:18px;height:18px;flex:0 0 auto"><span class="pvtxt" style="flex:1;min-width:0"><b>${esc2(m.name)}</b><span class="hint" style="display:block">${esc2(fieldLbl)}: ${esc2(from)} → ${same ? 'واصل خلاص' : esc2(toTxt)}</span><span class="hint" style="display:block">${esc2(m.st || '')} · ${esc2(m.s)}</span></span><span class="chip ${same ? 'read' : 'part'}" style="flex:0 0 auto">${same ? 'مش هيتغير' : 'هيتغير'}</span></label>`;
+    }).join('');
     root.innerHTML = `
       <div class="chips" style="margin-bottom:10px">${OPS.map((o) => `<button class="chip ${YR.op === o.id ? 'on' : ''}" data-op="${o.id}">${esc2(o.name)}</button>`).join('')}</div>
       <div class="card tight" style="padding:10px">
