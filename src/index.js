@@ -15,6 +15,11 @@ var logVal = /* @__PURE__ */ __name((v) => {
   return s.length <= 200 ? s : ("تغيّر " + s.length + " بايت");
 }, "logVal");
 var logEdit = /* @__PURE__ */ __name(async (env, rec) => {
+  if (tablesMode(env)) {
+    await auditInsert(env, { ts: (new Date()).toISOString(), who: rec.who, actor: rec.who, what: rec.what, field: rec.field,
+      before: logVal(rec.before), after: logVal(rec.after), target: rec.target, note: rec.note });
+    return;
+  }
   try {
     const raw = await env.SCOUT_KV.get("audit_log");
     const list = raw ? JSON.parse(raw) : [];
@@ -56,6 +61,14 @@ var loginLog = /* @__PURE__ */ __name(async (env, rec) => {
 var AUD_KIND = { edit: "تعديل فرد", add: "إضافة فرد", del: "حذف فرد", payment: "دفعة", att: "حضور", year: "انتقال سنة", store: "المخزن", att_contact: "تواصل", seed: "تهيئة", kv: "تعديل إعداد" };
 var auditRows = /* @__PURE__ */ __name(async (env) => {
   const out = [];
+  if (tablesMode(env)) {
+    try {
+      const r = await env.DB.prepare("SELECT ts, who, what, field, before, after, target, note, detail FROM audit ORDER BY id DESC LIMIT 2000").all();
+      (r.results || []).forEach((x) => out.push({ ts: x.ts ? new Date(x.ts).toISOString() : "", who: x.who || "", what: x.what || "", field: x.field || "",
+        before: x.before == null ? "" : x.before, after: x.after == null ? "" : x.after, target: x.target || "", note: x.note || "", detail: x.detail || "" }));
+    } catch (e) {}
+    return out;
+  }
   let doc = null;
   try {
     doc = await docLoad(env);
@@ -413,6 +426,7 @@ var RULE_DEFS = [
   { key: "signup_auto", value: "0", kind: "bool", label: "قبول الحسابات الجديدة تلقائيًا", note: "0 = بانتظار موافقة، 1 = قبول تلقائي" }
 ];
 async function rulesLoad(env) {
+  if (tablesMode(env)) return await rulesBridgeLoad(env);
   try {
     const raw = await env.SCOUT_KV.get(RULES_KEY);
     const o = raw ? JSON.parse(raw) : {};
@@ -422,6 +436,7 @@ async function rulesLoad(env) {
   }
 }
 async function rulesSave(env, o) {
+  if (tablesMode(env)) { await rulesBridgeSave(env, o); return; }
   await env.SCOUT_KV.put(RULES_KEY, JSON.stringify(o));
   try {
     for (const k of Object.keys(o || {})) {
@@ -639,6 +654,18 @@ var kvJson = /* @__PURE__ */ __name(async (env, k, dflt2) => {
     if (k === "accounts") return await accLoadTbl(env);
     if (k === "sessions") return await sessLoadTbl(env);
     if (k === "settings") return await settingsLoadTbl(env);
+    if (k === "store_items") return await storeItemsLoad(env);
+    if (k === "store_moves") return await storeMovesLoad(env);
+    if (k === "cash") return await cashLoad(env);
+    if (k === "acts") return await actsLoad(env);
+    if (k === "camp") { const c = await campLoad(env); return c == null ? dflt2 : c; }
+    if (k === "years") return await yearsLoad(env);
+    if (k === "structure") return await structLoad(env);
+    if (k === "rules_v1") return await rulesBridgeLoad(env);
+    if (k === "year_moves") return await metaGet(env, "year_moves", dflt2);
+    if (k === "freezes") return await metaGet(env, "freezes", dflt2);
+    if (k === "approvers") return await metaGet(env, "approvers", dflt2);
+    if (k === "seq") return await metaGet(env, "seq", dflt2);
   }
   try {
     const v = await env.SCOUT_KV.get(k);
@@ -782,6 +809,15 @@ async function kvPut(env, k, obj) {
     if (k === "accounts") return accSaveTbl(env, obj);
     if (k === "sessions") return sessSaveTbl(env, obj);
     if (k === "settings") return settingsSaveTbl(env, obj);
+    if (k === "store_items") return storeItemsSave(env, obj);
+    if (k === "store_moves") return storeMovesSave(env, obj);
+    if (k === "cash") return cashSave(env, obj);
+    if (k === "acts") return actsSave(env, obj);
+    if (k === "camp") return campSave(env, obj);
+    if (k === "years") return yearsSave(env, obj);
+    if (k === "structure") return structSave(env, obj);
+    if (k === "rules_v1") return rulesBridgeSave(env, obj);
+    if (k === "year_moves" || k === "freezes" || k === "approvers" || k === "seq") return metaSet(env, k, obj);
   }
   await env.SCOUT_KV.put(k, JSON.stringify(obj));
   return true;
@@ -1939,6 +1975,7 @@ async function sigOf(req) {
   }
 }
 async function cacheGet(req, env, cid) {
+  if (tablesMode(env)) return null;
   const u = new URL(req.url);
   if (CACHE_PATHS.indexOf(u.pathname) < 0) return null;
   const id = cid === void 0 ? await cacheId(req, env) : cid;
@@ -1954,6 +1991,7 @@ async function cacheGet(req, env, cid) {
   return null;
 }
 async function cachePut(req, env, res, cid) {
+  if (tablesMode(env)) return;
   const u = new URL(req.url);
   if (CACHE_PATHS.indexOf(u.pathname) < 0) return;
   const id = cid === void 0 ? await cacheId(req, env) : cid;
@@ -2070,6 +2108,7 @@ function withHeaders(res, extra) {
 // وبيبان في الشاشة اللي بعدها. مفتاح واحد: db_v1.
 var DOC_KEY = "db_v1";
 async function docLoad(env) {
+  if (tablesMode(env)) { try { const __d = await tblDocLoad(env); __d.__loaded = true; return __d; } catch (e) {} }
   try {
     const raw = await env.SCOUT_KV.get(DOC_KEY);
     if (raw) return JSON.parse(raw);
@@ -2104,6 +2143,7 @@ async function docLoad(env) {
 }
 async function docSave(env, doc) {
   doc.updated_at = (/* @__PURE__ */ new Date()).toISOString();
+  if (tablesMode(env)) { await tblDocSave(env, doc); return; }
   await env.SCOUT_KV.put(DOC_KEY, JSON.stringify(doc));
 }
 
@@ -2215,7 +2255,7 @@ async function campCharge(env, a, key, op, actor, amt) {
   const m = doc.members.find((x) => x.k === key);
   if (!m) return;
   let price = amt != null ? amt : a.price;
-  if (price == null) { try { const rc = await env.SCOUT_KV.get("camp"); price = rc ? Number(JSON.parse(rc).price || 1800) : 1800; } catch (e) { price = 1800; } }
+  if (price == null) { try { const rc = await kvJson(env, "camp", null); price = rc ? Number(rc.price || 1800) : 1800; } catch (e) { price = 1800; } }
   m.camp_charges = Array.isArray(m.camp_charges) ? m.camp_charges : [];
   const cur = m.camp_charges.find((c) => String(c.id) === String(a.id)) || null;
   const oldAmt = cur ? Number(cur.amount || 0) : null;
@@ -2400,9 +2440,8 @@ async function docRoute(p, req, env, sess, u) {
   if (p === "/api/export/reference") return referenceDownload(u);
   if (p === "/api/cash") {
     if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
-    const rawC = await env.SCOUT_KV.get("cash");
-    let books = [];
-    try { books = rawC ? JSON.parse(rawC) : []; } catch (e) { books = []; }
+    let books = await kvJson(env, "cash", []);
+    if (!Array.isArray(books)) books = [];
     if (!Array.isArray(books) || !books.length) {
       books = [
         { id: "camp2027", name: "خزنة معسكر ٢٠٢٧", kind: "معسكر", entries: [] },
@@ -2430,7 +2469,7 @@ async function docRoute(p, req, env, sess, u) {
         if (bk.entries.length === before) return bad("الحركة مش موجودة", 404);
       } else return bad("عملية غير معروفة");
     }
-    try { await env.SCOUT_KV.put("cash", JSON.stringify(books)); } catch (e) { return bad("الحركة ما اتسجلتش — مخزن البيانات مش متاح دلوقتي. جرّب تاني.", 503); }
+    try { await kvPut(env, "cash", books); } catch (e) { return bad("الحركة ما اتسجلتش — مخزن البيانات مش متاح دلوقتي. جرّب تاني.", 503); }
     await logEdit(env, { who, what: op === "del" ? "حذف حركة خزنة" : op === "addbook" ? "إضافة خزنة" : "حركة خزنة", target: String(b.id || b.name || ""), field: "cash", before: "", after: String(b.amount || "") });
     return json({ ok: true, books, src: "kv-doc" });
   }
@@ -2518,9 +2557,9 @@ async function docRoute(p, req, env, sess, u) {
     if (!moneyRead()) return denyP("paid");
     const docT = await docLoad(env);
     let actsT = [];
-    try { const raT = await env.SCOUT_KV.get("acts"); actsT = raT ? JSON.parse(raT) : []; } catch (e) {}
+    try { const raT = await kvJson(env, "acts", []); actsT = Array.isArray(raT) ? raT : []; } catch (e) {}
     let defT = 1800;
-    try { const rcT = await env.SCOUT_KV.get("camp"); if (rcT) defT = Number(JSON.parse(rcT).price || 1800); } catch (e) {}
+    try { const rcT = await kvJson(env, "camp", null); if (rcT) defT = Number(rcT.price || 1800); } catch (e) {}
     const idT = String(u.searchParams.get("id") || "camp2027");
     const actT = actsT.find((x) => String(x.id) === idT) || { id: idT, regs: [] };
     const outT = campTiersOf(docT, actT, actT.price != null ? actT.price : defT);
@@ -3011,9 +3050,9 @@ async function docRoute(p, req, env, sess, u) {
   if (p === "/api/campfin") {
     const doc = await docLoad(env);
     let actsL = [];
-    try { const ra = await env.SCOUT_KV.get("acts"); actsL = ra ? JSON.parse(ra) : []; } catch (e) {}
+    try { const ra = await kvJson(env, "acts", []); actsL = Array.isArray(ra) ? ra : []; } catch (e) {}
     let campPrice = 1800;
-    try { const rc = await env.SCOUT_KV.get("camp"); if (rc) campPrice = Number(JSON.parse(rc).price || 1800); } catch (e) {}
+    try { const rc = await kvJson(env, "camp", null); if (rc) campPrice = Number(rc.price || 1800); } catch (e) {}
     if (!actsL.length) actsL = [{ id: "camp2027", name: "معسكر ٢٠٢٧", kind: "معسكر", regs: [] }];
     // المعسكر بيتقري من نفس السجل اللي فيه الحالات (acts) — عشان المطلوب هنا يطابق شاشة المعسكر بالحرف
     const campList = actsL.filter((a) => a.kind === "معسكر");
@@ -3115,7 +3154,7 @@ async function docRoute(p, req, env, sess, u) {
     const tsS = (new Date()).toISOString();
     const whoS = String(sess.name || "النظام").slice(0, 40);
     const nextId = () => { let mx = 0; items.forEach((x) => { if (Number(x.id) > mx) mx = Number(x.id); }); moves.forEach((x) => { if (Number(x.id) > mx) mx = Number(x.id); }); return mx + 1; };
-    const saveS = async () => { await env.SCOUT_KV.put("store_items", JSON.stringify(items)); await env.SCOUT_KV.put("store_moves", JSON.stringify(moves)); };
+    const saveS = async () => { await kvPut(env, "store_items", items); await kvPut(env, "store_moves", moves); };
     if (opS === "item.add") {
       if (!bS.name) return bad("اسم الصنف ناقص", 400);
       items.push({ id: nextId(), name: String(bS.name).slice(0, 60), qty: Number(bS.qty || 0), type: bS.type === "مستهلك" ? "مستهلك" : "بيرجع" });
@@ -3246,7 +3285,7 @@ async function docRoute(p, req, env, sess, u) {
     const positions = Array.isArray(bSt.positions) ? bSt.positions.slice(0, 400) : [];
     const titles = Array.isArray(bSt.titles) ? bSt.titles.slice(0, 200) : [];
     const payload = { positions, titles, source: String(bSt.source || "").slice(0, 80), updated: (new Date()).toISOString(), by: String(sess.name || "") };
-    await env.SCOUT_KV.put("structure", JSON.stringify(payload));
+    await kvPut(env, "structure", payload);
     let rolesN = 0, rolesNew = 0;
     if (Array.isArray(bSt.roleAssignments) && bSt.roleAssignments.length) {
       const settings = await kvJson(env, "settings", {});
@@ -3347,6 +3386,614 @@ async function docRoute(p, req, env, sess, u) {
   }
   return null;
 }
+/* ===== جسر الكتابة (slice 2): المستند والمفاتيح بتتقرا وتتكتب في الجداول العلائقية =====
+   في وضع DATA_MODE=tables الشكل اللي بيرجع للكود هو نفس شكل المستند بالظبط،
+   فكل المسارات القديمة بتكمل من غير تغيير — بس اللي بيتحفظ بقى صفوف في الجداول. */
+function dOrNull(v) { const s = String(v == null ? "" : v).trim(); return s ? s : null; }
+function d10(v) {
+  if (v == null || v === "") return "";
+  if (v instanceof Date) { if (isNaN(v.getTime())) return ""; const p2 = (n) => String(n).padStart(2, "0"); return v.getFullYear() + "-" + p2(v.getMonth() + 1) + "-" + p2(v.getDate()); }
+  const s = String(v);
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? s.slice(0, 10) : d.toISOString().slice(0, 10);
+}
+function numOr0(v) { const n = Number(v); return isFinite(n) ? n : 0; }
+function intOrNull(v) { const n = Number(v); return isFinite(n) && String(v == null ? "" : v).trim() !== "" ? Math.trunc(n) : null; }
+
+async function metaGet(env, k, dflt) {
+  try {
+    const r = await env.DB.prepare("SELECT v FROM meta WHERE k = ?").bind(String(k)).first();
+    if (!r || r.v == null) return dflt;
+    try { return JSON.parse(r.v); } catch (e) { return r.v; }
+  } catch (e) { return dflt; }
+}
+async function metaSet(env, k, v) {
+  try {
+    const txt = typeof v === "string" ? v : JSON.stringify(v);
+    await env.DB.prepare("INSERT INTO meta (id, k, v) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM meta), ?,?) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v").bind(String(k), txt).run();
+    return true;
+  } catch (e) { return false; }
+}
+async function metaDel(env, k) {
+  try { await env.DB.prepare("DELETE FROM meta WHERE k = ?").bind(String(k)).run(); return true; } catch (e) { return false; }
+}
+
+/* ===== سجل التعديلات في جدول audit ===== */
+var AUDIT_WHAT = {
+  edit: "تعديل فرد", payment: "تسجيل دفعة", del: "حذف فرد", att: "حضور", store: "حركة مخزن",
+  year: "انتقال سنة", campcharge: "مطلوب معسكر", kv: "تعديل إعداد", overpay: "دفعة أكبر من الباقي",
+  add: "إضافة فرد", import: "استيراد", undo: "رجوع عن تعديل"
+};
+async function auditInsert(env, r) {
+  try {
+    await env.DB.prepare("INSERT INTO audit (id, ts, who, actor, what, field, before, after, member_id, detail, target, note) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM audit), ?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(dOrNull(r.ts) || (new Date()).toISOString(), String(r.who || "").slice(0, 60), String(r.actor || "").slice(0, 60),
+        String(r.what || "").slice(0, 60), String(r.field || "").slice(0, 40), String(r.before == null ? "" : r.before).slice(0, 400),
+        String(r.after == null ? "" : r.after).slice(0, 400), intOrNull(r.member_id), String(r.detail || "").slice(0, 400),
+        String(r.target || "").slice(0, 120), String(r.note || "").slice(0, 400)).run();
+    return true;
+  } catch (e) { return false; }
+}
+
+/* ===== المستند: أعضاء + دفعات + حضور + اجتماعات + تسجيل معسكرات ===== */
+var MEM_COLS = "id, k, name, sector, stage, group_id, roster_no, sheet_row, ps, phone1, phone2, phone3, birth, nid, sib, sib_name, sib_sector, fee_cat_id, p1, p2, p3, sheet_paid, lf, paid, req, left_amt, health, notes, status";
+var MEM_NUM = ["p1", "p2", "p3", "sheet_paid", "lf", "paid", "req", "left_amt"];
+var MEM_INT = ["group_id", "roster_no", "sheet_row", "fee_cat_id"];
+var MEM_TXT = ["k", "name", "sector", "stage", "ps", "phone1", "phone2", "phone3", "birth", "nid", "sib", "sib_name", "sib_sector", "health", "notes", "status"];
+function memFromRow(r) {
+  const o = { id: Number(r.id) };
+  MEM_TXT.forEach((k) => { o[k] = r[k] == null ? "" : String(r[k]); });
+  MEM_NUM.forEach((k) => { o[k] = Number(r[k] || 0); });
+  MEM_INT.forEach((k) => { o[k] = r[k] == null ? null : Number(r[k]); });
+  if (r.updated_at) o.updated_at = new Date(r.updated_at).toISOString();
+  return o;
+}
+function memNorm(m) {
+  const o = { id: Number(m.id) };
+  MEM_TXT.forEach((k) => { o[k] = String(m[k] == null ? "" : m[k]); });
+  MEM_NUM.forEach((k) => { o[k] = numOr0(m[k]); });
+  MEM_INT.forEach((k) => { o[k] = intOrNull(m[k]); });
+  return o;
+}
+function memRow(m) {
+  const n = memNorm(m);
+  const out = [n.id, n.k, n.name, n.sector, n.stage, n.group_id, n.roster_no, n.sheet_row, n.ps, n.phone1, n.phone2, n.phone3,
+    n.birth, n.nid, n.sib, n.sib_name, n.sib_sector, n.fee_cat_id];
+  MEM_NUM.forEach((k) => out.push(n[k]));
+  out.push(n.health, n.notes, n.status);
+  return out;
+}
+function memSame(r, m) {
+  const a = memNorm(memFromRow(r)), b = memNorm(m);
+  for (const k of MEM_TXT) if (a[k] !== b[k]) return false;
+  for (const k of MEM_NUM) if (a[k] !== b[k]) return false;
+  for (const k of MEM_INT) if (a[k] !== b[k]) return false;
+  return true;
+}
+var MEM_INS = "INSERT INTO members (" + MEM_COLS + ", updated_at) VALUES (" +
+  new Array(29).fill("?").join(",") + ", now()) ON CONFLICT (id) DO UPDATE SET " +
+  MEM_COLS.split(", ").filter((c) => c !== "id").map((c) => c + " = EXCLUDED." + c).join(", ") + ", updated_at = now()";
+
+async function tblDocLoad(env) {
+  const doc = { v: 2, season: "", source: "tables", members: [], payments: [], att: [], meetings: [], changes: [], seq: 1000, updated_at: (new Date()).toISOString() };
+  let maxId = 1000;
+  try {
+    const rm = await env.DB.prepare("SELECT " + MEM_COLS + ", updated_at FROM members").all();
+    doc.members = (rm.results || []).map(memFromRow);
+    doc.members.forEach((m) => { if (m.id > maxId) maxId = m.id; });
+  } catch (e) {}
+  try {
+    const rp = await env.DB.prepare("SELECT id, member_id, camp_id, amount, kind, receipt, sector, raw_key, actor, ts, voided, voided_by, voided_ts FROM rel_payment").all();
+    doc.payments = (rp.results || []).map((p) => {
+      const o = {
+        id: Number(p.id), memberId: Number(p.member_id), campId: p.camp_id == null ? null : Number(p.camp_id),
+        amount: Number(p.amount || 0), way: p.kind || "", receipt: p.receipt || "", sector: p.sector || "",
+        key: p.raw_key || "", actor: p.actor || "", ts: p.ts ? new Date(p.ts).toISOString() : "",
+        voided: String(p.voided == null ? "0" : p.voided) === "1" || p.voided === true
+      };
+      if (o.voided) { o.voided_by = p.voided_by || ""; o.voided_ts = p.voided_ts ? new Date(p.voided_ts).toISOString() : ""; }
+      return o;
+    });
+    doc.payments.forEach((p) => { if (p.id > maxId) maxId = p.id; });
+  } catch (e) {}
+  try {
+    const rr = await env.DB.prepare("SELECT r.camp_id, c.kid, c.name, r.member_id, r.amount FROM rel_camp_reg r LEFT JOIN rel_camp c ON c.id = r.camp_id").all();
+    const byMem = {};
+    (rr.results || []).forEach((x) => {
+      const id = Number(x.member_id);
+      byMem[id] = byMem[id] || [];
+      byMem[id].push({ id: x.kid || String(x.camp_id || ""), name: x.name || "", amount: Number(x.amount || 0) });
+    });
+    doc.members.forEach((m) => { if (byMem[m.id]) m.camp_charges = byMem[m.id]; });
+  } catch (e) {}
+  try {
+    const rme = await env.DB.prepare("SELECT id, name, meeting_date, created_at, created_by FROM lk_meeting ORDER BY id").all();
+    doc.meetings = (rme.results || []).map((x) => ({
+      id: Number(x.id), name: x.name || "", date: d10(x.meeting_date),
+      by: x.created_by || "", ts: x.created_at ? new Date(x.created_at).toISOString() : ""
+    }));
+    doc.meetings.forEach((x) => { if (x.id > maxId) maxId = x.id; });
+  } catch (e) {}
+  try {
+    const ra = await env.DB.prepare("SELECT a.id, a.meeting_id, a.meeting_date, a.member_id, a.name, a.status, a.recorded_by, m.k, me.name AS mname FROM rel_attendance a LEFT JOIN members m ON m.id = a.member_id LEFT JOIN lk_meeting me ON me.id = a.meeting_id").all();
+    doc.att = (ra.results || []).map((x) => ({
+      id: Number(x.id), key: x.k || "", member: x.name || "", event: x.mname || "اجتماع",
+      ts: d10(x.meeting_date), status: x.status || "present", by: x.recorded_by || ""
+    }));
+    doc.att.forEach((x) => { if (x.id > maxId) maxId = x.id; });
+  } catch (e) {}
+  const seq = await metaGet(env, "seq", 0);
+  doc.seq = Math.max(maxId, numOr0(seq));
+  return doc;
+}
+
+async function tblDocSave(env, doc) {
+  doc = doc || {};
+  doc.updated_at = (new Date()).toISOString();
+  const members = Array.isArray(doc.members) ? doc.members : [];
+  let curM = [];
+  try { curM = ((await env.DB.prepare("SELECT " + MEM_COLS + " FROM members").all()).results) || []; } catch (e) { curM = []; }
+  const curMap = {};
+  curM.forEach((r) => { curMap[Number(r.id)] = r; });
+  for (const m of members) {
+    const id = Number(m.id || 0);
+    if (!id) continue;
+    const old = curMap[id];
+    if (old && memSame(old, m)) continue;
+    try { await env.DB.prepare(MEM_INS).bind.apply(null, memRow(m)).run(); } catch (e) { }
+  }
+  const pays = Array.isArray(doc.payments) ? doc.payments : [];
+  let curP = [];
+  try { curP = ((await env.DB.prepare("SELECT id, amount, voided, camp_id, kind, receipt FROM rel_payment").all()).results) || []; } catch (e) { curP = []; }
+  const curPmap = {};
+  curP.forEach((p) => { curPmap[Number(p.id)] = p; });
+  const PAY_INS = "INSERT INTO rel_payment (id, member_id, camp_id, amount, kind, receipt, sector, sheet_row, raw_key, actor, ts, reflected, voided, voided_by, voided_ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET member_id = EXCLUDED.member_id, camp_id = EXCLUDED.camp_id, amount = EXCLUDED.amount, kind = EXCLUDED.kind, receipt = EXCLUDED.receipt, sector = EXCLUDED.sector, raw_key = EXCLUDED.raw_key, actor = EXCLUDED.actor, ts = EXCLUDED.ts, voided = EXCLUDED.voided, voided_by = EXCLUDED.voided_by, voided_ts = EXCLUDED.voided_ts";
+  for (const p of pays) {
+    const id = Number(p.id || 0);
+    if (!id) continue;
+    const vd = p.voided ? "1" : "0";
+    const campId = p.campId != null ? p.campId : p.camp_id;
+    const old = curPmap[id];
+    if (old && numOr0(old.amount) === numOr0(p.amount) && String(old.voided == null ? "0" : old.voided) === vd &&
+        intOrNull(old.camp_id) === intOrNull(campId) && String(old.receipt || "") === String(p.receipt || "") &&
+        String(old.kind || "") === String(p.way || p.kind || "")) continue;
+    try {
+      await env.DB.prepare(PAY_INS).bind(id, intOrNull(p.memberId != null ? p.memberId : p.member_id),
+        intOrNull(campId), numOr0(p.amount), String(p.way || p.kind || "").slice(0, 40),
+        String(p.receipt || "").slice(0, 40), String(p.sector || ""), intOrNull(p.sheet_row),
+        String(p.key || p.raw_key || "").slice(0, 120), String(p.actor || "").slice(0, 60),
+        dOrNull(p.ts), "0", vd, p.voided ? String(p.voided_by || "").slice(0, 60) : null, p.voided ? dOrNull(p.voided_ts) : null).run();
+    } catch (e) { }
+  }
+  const meetings = Array.isArray(doc.meetings) ? doc.meetings : [];
+  let curMe = [];
+  try { curMe = ((await env.DB.prepare("SELECT id, name, meeting_date FROM lk_meeting").all()).results) || []; } catch (e) { curMe = []; }
+  const keepMe = {};
+  for (const x of meetings) {
+    const id = Number(x.id || 0);
+    if (!id) continue;
+    keepMe[id] = 1;
+    const old = curMe.find((y) => Number(y.id) === id);
+    const dt = dOrNull(String(x.date || "").slice(0, 10));
+    if (old && String(old.name || "") === String(x.name || "") && String(old.meeting_date || "").slice(0, 10) === String(dt || "")) continue;
+    try {
+      await env.DB.prepare("INSERT INTO lk_meeting (id, name, meeting_date, created_at, created_by) VALUES (?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, meeting_date = EXCLUDED.meeting_date")
+        .bind(id, String(x.name || "").slice(0, 60), dt, dOrNull(x.ts) || (new Date()).toISOString(), String(x.by || "").slice(0, 60)).run();
+    } catch (e) { }
+  }
+  for (const old of curMe) {
+    if (keepMe[Number(old.id)]) continue;
+    try { if (doc.__loaded === true) await env.DB.prepare("DELETE FROM lk_meeting WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+  }
+  const att = Array.isArray(doc.att) ? doc.att : [];
+  const byKey = {};
+  members.forEach((m) => { byKey[String(m.k)] = m; });
+  const meetId = {};
+  meetings.forEach((x) => { meetId[String(x.name) + "|" + String(x.date).slice(0, 10)] = Number(x.id); });
+  let curA = [];
+  try { curA = ((await env.DB.prepare("SELECT id, member_id, meeting_date, status FROM rel_attendance").all()).results) || []; } catch (e) { curA = []; }
+  const keepA = {};
+  for (const a of att) {
+    const m = byKey[String(a.key || "")];
+    const mid = intOrNull(m && m.id);
+    const dt = dOrNull(String(a.ts || "").slice(0, 10));
+    if (!mid || !dt) continue;
+    keepA[mid + "|" + dt] = 1;
+    const old = curA.find((x) => Number(x.member_id) === mid && String(x.meeting_date || "").slice(0, 10) === dt);
+    if (old && String(old.status || "") === String(a.status || "present")) continue;
+    try {
+      await env.DB.prepare("INSERT INTO rel_attendance (id, meeting_id, meeting_date, member_id, name, sector, roster_no, status, recorded_by) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET meeting_id = EXCLUDED.meeting_id, meeting_date = EXCLUDED.meeting_date, member_id = EXCLUDED.member_id, status = EXCLUDED.status, recorded_by = EXCLUDED.recorded_by")
+        .bind(Number(a.id || 0) || (Date.now() % 2000000000), intOrNull(meetId[String(a.event || "") + "|" + dt]), dt, mid,
+          String((m && m.name) || a.member || ""), String((m && m.sector) || ""), intOrNull(m && m.roster_no),
+          String(a.status || "present"), String(a.by || "").slice(0, 60)).run();
+    } catch (e) { }
+  }
+  for (const old of curA) {
+    const kk = Number(old.member_id) + "|" + String(old.meeting_date || "").slice(0, 10);
+    if (keepA[kk]) continue;
+    try { if (doc.__loaded === true) await env.DB.prepare("DELETE FROM rel_attendance WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+  }
+  let curR = [];
+  try { curR = ((await env.DB.prepare("SELECT id, camp_id, member_id, amount FROM rel_camp_reg").all()).results) || []; } catch (e) { curR = []; }
+  const campByKid = {};
+  try {
+    const rc = await env.DB.prepare("SELECT id, kid FROM rel_camp").all();
+    (rc.results || []).forEach((x) => { if (x.kid) campByKid[String(x.kid)] = Number(x.id); });
+  } catch (e) {}
+  const wantReg = {};
+  for (const m of members) {
+    const list = Array.isArray(m.camp_charges) ? m.camp_charges : [];
+    for (const c of list) {
+      const cid = campByKid[String(c.id)];
+      if (!cid) continue;
+      wantReg[Number(m.id) + "|" + cid] = { amount: numOr0(c.amount) };
+    }
+  }
+  for (const key of Object.keys(wantReg)) {
+    const parts = key.split("|");
+    const mid = Number(parts[0]), cid = Number(parts[1]);
+    const old = curR.find((x) => Number(x.member_id) === mid && Number(x.camp_id) === cid);
+    if (old && numOr0(old.amount) === wantReg[key].amount) continue;
+    try {
+      if (old) await env.DB.prepare("UPDATE rel_camp_reg SET amount = ? WHERE id = ?").bind(wantReg[key].amount, Number(old.id)).run();
+      else await env.DB.prepare("INSERT INTO rel_camp_reg (id, camp_id, member_id, ts, amount) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_camp_reg), ?,?,?,?) ON CONFLICT (camp_id, member_id) DO UPDATE SET amount = EXCLUDED.amount").bind(cid, mid, (new Date()).toISOString(), wantReg[key].amount).run();
+    } catch (e) { }
+  }
+  for (const old of curR) {
+    if (wantReg[Number(old.member_id) + "|" + Number(old.camp_id)]) continue;
+    try { if (doc.__loaded === true) await env.DB.prepare("DELETE FROM rel_camp_reg WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+  }
+  const ch = Array.isArray(doc.changes) ? doc.changes : [];
+  for (const c of ch) {
+    await auditInsert(env, {
+      ts: c.at, who: c.actor, actor: c.actor, what: AUDIT_WHAT[c.kind] || String(c.kind || "تعديل"),
+      field: c.field, before: c.before, after: c.after, member_id: c.memberId, detail: c.receipt || "", target: c.member || "", note: c.note || ""
+    });
+  }
+  doc.changes = [];
+  if (doc.seq) await metaSet(env, "seq", String(doc.seq));
+  return true;
+}
+
+/* ===== جسر المفاتيح: المخزن، الخزنة، المعسكرات، السنوات، الهيكل، القواعد ===== */
+async function storeItemsLoad(env) {
+  try {
+    const r = await env.DB.prepare("SELECT id, name, qty, type FROM lk_item ORDER BY id").all();
+    return (r.results || []).map((x) => ({ id: Number(x.id), name: x.name || "", qty: Number(x.qty || 0), type: x.type || "بيرجع" }));
+  } catch (e) { return []; }
+}
+async function storeMovesLoad(env) {
+  try {
+    const r = await env.DB.prepare("SELECT id, item_id, member_id, qty, type, state, activity, ts, return_ts, return_note, note, name, sector, item, recorded_by FROM rel_custody ORDER BY id").all();
+    return (r.results || []).map((x) => ({
+      id: Number(x.id), itemId: x.item_id == null ? null : Number(x.item_id), name: x.item || "",
+      qty: Number(x.qty || 0), memberId: x.member_id == null ? null : Number(x.member_id), member: x.name || "",
+      sector: x.sector || "", activity: x.activity || "", note: x.note || "",
+      ts: x.ts ? new Date(x.ts).toISOString() : "", state: x.state || "عهدة", type: x.type || "",
+      who: x.recorded_by || "", returnTs: x.return_ts ? new Date(x.return_ts).toISOString() : "", returnNote: x.return_note || ""
+    }));
+  } catch (e) { return []; }
+}
+async function storeItemsSave(env, arr) {
+  const list = Array.isArray(arr) ? arr : [];
+  let cur = [];
+  try { cur = ((await env.DB.prepare("SELECT id, name, qty, type FROM lk_item").all()).results) || []; } catch (e) { cur = []; }
+  const keep = {};
+  for (const x of list) {
+    const id = Number(x.id || 0);
+    if (!id) continue;
+    keep[id] = 1;
+    const old = cur.find((y) => Number(y.id) === id);
+    if (old && String(old.name || "") === String(x.name || "") && numOr0(old.qty) === numOr0(x.qty) && String(old.type || "") === String(x.type || "بيرجع")) continue;
+    try {
+      await env.DB.prepare("INSERT INTO lk_item (id, name, qty, type) VALUES (?,?,?,?) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, qty = EXCLUDED.qty, type = EXCLUDED.type")
+        .bind(id, String(x.name || "").slice(0, 60), numOr0(x.qty), String(x.type || "بيرجع").slice(0, 20)).run();
+    } catch (e) { }
+  }
+  for (const old of cur) {
+    if (keep[Number(old.id)]) continue;
+    try { if (doc.__loaded === true) await env.DB.prepare("DELETE FROM lk_item WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+  }
+  return true;
+}
+async function storeMovesSave(env, arr) {
+  const list = Array.isArray(arr) ? arr : [];
+  let cur = [];
+  try { cur = ((await env.DB.prepare("SELECT id, state, item_id, qty, return_ts, return_note, note FROM rel_custody").all()).results) || []; } catch (e) { cur = []; }
+  const keep = {};
+  for (const x of list) {
+    const id = Number(x.id || 0);
+    if (!id) continue;
+    keep[id] = 1;
+    const old = cur.find((y) => Number(y.id) === id);
+    if (old && String(old.state || "") === String(x.state || "") && intOrNull(old.item_id) === intOrNull(x.itemId) &&
+        numOr0(old.qty) === numOr0(x.qty) && String(old.return_note || "") === String(x.returnNote || "")) continue;
+    try {
+      await env.DB.prepare("INSERT INTO rel_custody (id, item_id, member_id, direction, qty, type, state, activity, ts, return_ts, return_note, note, name, sector, item, recorded_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET item_id = EXCLUDED.item_id, member_id = EXCLUDED.member_id, qty = EXCLUDED.qty, state = EXCLUDED.state, activity = EXCLUDED.activity, return_ts = EXCLUDED.return_ts, return_note = EXCLUDED.return_note, note = EXCLUDED.note, name = EXCLUDED.name, sector = EXCLUDED.sector, item = EXCLUDED.item")
+        .bind(id, intOrNull(x.itemId), intOrNull(x.memberId), String(x.state || "") === "عهدة" ? "out" : "return",
+          numOr0(x.qty), String(x.type || "").slice(0, 20), String(x.state || "عهدة").slice(0, 30), String(x.activity || "").slice(0, 60),
+          dOrNull(x.ts), dOrNull(x.returnTs), String(x.returnNote || "").slice(0, 120), String(x.note || "").slice(0, 120),
+          String(x.member || "").slice(0, 80), String(x.sector || ""), String(x.name || "").slice(0, 60), String(x.who || "").slice(0, 60)).run();
+    } catch (e) { }
+  }
+  for (const old of cur) {
+    if (keep[Number(old.id)]) continue;
+    try { await env.DB.prepare("DELETE FROM rel_custody WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+  }
+  return true;
+}
+
+/* ===== الخزنة ===== */
+async function cashLoad(env) {
+  let books = [];
+  try {
+    const rb = await env.DB.prepare("SELECT id, kid, name, kind, sort FROM cash_book ORDER BY sort NULLS LAST, id").all();
+    books = (rb.results || []).map((b) => ({ id: b.kid || String(b.id), name: b.name || "", kind: b.kind || "عام", entries: [], _nid: Number(b.id) }));
+  } catch (e) { books = []; }
+  if (!books.length) {
+    books = [
+      { id: "camp2027", name: "خزنة معسكر ٢٠٢٧", kind: "معسكر", entries: [] },
+      { id: "sub", name: "خزنة الاشتراك السنوي", kind: "سنوي", entries: [] },
+      { id: "general", name: "خزنة عامة", kind: "عام", entries: [] }
+    ];
+    return books;
+  }
+  try {
+    const re = await env.DB.prepare("SELECT id, book, entry_date, direction, amount, note, raw_id, who FROM rel_cash ORDER BY id").all();
+    const byBook = {};
+    (re.results || []).forEach((x) => {
+      const key = String(x.book || "");
+      byBook[key] = byBook[key] || [];
+      byBook[key].push({ id: x.raw_id ? Number(x.raw_id) : Number(x.id), dir: x.direction === "out" ? "out" : "in", amount: Number(x.amount || 0), note: x.note || "", who: x.who || "", ts: d10(x.entry_date) });
+    });
+    books.forEach((b) => { b.entries = byBook[String(b.id)] || []; delete b._nid; });
+  } catch (e) { }
+  return books;
+}
+async function cashSave(env, arr) {
+  const books = Array.isArray(arr) ? arr : [];
+  let curB = [];
+  try { curB = ((await env.DB.prepare("SELECT id, kid, name, kind FROM cash_book").all()).results) || []; } catch (e) { curB = []; }
+  let curE = [];
+  try { curE = ((await env.DB.prepare("SELECT id, book, raw_id FROM rel_cash").all()).results) || []; } catch (e) { curE = []; }
+  const keepE = {};
+  for (let i = 0; i < books.length; i++) {
+    const b = books[i] || {};
+    const kid = String(b.id || "");
+    if (!kid) continue;
+    const old = curB.find((x) => String(x.kid || "") === kid);
+    if (!old) {
+      try {
+        await env.DB.prepare("INSERT INTO cash_book (id, kid, name, kind, sort) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM cash_book), ?,?,?,?)")
+          .bind(kid, String(b.name || "").slice(0, 60), String(b.kind || "عام").slice(0, 20), i).run();
+      } catch (e) { }
+    } else if (String(old.name || "") !== String(b.name || "") || String(old.kind || "") !== String(b.kind || "")) {
+      try { await env.DB.prepare("UPDATE cash_book SET name = ?, kind = ? WHERE id = ?").bind(String(b.name || "").slice(0, 60), String(b.kind || "عام").slice(0, 20), Number(old.id)).run(); } catch (e) { }
+    }
+    for (const e of (Array.isArray(b.entries) ? b.entries : [])) {
+      const rid = String(e.id || "");
+      if (!rid) continue;
+      keepE[kid + "|" + rid] = 1;
+      if (curE.some((x) => String(x.raw_id || "") === rid && String(x.book || "") === kid)) continue;
+      try {
+        await env.DB.prepare("INSERT INTO rel_cash (id, book, entry_date, direction, amount, note, raw_id, who) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?,?,?)")
+          .bind(kid, dOrNull(String(e.ts || "").slice(0, 10)) || (new Date()).toISOString().slice(0, 10), e.dir === "out" ? "out" : "in",
+            numOr0(e.amount), String(e.note || "").slice(0, 120), rid, String(e.who || "").slice(0, 60)).run();
+      } catch (err) { }
+    }
+  }
+  for (const old of curE) {
+    const kk = String(old.book || "") + "|" + String(old.raw_id || "");
+    if (keepE[kk]) continue;
+    try { await env.DB.prepare("DELETE FROM rel_cash WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+  }
+  return true;
+}
+
+/* ===== المعسكرات والفعاليات (rel_camp + rel_camp_reg) ===== */
+function campCfg(row) {
+  let cfg = {};
+  try { cfg = row && row.config ? (typeof row.config === "string" ? JSON.parse(row.config) : row.config) : {}; } catch (e) { cfg = {}; }
+  return cfg && typeof cfg === "object" ? cfg : {};
+}
+async function actsLoad(env) {
+  let rows = [];
+  try { rows = ((await env.DB.prepare("SELECT id, kid, name, price, days, closed_at, config FROM rel_camp ORDER BY id").all()).results) || []; } catch (e) { rows = []; }
+  if (!rows.length) return null;
+  let regs = [];
+  try { regs = ((await env.DB.prepare("SELECT r.camp_id, m.k FROM rel_camp_reg r LEFT JOIN members m ON m.id = r.member_id").all()).results) || []; } catch (e) { regs = []; }
+  const byCamp = {};
+  regs.forEach((x) => { const id = Number(x.camp_id); byCamp[id] = byCamp[id] || []; if (x.k) byCamp[id].push(String(x.k)); });
+  return rows.map((r) => {
+    const cfg = campCfg(r);
+    const o = Object.assign({}, cfg, {
+      id: r.kid || String(r.id), name: r.name || "", kind: cfg.kind || "معسكر",
+      closed: !!r.closed_at, price: Number(r.price || 0), days: Number(r.days || 0), regs: byCamp[Number(r.id)] || []
+    });
+    if (!Array.isArray(o.cases)) o.cases = [];
+    if (!o.caseOf || typeof o.caseOf !== "object") o.caseOf = {};
+    return o;
+  });
+}
+async function actsSave(env, arr) {
+  const list = Array.isArray(arr) ? arr : [];
+  let cur = [];
+  try { cur = ((await env.DB.prepare("SELECT id, kid FROM rel_camp").all()).results) || []; } catch (e) { cur = []; }
+  const keep = {};
+  for (const a of list) {
+    const kid = String(a.id || "");
+    if (!kid) continue;
+    keep[kid] = 1;
+    const cfg = Object.assign({}, a);
+    delete cfg.id; delete cfg.name; delete cfg.regs;
+    try {
+      const old = cur.find((x) => String(x.kid || "") === kid);
+      if (old) {
+        await env.DB.prepare("UPDATE rel_camp SET name = ?, price = ?, days = ?, closed_at = ?, config = ?::jsonb WHERE id = ?")
+          .bind(String(a.name || "").slice(0, 60), numOr0(a.price), intOrNull(a.days) || 0, a.closed ? (new Date()).toISOString() : null, JSON.stringify(cfg), Number(old.id)).run();
+      } else {
+        await env.DB.prepare("INSERT INTO rel_camp (id, kid, name, price, days, closed_at, config) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_camp), ?,?,?,?,?,?::jsonb)")
+          .bind(kid, String(a.name || "").slice(0, 60), numOr0(a.price), intOrNull(a.days) || 0, a.closed ? (new Date()).toISOString() : null, JSON.stringify(cfg)).run();
+      }
+    } catch (e) { }
+  }
+  for (const old of cur) {
+    if (keep[String(old.kid || "")]) continue;
+    try {
+      await env.DB.prepare("DELETE FROM rel_camp_reg WHERE camp_id = ?").bind(Number(old.id)).run();
+      await env.DB.prepare("DELETE FROM rel_camp WHERE id = ?").bind(Number(old.id)).run();
+    } catch (e) { }
+  }
+  return true;
+}
+async function campLoad(env) {
+  let row = null;
+  try { row = await env.DB.prepare("SELECT id, kid, name, price, days, config FROM rel_camp ORDER BY (kid = 'camp2027') DESC, id LIMIT 1").first(); } catch (e) { row = null; }
+  if (!row) return null;
+  const cfg = campCfg(row);
+  const out = Object.assign({ price: Number(row.price || 1800), days: Number(row.days || 5) }, cfg);
+  out.price = Number(row.price || 1800);
+  out.days = Number(row.days || 5);
+  return out;
+}
+async function campSave(env, obj) {
+  const c = obj && typeof obj === "object" ? obj : {};
+  let row = null;
+  try { row = await env.DB.prepare("SELECT id, kid FROM rel_camp ORDER BY (kid = 'camp2027') DESC, id LIMIT 1").first(); } catch (e) { row = null; }
+  const cfg = Object.assign({}, c);
+  delete cfg.price; delete cfg.days;
+  try {
+    if (row) await env.DB.prepare("UPDATE rel_camp SET price = ?, days = ?, config = ?::jsonb WHERE id = ?").bind(numOr0(c.price) || 1800, intOrNull(c.days) || 5, JSON.stringify(cfg), Number(row.id)).run();
+    else await env.DB.prepare("INSERT INTO rel_camp (id, kid, name, price, days, config) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_camp), 'camp2027', 'معسكر ٢٠٢٧', ?,?,?::jsonb)").bind(numOr0(c.price) || 1800, intOrNull(c.days) || 5, JSON.stringify(cfg)).run();
+  } catch (e) { }
+  return true;
+}
+
+/* ===== السنوات ===== */
+/* حدود السنة: لو التاريخ سايب فاضي بنستنبطها من اسم السنة نفسها (سبتمبر ← أغسطس)،
+   ولو الاسم مفيهوش سنة بناخد الموسم الحالي. الحفظ مايفشلش أبداً بسبب تاريخ فاضي. */
+function yearBounds(label, starts, ends) {
+  const nums = String(label || "").match(/\d{4}/g) || [];
+  const now = new Date();
+  let y1 = nums.length ? Number(nums[0]) : 0;
+  if (!y1) y1 = now.getMonth() + 1 >= 9 ? now.getFullYear() : now.getFullYear() - 1;
+  const y2 = nums.length > 1 ? Number(nums[1]) : y1 + 1;
+  const st = dOrNull(String(starts || "").slice(0, 20)) || (y1 + "-09-01");
+  const en = dOrNull(String(ends || "").slice(0, 20)) || (y2 + "-08-31");
+  return { starts: st, ends: en };
+}
+async function yearsLoad(env) {
+  let years = [];
+  try {
+    const r = await env.DB.prepare("SELECT id, label, price, starts, ends, closed_at, closed_by, people FROM lk_year ORDER BY id").all();
+    years = (r.results || []).map((y) => ({ id: Number(y.id), label: y.label || "", price: Number(y.price || 0), starts: d10(y.starts), ends: d10(y.ends), closedAt: y.closed_at ? new Date(y.closed_at).toISOString() : "", who: y.closed_by || "", people: Number(y.people || 0) }));
+  } catch (e) { years = []; }
+  const history = await metaGet(env, "years_history", {});
+  return { years, history: history && typeof history === "object" ? history : {} };
+}
+async function yearsSave(env, obj) {
+  const o = obj && typeof obj === "object" ? obj : {};
+  const list = Array.isArray(o.years) ? o.years : [];
+  for (const y of list) {
+    const label = String(y.label || "").trim().slice(0, 20);
+    if (!label) continue;
+    const yb = yearBounds(label, y.starts, y.ends);
+    try {
+      await env.DB.prepare("INSERT INTO lk_year (id, label, price, starts, ends, closed_at, closed_by, people) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM lk_year), ?,?,?,?,?,?,?) ON CONFLICT (label) DO UPDATE SET price = EXCLUDED.price, starts = COALESCE(EXCLUDED.starts, lk_year.starts), ends = COALESCE(EXCLUDED.ends, lk_year.ends), closed_at = COALESCE(EXCLUDED.closed_at, lk_year.closed_at), closed_by = COALESCE(EXCLUDED.closed_by, lk_year.closed_by), people = COALESCE(EXCLUDED.people, lk_year.people)")
+        .bind(label, numOr0(y.price), yb.starts, yb.ends, dOrNull(y.closedAt), y.who ? String(y.who).slice(0, 60) : null, intOrNull(y.people)).run();
+    } catch (e) { }
+  }
+  await metaSet(env, "years_history", o.history && typeof o.history === "object" ? o.history : {});
+  return true;
+}
+
+/* ===== الهيكل والمناصب ===== */
+async function structLoad(env) {
+  let rows = [];
+  try { rows = ((await env.DB.prepare("SELECT p.id, p.label, p.parent_id, p.member_id, p.sector, t.name AS title, d.name AS dept, m.k AS mkey FROM rel_position p LEFT JOIN lk_title t ON t.id = p.title_id LEFT JOIN lk_dept d ON d.id = p.dept_id LEFT JOIN members m ON m.id = p.member_id ORDER BY p.id").all()).results) || []; } catch (e) { rows = []; }
+  if (!rows.length) return null;
+  const positions = rows.map((p) => ({ id: Number(p.id), label: p.label || "", title: p.title || "", dept: p.dept || "", parent_id: p.parent_id == null ? null : Number(p.parent_id), member_key: p.mkey || "", name: "" }));
+  const titles = await metaGet(env, "structure_titles", []);
+  return { positions, titles: Array.isArray(titles) ? titles : [], source: (await metaGet(env, "structure_source", "")) || "", updated: (await metaGet(env, "structure_updated", "")) || "", by: (await metaGet(env, "structure_by", "")) || "" };
+}
+async function structSave(env, obj) {
+  const o = obj && typeof obj === "object" ? obj : {};
+  const positions = Array.isArray(o.positions) ? o.positions.slice(0, 400) : [];
+  const titles = Array.isArray(o.titles) ? o.titles.slice(0, 200) : [];
+  const depts = [], tits = [];
+  positions.forEach((p) => {
+    const d = String(p.dept || "").trim(), t = String(p.title || "").trim();
+    if (d && depts.indexOf(d) < 0) depts.push(d);
+    if (t && tits.indexOf(t) < 0) tits.push(t);
+  });
+  const deptId = {}, titleId = {};
+  try {
+    for (const d of depts) {
+      const ex = await env.DB.prepare("SELECT id FROM lk_dept WHERE name = ?").bind(d).first();
+      if (ex) { deptId[d] = Number(ex.id); continue; }
+      const ins = await env.DB.prepare("INSERT INTO lk_dept (id, name) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM lk_dept), ?) RETURNING id").bind(d).first();
+      deptId[d] = Number(ins && ins.id);
+    }
+    for (const t of tits) {
+      const ex = await env.DB.prepare("SELECT id FROM lk_title WHERE name = ?").bind(t).first();
+      if (ex) { titleId[t] = Number(ex.id); continue; }
+      const ins = await env.DB.prepare("INSERT INTO lk_title (id, name, rank) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM lk_title), ?, ?) RETURNING id").bind(t, tits.indexOf(t)).first();
+      titleId[t] = Number(ins && ins.id);
+    }
+  } catch (e) { }
+  let memId = {};
+  try {
+    const rm = await env.DB.prepare("SELECT id, k FROM members").all();
+    (rm.results || []).forEach((x) => { memId[String(x.k)] = Number(x.id); });
+  } catch (e) { memId = {}; }
+  let cur = [];
+  try { cur = ((await env.DB.prepare("SELECT id FROM rel_position").all()).results) || []; } catch (e) { cur = []; }
+  const keep = {};
+  let nextId = 1;
+  cur.forEach((x) => { if (Number(x.id) >= nextId) nextId = Number(x.id) + 1; });
+  for (const p of positions) {
+    let id = intOrNull(p.id);
+    if (!id || cur.some((x) => Number(x.id) === id) && keep[id]) id = nextId++;
+    keep[id] = 1;
+    try {
+      await env.DB.prepare("INSERT INTO rel_position (id, title_id, dept_id, member_id, parent_id, label, name, sector) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET title_id = EXCLUDED.title_id, dept_id = EXCLUDED.dept_id, member_id = EXCLUDED.member_id, parent_id = EXCLUDED.parent_id, label = EXCLUDED.label")
+        .bind(id, intOrNull(titleId[String(p.title || "").trim()]), intOrNull(deptId[String(p.dept || "").trim()]),
+          intOrNull(memId[String(p.member_key || "")]), intOrNull(p.parent_id), String(p.label || "").slice(0, 120), "", "").run();
+    } catch (e) { }
+  }
+  for (const old of cur) {
+    if (keep[Number(old.id)]) continue;
+    try { await env.DB.prepare("DELETE FROM rel_position WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+  }
+  await metaSet(env, "structure_titles", titles);
+  await metaSet(env, "structure_source", String(o.source || ""));
+  await metaSet(env, "structure_updated", String(o.updated || ""));
+  await metaSet(env, "structure_by", String(o.by || ""));
+  return true;
+}
+
+/* ===== القواعد ===== */
+async function rulesBridgeLoad(env) {
+  const o = {};
+  try {
+    const r = await env.DB.prepare("SELECT key, value, kind, label, note, enabled, updated_at, updated_by FROM rules").all();
+    (r.results || []).forEach((x) => { o[x.key] = { value: x.value, kind: x.kind, label: x.label, note: x.note || "", enabled: x.enabled === false ? false : (x.enabled ? true : false), at: x.updated_at || "", by: x.updated_by || "" }; });
+  } catch (e) { }
+  return o;
+}
+async function rulesBridgeSave(env, o) {
+  const src = o && typeof o === "object" ? o : {};
+  for (const k of Object.keys(src)) {
+    const r = src[k] || {};
+    try {
+      await env.DB.prepare("INSERT INTO rules (id, key, value, kind, label, note, enabled, updated_at, updated_by) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rules), ?,?,?,?,?,?,?,?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, kind = EXCLUDED.kind, label = EXCLUDED.label, note = EXCLUDED.note, enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by")
+        .bind(k, String(r.value == null ? "" : r.value), String(r.kind || "num"), String(r.label || k), String(r.note || ""), r.enabled === false ? false : true, dOrNull(r.at) || (new Date()).toISOString(), String(r.by || "app")).run();
+    } catch (e) { }
+  }
+  return true;
+}
+
 var index_default = {
 
   // الغلاف ده بيمسك أي استثناء من أي مسار، عام أو محمي، ويحوله لرد مفهوم.
@@ -4515,9 +5162,10 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return json(d);
       }
       if (p === "/api/health") {
+        const hTbl = String((env && env.DATA_MODE) || "kv").toLowerCase() === "tables";
         let hDoc = null;
-        try { hDoc = await docLoad(env); } catch (e) { hDoc = null; }
-        return json({ ok: !!hDoc, members: hDoc ? hDoc.members.filter(function (m) { return memberStatusOf(m) !== "\u0645\u062D\u0630\u0648\u0641"; }).length : 0, src: "kv-doc", at: hDoc ? hDoc.updated_at : "", ts: (/* @__PURE__ */ new Date()).toISOString() });
+        try { hDoc = await dataDoc(env); } catch (e) { hDoc = null; }
+        return json({ ok: !!hDoc, members: hDoc ? hDoc.members.filter(function (m) { return memberStatusOf(m) !== "\u0645\u062D\u0630\u0648\u0641"; }).length : 0, src: hTbl ? "tables" : "kv-doc", mode: hTbl ? "tables" : "kv", at: hDoc ? hDoc.updated_at : "", ts: (/* @__PURE__ */ new Date()).toISOString() });
       }
       if (p === "/api/summary") {
         const rows = await env.DB.prepare(
@@ -5561,8 +6209,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return json({ ok: true, freezes: list });
       }
       if (p === "/api/act") {
-        const raw = await env.SCOUT_KV.get("acts");
-        let list = raw ? JSON.parse(raw) : null;
+        let list = await kvJson(env, "acts", null);
         if (!list) list = [{ id: "camp2027", name: "\u0645\u0639\u0633\u0643\u0631 \u0662\u0660\u0662\u0667", kind: "\u0645\u0639\u0633\u0643\u0631", closed: false, regs: [] }];
         if (req.method === "GET") return json({ acts: list });
         const b = await req.json().catch(() => ({}));
@@ -5643,7 +6290,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           list = list.filter((x2) => x2.id !== b.id);
         }
         else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
-        await env.SCOUT_KV.put("acts", JSON.stringify(list));
+        await kvPut(env, "acts", list);
         return json(Object.assign({ ok: true, acts: list }, extra));
       }
       if (p === "/api/camp") {
@@ -5669,13 +6316,8 @@ if (p === "/api/master-pass" && req.method === "POST") {
           return c2;
         }, "readCamp");
         let row = { id: 1, price: 1800, days: 5, config: "" };
-        try {
-          const rawCamp = await env.SCOUT_KV.get("camp");
-          if (rawCamp) {
-            const cv = JSON.parse(rawCamp);
-            row = { id: 1, price: Number(cv.price || 1800), days: Number(cv.days || 5), config: JSON.stringify(cv) };
-          }
-        } catch (e) {}
+        const cvCamp = await kvJson(env, "camp", null);
+        if (cvCamp) row = { id: 1, price: Number(cvCamp.price || 1800), days: Number(cvCamp.days || 5), config: JSON.stringify(cvCamp) };
         const c0 = readCamp(row);
         if (req.method === "GET") return json({ camp: c0, campId: row.id, src: "d1" });
         const b = await req.json().catch(() => ({}));
@@ -5699,7 +6341,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         delete cfg.price;
         delete cfg.days;
         /* المعسكر بيتحفظ في مفتاح KV اسمه camp — مفيش جدول تاني */
-        await env.SCOUT_KV.put("camp", JSON.stringify(c));
+        await kvPut(env, "camp", c);
         return json({ ok: true, camp: c, campId: row.id, src: "d1" });
       }
       if (p === "/api/backup" && req.method === "POST") {
@@ -6479,7 +7121,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           let src = "d1";
           try {
             const r = await env.DB.prepare("SELECT id, label, price, starts, ends, closed_at, closed_by, people FROM lk_year ORDER BY id").all();
-            years = (r.results || []).map((y) => ({ id: y.id, label: y.label, price: Number(y.price || 0), starts: y.starts || "", ends: y.ends || "", closedAt: y.closed_at || "", who: y.closed_by || "", people: y.people || 0 }));
+            years = (r.results || []).map((y) => ({ id: y.id, label: y.label, price: Number(y.price || 0), starts: d10(y.starts), ends: d10(y.ends), closedAt: y.closed_at || "", who: y.closed_by || "", people: y.people || 0 }));
           } catch (e) {
             src = "kv";
             years = kv.years || [];
@@ -6495,10 +7137,11 @@ if (p === "/api/master-pass" && req.method === "POST") {
           if (!label) return bad("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0633\u0646\u0629");
           if (!(price >= 0)) return bad("\u0633\u0639\u0631 \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
           const before = await env.DB.prepare("SELECT price FROM lk_year WHERE label = ?").bind(label).first();
-          await env.DB.prepare("INSERT INTO lk_year(label, price, starts, ends) VALUES(?,?,?,?) ON CONFLICT(label) DO UPDATE SET price = excluded.price").bind(label, price, String(b.starts || "").slice(0, 20), String(b.ends || "").slice(0, 20)).run();
+          const ybY = yearBounds(label, b.starts, b.ends);
+          await env.DB.prepare("INSERT INTO lk_year(id, label, price, starts, ends) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM lk_year), ?,?,?,?) ON CONFLICT(label) DO UPDATE SET price = excluded.price, starts = COALESCE(lk_year.starts, EXCLUDED.starts), ends = COALESCE(lk_year.ends, EXCLUDED.ends)").bind(label, price, ybY.starts, ybY.ends).run();
           await logEdit(env, { who: sess.name, what: "\u0633\u0639\u0631 \u0627\u0634\u062A\u0631\u0627\u0643 \u0633\u0646\u0629", target: label, field: "\u0627\u0644\u0633\u0639\u0631", before: before ? String(before.price) : "", after: String(price) });
           const r2 = await env.DB.prepare("SELECT id, label, price, starts, ends, closed_at, closed_by, people FROM lk_year ORDER BY id").all();
-          return json({ ok: true, years: (r2.results || []).map((y) => ({ id: y.id, label: y.label, price: Number(y.price || 0), starts: y.starts || "", ends: y.ends || "", closedAt: y.closed_at || "", who: y.closed_by || "", people: y.people || 0 })), src: "d1" });
+          return json({ ok: true, years: (r2.results || []).map((y) => ({ id: y.id, label: y.label, price: Number(y.price || 0), starts: d10(y.starts), ends: d10(y.ends), closedAt: y.closed_at || "", who: y.closed_by || "", people: y.people || 0 })), src: "d1" });
         }
         if (b.op === "camp_year") {
           const label = String(b.label || "").trim().slice(0, 20);
@@ -6537,7 +7180,8 @@ if (p === "/api/master-pass" && req.method === "POST") {
             });
           });
           data.years.push({ label, closedAt: (/* @__PURE__ */ new Date()).toISOString(), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), people: keys.size });
-          await env.DB.prepare("INSERT INTO lk_year(label, price, closed_at, closed_by, people) VALUES(?,?,?,?,?) ON CONFLICT(label) DO UPDATE SET closed_at = excluded.closed_at, closed_by = excluded.closed_by, people = excluded.people").bind(label, Number(b.price || 0), (/* @__PURE__ */ new Date()).toISOString(), String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), keys.size).run();
+          const ybC = yearBounds(label, "", "");
+          await env.DB.prepare("INSERT INTO lk_year(id, label, price, starts, ends, closed_at, closed_by, people) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM lk_year), ?,?,?,?,?,?,?) ON CONFLICT(label) DO UPDATE SET starts = COALESCE(lk_year.starts, EXCLUDED.starts), ends = COALESCE(lk_year.ends, EXCLUDED.ends), closed_at = excluded.closed_at, closed_by = excluded.closed_by, people = excluded.people").bind(label, Number(b.price || 0), ybC.starts, ybC.ends, (/* @__PURE__ */ new Date()).toISOString(), String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), keys.size).run();
         } else if (b.op === "delYear") {
           const label = String(b.label);
           data.years = (data.years || []).filter((y) => y.label !== label);
@@ -6554,7 +7198,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         } catch (e) {
           return bad("\u0645\u062e\u0632\u0646 \u0627\u0644\u0633\u0646\u0648\u0627\u062a \u0645\u0634 \u0645\u062a\u0627\u062d \u062f\u0644\u0648\u0642\u062a\u064a \u2014 \u0645\u0641\u064a\u0634 \u0627\u062a\u0635\u0627\u0644 \u0628\u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a", 503);
         }
-        await env.SCOUT_KV.put("years", JSON.stringify(data));
+        await kvPut(env, "years", data);
         return json(Object.assign({ ok: true, src: "d1" }, data));
       }
       if (p === "/api/audit" && req.method === "POST") {
@@ -6720,14 +7364,14 @@ var TESTS = [
   { n: 93, t: "\u0627\u0644\u062A\u0642\u0631\u064A\u0631 \u0627\u0644\u0633\u0646\u0648\u064A \u0639\u0644\u0649 \u0628\u064A\u0627\u0646\u0627\u062A \u0645\u0642\u0641\u0648\u0644\u0629", pending: "\u0645\u0641\u064A\u0634 \u0633\u0646\u0629 \u0645\u0642\u0641\u0648\u0644\u0629 \u0644\u0633\u0647" },
   { n: 94, t: "\u0623\u0631\u0642\u0627\u0645 \u0627\u0644\u062A\u0642\u0631\u064A\u0631 = \u0627\u0644\u062E\u0632\u0646\u0629 \u0648\u0627\u0644\u062F\u0641\u0639\u0627\u062A", q: 'SELECT abs((SELECT coalesce(sum(CASE direction WHEN "in" THEN amount ELSE -amount END),0) FROM rel_cash) - (SELECT coalesce(sum(amount),0) FROM rel_payment WHERE voided = 0)) v' },
   // ك. السنين
-  { n: 95, t: "\u0627\u0644\u0633\u0646\u0629 \u0643\u064A\u0627\u0646 \u0644\u0647\u0627 \u0628\u062F\u0627\u064A\u0629 \u0648\u0646\u0647\u0627\u064A\u0629 \u0648\u0633\u0639\u0631", q: 'SELECT count(*) v FROM lk_year WHERE coalesce(starts,\'\') = \'\' OR coalesce(ends,\'\') = \'\'' },
+  { n: 95, t: "\u0627\u0644\u0633\u0646\u0629 \u0643\u064A\u0627\u0646 \u0644\u0647\u0627 \u0628\u062F\u0627\u064A\u0629 \u0648\u0646\u0647\u0627\u064A\u0629 \u0648\u0633\u0639\u0631", q: 'SELECT count(*) v FROM lk_year WHERE starts IS NULL OR ends IS NULL' },
   { n: 96, t: "\u0633\u0646\u0629 \u0648\u0627\u062D\u062F\u0629 \u0628\u0633 \u0645\u0641\u062A\u0648\u062D\u0629 \u0644\u0644\u062A\u0639\u062F\u064A\u0644", pending: "\u0645\u0641\u064A\u0634 \u062A\u0639\u062F\u062F \u0633\u0646\u064A\u0646 \u0645\u0641\u062A\u0648\u062D\u0629 \u0644\u0633\u0647" },
   { n: 97, t: "\u0627\u0644\u0625\u0642\u0641\u0627\u0644 \u0628\u064A\u0645\u0646\u0639 \u0627\u0644\u0643\u062A\u0627\u0628\u0629", pending: "\u0645\u0641\u064A\u0634 \u0633\u0646\u0629 \u0645\u0642\u0641\u0648\u0644\u0629" },
   { n: 98, t: "\u0646\u0642\u0644 \u0627\u0644\u0641\u0631\u062F \u0639\u0646\u062F \u0627\u0644\u0625\u0642\u0641\u0627\u0644 \u0628\u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0645\u0631\u062D\u0644\u0629", pending: "\u0645\u0641\u064A\u0634 \u0633\u0646\u0629 \u0645\u0642\u0641\u0648\u0644\u0629" },
   { n: 99, t: "\u0645\u0641\u064A\u0634 \u0633\u0646\u0629 \u062A\u062A\u062D\u0630\u0641 \u0648\u0639\u0644\u064A\u0647\u0627 \u062F\u0641\u0639\u0627\u062A", pending: "\u0645\u0641\u064A\u0634 \u062D\u0630\u0641 \u0633\u0646\u0629" },
   // ل. التدقيق
   { n: 100, t: "\u0643\u0644 \u0643\u062A\u0627\u0628\u0629 \u0628\u062A\u0633\u062C\u0644 \u0645\u064A\u0646 \u0648\u0625\u064A\u0647 \u0648\u0642\u0628\u0644 \u0648\u0628\u0639\u062F", q: "SELECT count(*) v FROM audit WHERE coalesce(actor,'') = '' OR coalesce(action,'') = ''" },
-  { n: 101, t: "\u0645\u0641\u064A\u0634 \u062A\u0639\u062F\u064A\u0644 \u0645\u0646 \u063A\u064A\u0631 \u0623\u062B\u0631", q: 'SELECT count(*) v FROM audit WHERE coalesce(ts,\'\') = \'\'' },
+  { n: 101, t: "\u0645\u0641\u064A\u0634 \u062A\u0639\u062F\u064A\u0644 \u0645\u0646 \u063A\u064A\u0631 \u0623\u062B\u0631", q: 'SELECT count(*) v FROM audit WHERE ts IS NULL' },
   { n: 102, t: "\u062A\u062F\u0642\u064A\u0642: \u0639\u062F\u062F \u0627\u0644\u0642\u0637\u0627\u0639\u0627\u062A = \u0639\u062F\u062F \u0627\u0644\u0623\u0641\u0631\u0627\u062F", q: "SELECT (SELECT count(*) FROM members) - (SELECT coalesce(sum(cnt),0) FROM (SELECT count(*) cnt FROM members GROUP BY sector)) v" },
   { n: 103, t: "\u062A\u062F\u0642\u064A\u0642: \u0627\u0644\u062E\u0632\u0646\u0629 = \u0627\u0644\u062F\u0641\u0639\u0627\u062A \u2212 \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A", q: 'SELECT abs((SELECT coalesce(sum(CASE direction WHEN "in" THEN amount ELSE -amount END),0) FROM rel_cash) - (SELECT coalesce(sum(amount),0) FROM rel_payment WHERE voided = 0)) v' },
   { n: 104, t: "كل دفعة مربوطة بمعسكر لازم المعسكر يكون موجود", q: "SELECT count(*) v FROM rel_payment r WHERE r.camp_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM rel_camp c WHERE c.id = r.camp_id)" },
