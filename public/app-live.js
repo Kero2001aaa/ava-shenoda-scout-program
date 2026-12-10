@@ -257,7 +257,25 @@
       <div class="card"><button class="btn wide" id="atAdd">تسجيل حضور اجتماع</button><div class="hint" style="margin-top:8px">تعلّم مين حاضر في الاجتماع وبيتحفظ باسمك ووقته.</div></div>`;
     $$('[data-att]').forEach((b) => (b.onclick = () => { ATT.sector = b.dataset.att; S.attendance(root); }));
     $$('[data-grp]').forEach((b) => (b.onclick = () => modal(b.dataset.grp, 'حضور المجموعة', '<div class="hint">هنا تعلّم الحاضر والغايب لكل فرد في المجموعة</div>', [{ label: 'تمام', cls: 'btn' }])));
-    $('#atAdd').onclick = () => toast('اتفتح تسجيل حضور ' + ATT.sector, 'ok');
+    $('#atAdd').onclick = () => {
+      const secA = ATT.sector || '';
+      const dd = new Date();
+      const today = dd.getFullYear() + '-' + String(dd.getMonth() + 1).padStart(2, '0') + '-' + String(dd.getDate()).padStart(2, '0');
+      modal('تسجيل حضور اجتماع', 'الاجتماع اللي هيتسجل عليه الحضور',
+        '<input class="in" id="mtName" placeholder="اسم الاجتماع" value="اجتماع ' + esc2(secA || 'المجموعة') + '">' +
+        '<input class="in" id="mtDate" type="date" value="' + today + '" style="margin-top:8px">',
+        [{ label: 'إضافة', cls: 'btn', onClick: async () => {
+            const nmA = ((document.getElementById('mtName') || {}).value || '').trim();
+            const dtA = (document.getElementById('mtDate') || {}).value || today;
+            if (!nmA) { toast('اكتب اسم الاجتماع', 'bad'); return false; }
+            const r = await fetch('/api/att', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'meeting.add', event: nmA, date: dtA }) }).then((x) => x.json()).catch(() => ({ ok: false }));
+            if (!r.ok) { toast('مش قادر', 'bad'); return false; }
+            window.MEET = { name: nmA, date: dtA, sector: secA };
+            toast('اتفتح اجتماع ' + nmA, 'ok');
+            S.attendance(root);
+            return true;
+          } }, { label: 'إلغاء', cls: 'btn ghost' }]);
+    };
   };
 
   // ===== ٥. سجل التعديلات: حقيقي =====
@@ -302,13 +320,11 @@
         return `<button class="v3" data-sh="${esc2(s.sector)}"><div class="mhead"><b>${esc2(s.sector)}</b><span class="chip paid">مقروء</span></div><div class="mrow-s">${n(s.n)} فرد · ${n(s.paid_n)} دفعوا · مدفوع ${n(s.paid)} جنيه</div><div class="bar" style="margin-top:6px"><i style="width:${p}%;background:#16237C"></i></div></button>`;
       }).join(''), 'مصدر الداتا')}
       ${C('الأعمدة اللي البرنامج قاريها', `<div class="chips">${COLS.map((c) => `<span class="chip read">${esc2(c)}</span>`).join('')}</div>`, ar(COLS.length) + ' عمود')}
-      <div class="card"><button class="btn wide" id="shSync">زامن مع الشيتات دلوقتي</button><button class="btn ghost wide" id="shOpen" style="margin-top:8px">افتح شيت قطاع</button><div class="hint" style="margin-top:8px">البرنامج بيقرا من نسخ الشيتات — الأصل مش بيتلمس، والكتابة في البرنامج مش بترجع للشيت</div></div>`;
+      <div class="card"><button class="btn wide" id="shSync" disabled aria-disabled="true" style="opacity:.5;cursor:not-allowed">زامن مع الشيتات دلوقتي</button><div class="hint" style="margin-top:6px">المزامنة محتاجة موافقة جوجل للكتابة على الشيتات — الزرار متوقف لحد ما الموافقة تبقى موجودة.</div><button class="btn ghost wide" id="shOpen" disabled aria-disabled="true" style="margin-top:10px;opacity:.5;cursor:not-allowed">افتح شيت قطاع</button><div class="hint" style="margin-top:6px">مفيش شيت قطاع مربوط بالبرنامج — لما يتربط، الزرار ده يفتح الشيت الأصلي للقطاع.</div><div class="hint" style="margin-top:10px">البرنامج بيقرا من نسخ الشيتات — الأصل مش بيتلمس، والكتابة في البرنامج مش بترجع للشيت</div></div>`;
     $$('[data-sh]').forEach((b) => (b.onclick = () => modal(b.dataset.sh, 'شيت ' + b.dataset.sh, (() => {
       const s = (R.sectors || []).find((x) => x.sector === b.dataset.sh) || {};
       return row('عدد الأفراد', n(s.n)) + row('دفعوا', n(s.paid_n)) + row('المدفوع', n(s.paid) + ' جنيه') + row('المطلوب', n(s.req) + ' جنيه') + row('المصدر', 'نسخة الشيت (قراءة)');
     })(), [{ label: 'تمام', cls: 'btn' }])));
-    $('#shSync').onclick = () => toast('المزامنة بتقرا الشيتات من جديد — محتاجة موافقة جوجل للكتابة', 'ok');
-    $('#shOpen').onclick = () => toast('اختار القطاع من القايمة', 'ok');
   };
   const ar = (x) => String(x);
 })();
@@ -339,24 +355,28 @@
       { id: 'other', name: 'أنشطة تانية', paid: 0, left: 0, req: 0, who: 0 },
     ];
     const cur = acts.find((a) => a.id === MT) || acts[0];
+    // خطوة ٧٣: كل تاب بيحسب نشاطه — الدفعات والحركات بتتقسّم بالنشاط بدل ما تتكتب على كل التابات
+    const actOf = (p) => String(p.activity || 'معسكر ٢٠٢٧');
+    const inTab = (p) => (MT === 'camp' ? /معسكر/.test(actOf(p)) : MT === 'sub' ? /اشتراك/.test(actOf(p)) : !/معسكر|اشتراك/.test(actOf(p)));
+    const tabPays = (R.pays || []).filter(inTab);
     root.innerHTML = `
       <div class="chips" style="margin-bottom:10px">${acts.map((a) => `<button class="chip ${MT === a.id ? 'on' : ''}" data-mt="${a.id}">${esc2(a.name)}</button>`).join('')}</div>
       <div class="hero"><div class="hint">${esc2(cur.name)} — اللي اتحصّل</div><div class="big" id="mPaid">${n(cur.paid)} <span class="cur">جنيه</span></div>
         <div class="row between" style="margin-top:10px"><span>الباقي</span><b id="mLeft">${n(cur.left)} جنيه</b></div>
-        <div class="row between"><span>مطلوب المعسكرات</span><b id="mReq">${n(cur.req)} جنيه</b></div>
+        ${MT === 'camp' ? `<div class="row between"><span>مطلوب المعسكرات</span><b id="mReq">${n(cur.req)} جنيه</b></div>
         <div class="hint" id="mCampNote" style="margin-top:6px">مطلوب المعسكرات بيتحسب من تسجيلات المعسكرات × سعر المعسكر</div>
         <div class="row between" id="mFeeRow"><span>المطلوب (فئات الأسعار)</span><b id="mFeeReq">—</b></div>
-        <div class="hint" id="mFeeNote"></div>
-        <div class="hint" style="margin-top:8px">${cur.fixed ? 'الاشتراك السنوي ثابت — بيتسدد مرة في السنة ومش بيتقسم أقساط' : 'دفعات مسجلة من البرنامج: ' + n(appPays.reduce((a, p) => a + p.amount, 0)) + ' جنيه'}</div></div>
+        <div class="hint" id="mFeeNote"></div>` : `<div class="hint" id="mCampNote" style="margin-top:6px">أرقام المعسكر (المطلوب واللي اتحصّل) في تاب المعسكر ٢٠٢٧ — التاب ده بيحسب ${esc2(cur.name)} لوحده</div>`}
+        <div class="hint" style="margin-top:8px">${cur.fixed ? 'الاشتراك السنوي ثابت — بيتسدد مرة في السنة ومش بيتقسم أقساط' : 'دفعات مسجلة من البرنامج على النشاط ده: ' + n(tabPays.reduce((a, p) => a + p.amount, 0)) + ' جنيه'}</div></div>
       <div class="stats">
         <div class="stat brand"><div class="v">${n(cur.who)}</div><div class="l">${cur.fixed ? 'سددوا' : 'دفعوا'}</div></div>
         <div class="stat"><div class="v">${n(R.rows.length - cur.who)}</div><div class="l">لسه</div></div>
-        <div class="stat ok"><div class="v">${n(R.pays.length)}</div><div class="l">حركة مسجلة</div></div>
+        <div class="stat ok"><div class="v">${n(tabPays.length)}</div><div class="l">حركة على النشاط ده</div></div>
       </div>
       ${MT === 'camp' ? '<div id="mSecHost">' + C('لكل قطاع — المعسكر', (R.sectors || []).map((s) => row(esc2(s.sector) + ' <span class="hint">· ' + n(s.n) + ' فرد</span>', n(s.paid) + ' / ' + n(s.req))).join(''), 'مبالغ المعسكر') + '</div>' : ''}
       ${MT === 'sub' ? C('الاشتراك السنوي', row('سددوا', n(subsN)) + row('لسه', n(R.rows.length - subsN)) + '<div class="hint" style="margin-top:8px">بتعلّم الاشتراك من ملف الفرد — ده اللي ثابت ومتفق عليه، والمعسكر نشاط لوحده.</div>', 'ثابت') : ''}
       ${MT === 'other' ? C('أنشطة تانية', '<div class="empty">أي نشاط تاني (رحلة، مؤتمر، يوم كشفي) بيتفتح لوحده من المعسكرات والفعاليات، وفلوسه بتتحسب عليه لوحده ومش بتختلط بالمعسكر ولا بالاشتراك.</div>', 'منفصل') : ''}
-      ${C('آخر الدفعات', R.pays.length ? R.pays.slice().reverse().slice(0, 8).map((p) => row(esc2(p.name || '') + ' <span class="hint">' + esc2(p.receipt || '') + ' · ' + esc2(p.way) + '</span>', '<span style="color:#0E7A57">+' + n(p.amount) + '</span>')).join('') : '<div class="empty">لسه مفيش دفعات</div>', n(R.pays.length) + ' حركة')}
+      ${C('آخر الدفعات', tabPays.length ? tabPays.slice().reverse().slice(0, 8).map((p) => row(esc2(p.name || '') + ' <span class="hint">' + esc2(p.receipt || '') + ' · ' + esc2(p.way) + ' · ' + esc2(actOf(p)) + '</span>', '<span style="color:#0E7A57">+' + n(p.amount) + '</span>')).join('') : '<div class="empty">لسه مفيش دفعات على ' + esc2(cur.name) + (R.pays.length > tabPays.length ? ' — فيه ' + n(R.pays.length - tabPays.length) + ' دفعة مسجلة على تاب تاني، شوفها في تابها' : '') + '</div>', esc2(cur.name) + ' · ' + n(tabPays.length) + ' حركة')}
       <div class="card"><button class="btn wide" id="mGoMem">افتح الأفراد وسجّل دفعة</button></div>`;
     $$('[data-mt]').forEach((b) => (b.onclick = () => { MT = b.dataset.mt; S.money(root); }));
     const g = $('#mGoMem'); if (g) g.onclick = () => go('members');
@@ -377,6 +397,7 @@
     }).catch(function () {});
     // خطوة ٢٨: الأرقام من /api/money — المطلوب من تسجيلات المعسكرات بس
     fetch('/api/money', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+      if (MT !== 'camp') return; // أرقام المعسكر متتكتبش على تاب تاني
       const t = d.totals || {};
       const N = (v) => Number(v || 0).toLocaleString('en-US');
       const set = function (id, html) { const el = document.getElementById(id); if (el) el.innerHTML = html; };
@@ -491,7 +512,7 @@
     $$('[data-pg]').forEach((b) => (b.onclick = () => { PS.group = b.dataset.pg; S.pass(root); }));
     $$('[data-psel]').forEach((b) => (b.onclick = () => { PS.key = b.dataset.psel; PS.msg = ''; S.pass(root); const el = $('#pfM'); if (el) el.focus(); }));
     $$('[data-pdel]').forEach((b) => (b.onclick = async () => {
-      if (!confirm('أحذف التسجيل ده؟')) return;
+      if (!confirm('أحذف التسجيل ده؟ حالة الفرد هتفضل «مجتاز» — الحذف بيشيل السطر من سجل الاجتياز بس، مش بيلغي الاجتياز.')) return;
       const d = await pPost({ op: 'del', id: Number(b.dataset.pdel) });
       PS.msg = d && d.ok ? 'اتحذف' : (d && d.error) || 'مش اتحذف'; PS.msgKind = d && d.ok ? 'ok' : 'err';
       await passLoad(); S.pass(root);
@@ -510,7 +531,7 @@
       PS.busy = true; S.pass(root);
       const d = await pPost({ op: 'add', key: PS.key, stage: PS.stage, date: PS.date, reason: PS.reason });
       PS.busy = false;
-      if (d && d.ok) { PS.msg = 'اتسجّل'; PS.msgKind = 'ok'; PS.stage = ''; PS.reason = ''; await passLoad(); }
+      if (d && d.ok) { PS.msg = 'اتسجّل'; PS.msgKind = 'ok'; PS.stage = ''; PS.reason = ''; await passLoad(); const mm = (R.byKey || {})[PS.key]; if (mm) mm.ps = 'مجتاز'; }
       else { PS.msg = (d && (d.error || d.message)) || 'مش اتسجّل'; PS.msgKind = 'err'; }
       S.pass(root);
     };
@@ -624,7 +645,7 @@
         <div class="card tight" style="padding:8px 12px"><div class="row between"><span class="hint">صلاحيتك في المخزن: ${lv === 'free' ? 'تعديل مباشر' : lv === 'request' ? 'تعديل بموافقة' : 'قراءة بس'}</span><span class="chip ${lv === 'free' ? 'free' : lv === 'request' ? 'request' : 'read'}">${lv === 'free' ? 'تعديل' : lv === 'request' ? 'طلب' : 'قراءة'}</span></div></div>
         ${C('الأصناف', ST.items.map((it) => `<div class="v3"><div class="mhead"><b>${esc2(it.name)}</b><span class="chip ${it.type === 'بيرجع' ? 'read' : 'none'}">${esc2(it.type)}</span><span class="chip paid">${n(it.qty)}</span></div><div class="row" style="gap:6px;margin-top:6px"><button class="btn ghost sm" data-out="${it.id}">سحب</button>${lv === 'free' ? `<button class="btn ghost sm" data-edit="${it.id}">تعديل</button><button class="btn ghost sm" data-del="${it.id}">حذف</button>` : ''}</div></div>`).join(''), n(ST.items.length) + ' صنف')}
         ${C('تقرير العهد المفتوحة — مين سحب إيه ولامتى', out.map((m) => `<div class="v3"><div class="mhead"><b>${esc2(m.name)} × ${n(m.qty)}</b><span class="chip ${m.overdue ? 'part' : 'request'}">${m.overdue ? 'متأخرة' : 'عهدة'}</span>${m.daysOut ? `<span class="chip none">${n(m.daysOut)} يوم</span>` : ''}</div><div class="mrow-s">${esc2(m.who)} · ${esc2(m.activity)} · ${esc2(when(m.ts))}${m.note ? ' · ' + esc2(m.note) : ''}</div><div class="row" style="gap:6px;margin-top:6px"><button class="btn ghost sm" data-ret="${m.id}">اترجّع</button>${lv === 'free' ? `<button class="btn ghost sm" data-mvdel="${m.id}">شيل الحركة</button>` : ''}</div></div>`).join('') || '<div class="empty">مفيش عهد مفتوحة</div>', n(out.length) + ' مفتوحة')}
-        ${C('مرتجعات مستنية موافقة', pend.map((m) => `<div class="v3"><div class="mhead"><b>${esc2(m.name)} × ${n(m.qty)}</b><span class="chip part">مستني موافقة</span></div><div class="mrow-s">${esc2(m.who)} · رجع ${esc2(when(m.retTs))}${m.retNote ? ' · ' + esc2(m.retNote) : ''}</div><div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" data-ok="${m.id}">رجع سليم</button><button class="btn ghost sm" data-rej="${m.id}">ناقص — يفضل عهدة</button></div></div>`).join('') || '<div class="empty">مفيش مرتجعات مستنية</div>', n(pend.length) + ' مستنية')}
+        ${C('مرتجعات مستنية موافقة', pend.map((m) => `<div class="v3"><div class="mhead"><b>${esc2(m.name)} × ${n(m.qty)}</b><span class="chip part">مستني موافقة</span></div><div class="mrow-s">${esc2(m.who)} · رجع ${esc2(when(m.returnTs || m.retTs))}${m.retNote ? ' · ' + esc2(m.retNote) : ''}</div><div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" data-ok="${m.id}">رجع سليم</button><button class="btn ghost sm" data-rej="${m.id}">ناقص — يفضل عهدة</button></div></div>`).join('') || '<div class="empty">مفيش مرتجعات مستنية</div>', n(pend.length) + ' مستنية')}
         <div class="card"><button class="btn wide" id="stAdd">${lv === 'free' ? '+ صنف جديد' : 'اطلب إضافة صنف'}</button><div class="hint" style="margin-top:8px">الصنف مش بيرجع للعدد غير لما ترجع وتتوافق عليها سليمة. لحد ساعتها بيفضل عهدة على اللي سحبه.</div></div>`;
 
       const dSave = $('#stDaysSave'); if (dSave) dSave.onclick = async () => {
@@ -778,16 +799,23 @@
   }
   function applyYear() {
     R.rows.forEach((m) => { if (m._st === undefined) { m._st = m.st; m._s = m.s; m._ps = m.ps; } m.st = m._st; m.s = m._s; m.ps = m._ps; });
-    (R.yearMoves || []).forEach((mv) => (mv.keys || []).forEach((k) => {
-      const m = R.byKey[k]; if (!m) return;
-      if (mv.op === 'stage') m.st = mv.to;
-      if (mv.op === 'sector') m.s = mv.to;
-      if (mv.op === 'pass') m.ps = 'مجتاز';
-      if (mv.op === 'handkerchief') m.ps = 'استلم المنديل';
-    }));
+    // مفيش إعادة تشغيل للسجل هنا: المستند هو المصدر الوحيد، والشاشة بتقرا القيم المحفوظة.
     const ip = window.IMPORT_PATCHES || {};
     R.rows.forEach((m) => { const pt = ip[m.k]; if (pt) Object.keys(pt).forEach((f) => { m[f] = pt[f]; }); });
     rebuildSectors();
+  }
+  async function reloadRows() {
+    try {
+      const d = await fetch('/api/data', { cache: 'no-store' }).then((r) => r.json());
+      const rows = d.rows || [];
+      const ip = window.IMPORT_PATCHES || {};
+      rows.forEach((m) => { const pt = ip[m.k]; if (pt) Object.keys(pt).forEach((f) => { m[f] = pt[f]; }); });
+      R.rows = rows; R.byKey = {};
+      R.rows.forEach((m) => { R.byKey[m.k] = m; });
+      rebuildSectors();
+      if (typeof window.refreshTotals === 'function') window.refreshTotals();
+      return true;
+    } catch (e) { return false; }
   }
   async function loadYear() {
     try { const d = await api('/api/year'); R.yearMoves = d.moves || []; } catch (e) { R.yearMoves = R.yearMoves || []; }
@@ -803,6 +831,7 @@
   const YR = { op: 'stage', sector: '', stage: '', to: '', sel: {} };
 
   S.year = function (root) {
+    window.__yearOp = YR.op;
     const stages = [...new Set(R.rows.map((m) => (m.st || '').trim()).filter(Boolean))];
     const secs = (R.sectors || []).map((s) => s.sector);
     const op = OPS.find((o) => o.id === YR.op);
@@ -810,7 +839,15 @@
     const selKeys = Object.keys(YR.sel).filter((k) => YR.sel[k]);
     const targets = YR.op === 'stage' ? stages : YR.op === 'sector' ? secs : [];
     const canRun = (YR.op === 'pass' || YR.op === 'handkerchief' || (YR.to && targets.indexOf(YR.to) >= 0));
-    const preview = scope.slice(0, 30).map((m) => `<label class="v3" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" data-ck="${esc2(m.k)}" ${YR.sel[m.k] ? 'checked' : ''} style="width:18px;height:18px"><span style="flex:1"><b>${esc2(m.name)}</b><span class="hint" style="display:block">${esc2(m.st || '')} · ${esc2(m.s)}</span></span><span class="chip read">${esc2(m.ps || 'لسه')}</span></div>`).join('');
+    // خطوة ٧٦: المعاينة بتقول لكل فرد إيه اللي هيتغير — من إيه لإيه — مش بس هو مين
+    const toTxt = canRun ? (YR.op === 'pass' ? 'مجتاز' : YR.op === 'handkerchief' ? 'استلم المنديل' : YR.to) : 'اختار الهدف الأول';
+    const fieldLbl = YR.op === 'stage' ? 'المرحلة' : YR.op === 'sector' ? 'القطاع' : 'الحالة';
+    const fromOf = (m) => YR.op === 'stage' ? (m.st || '—') : YR.op === 'sector' ? (m.s || '—') : (m.ps || 'لسه');
+    const preview = scope.slice(0, 30).map((m) => {
+      const from = String(fromOf(m));
+      const same = canRun && from === String(toTxt);
+      return `<label class="v3 pvrow" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" data-ck="${esc2(m.k)}" ${YR.sel[m.k] ? 'checked' : ''} style="width:18px;height:18px;flex:0 0 auto"><span class="pvtxt" style="flex:1;min-width:0"><b>${esc2(m.name)}</b><span class="hint" style="display:block">${esc2(fieldLbl)}: ${esc2(from)} → ${same ? 'واصل خلاص' : esc2(toTxt)}</span><span class="hint" style="display:block">${esc2(m.st || '')} · ${esc2(m.s)}</span></span><span class="chip ${same ? 'read' : 'part'}" style="flex:0 0 auto">${same ? 'مش هيتغير' : 'هيتغير'}</span></label>`;
+    }).join('');
     root.innerHTML = `
       <div class="chips" style="margin-bottom:10px">${OPS.map((o) => `<button class="chip ${YR.op === o.id ? 'on' : ''}" data-op="${o.id}">${esc2(o.name)}</button>`).join('')}</div>
       <div class="card tight" style="padding:10px">
@@ -833,8 +870,10 @@
       if (!canRun) { toast('اختار الهدف الأول', 'bad'); return; }
       const r = await api('/api/year', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: YR.op, keys, to: YR.to || '—', by: (typeof viewerName === 'function' ? viewerName() : 'أدمن') }) }).catch(() => null);
       if (!r || !r.ok) { toast((r && r.error) || 'مش قادر أنفّذ', 'bad'); return; }
-      R.yearMoves = r.moves; applyYear(); YR.sel = {};
-      toast('اتنفذ على ' + n(keys.length) + ' فرد', 'ok');
+      R.yearMoves = r.moves; YR.sel = {};
+      await reloadRows();
+      if (r.count > 0) toast('اتنفذ على ' + n(r.count) + ' فرد', 'ok');
+      else toast((r && r.message) || 'مفيش حد اتغير', 'bad');
       S.year(root);
     };
     $('#yRun').onclick = () => { const k = Object.keys(YR.sel).filter((x) => YR.sel[x]); run(k.length ? k : scope.map((m) => m.k)); };
@@ -1223,16 +1262,14 @@
       if (!leftRows.length) {
         html = '<div class="hint">\u0644\u0627 \u064a\u0648\u062c\u062f \u0645\u0628\u0627\u0644\u063a \u0645\u0637\u0644\u0648\u0628\u0629</div>';
       } else {
-        html = row('\u0627\u0644\u0625\u062c\u0645\u0627\u0644\u064a \u0627\u0644\u0645\u0637\u0644\u0648\u0628', n(mm.req_left) + ' \u062c\u0646\u064a\u0647') +
-          (Number(mm.req_sub_left || 0) > 0 ? row('\u0627\u0634\u062a\u0631\u0627\u0643 \u0633\u0646\u0648\u064a ' + esc2(mm.req_year || ''), n(mm.req_sub_left) + ' \u062c\u0646\u064a\u0647') : '') +
-          (Number(mm.req_act_left || 0) > 0 ? row('\u0623\u0646\u0634\u0637\u0629', n(mm.req_act_left) + ' \u062c\u0646\u064a\u0647') : '') +
-          
-          leftRows.map(function (x, i) {
-            return row(n(i + 1) + '. ' + n(x.left) + ' \u062c\u0646\u064a\u0647', esc2(x.label || ''));
-          }).join('');
+        html = row('الإجمالي المطلوب', n(mm.req_left) + ' جنيه') +
+          (leftRows.length > 1 ? leftRows.map(function (x) {
+            return row(esc2(x.label || ''), n(x.left) + ' جنيه');
+          }).join('') : '');
       }
-      if (!mm.req_has_act) html += '<div class="hint" style="margin-top:8px">\u0645\u0634 \u0645\u0633\u062c\u0644 \u0641\u064a \u0645\u0639\u0633\u0643\u0631</div>';
-      if (leftRows.length && Number(mm.req_sheet || 0) > 0) html += '<div class="hint" style="margin-top:6px">\u0645\u0631\u062c\u0639 \u0646\u0633\u062e\u0629 \u0627\u0644\u0634\u064a\u062a: ' + n(mm.req_sheet) + ' \u062c\u0646\u064a\u0647 (\u0644\u0644\u0642\u0631\u0627\u0621\u0629 \u0628\u0633)</div>';
+      if (!mm.req_has_act) html += '<div class="hint" style="margin-top:8px">مش مسجل في معسكر</div>';
+      const sheetRef = Number(mm.req_sheet || 0);
+      if (leftRows.length && sheetRef > 0 && Math.abs(sheetRef - Number(mm.req_left || 0)) >= 0.5) html += '<div class="hint" style="margin-top:10px;border-top:1px solid #e6e9f2;padding-top:8px">قيمة الشيت الأصلية: ' + n(sheetRef) + ' جنيه — مش مطلوب، للقراءة بس</div>';
       box.innerHTML = html;
     }).catch(function () {});
 
@@ -1266,6 +1303,9 @@
     const act = ((a && a.acts) || []).find((x) => x.id === 'camp2027');
     ST.regs = act ? (act.regs || []) : [];
     ST.closed = act ? !!act.closed : false;
+    // تفصيل المطلوب بالسعر: كل مسجل بسعره، والإجمالي مجموع (سعر × عدد اللي على السعر ده)
+    const t = await api('/api/camptiers?id=camp2027').catch(() => null);
+    ST.tiers = (t && Array.isArray(t.tiers)) ? t : null;
     ST.ready = true;
   }
   const regRows = () => ST.regs.map((k) => R.byKey[k]).filter(Boolean);
@@ -1273,8 +1313,31 @@
   const collected = () => regRows().reduce((a, m) => a + Number(m.paidNow || 0), 0);
   // مصدر واحد لعدد المسجلين: تسجيلات المعسكر في مخزن الأنشطة (acts) — نفس اللي شاشة المالية بتقراه.
   const regCount = () => (Array.isArray(ST.regs) ? ST.regs.length : 0);
-  const expected = () => regCount() * Number(ST.camp.price || 0);
+  const expected = () => (ST.tiers && Number.isFinite(Number(ST.tiers.total))) ? Number(ST.tiers.total) : regCount() * Number(ST.camp.price || 0);
+  const tierRows = () => (ST.tiers && Array.isArray(ST.tiers.tiers)) ? ST.tiers.tiers : [];
+  const tierAmt = (k) => { const it = (ST.tiers && Array.isArray(ST.tiers.items) ? ST.tiers.items : []).find((x) => x.k === k); return it ? { amount: Number(it.amount || 0), set: !!it.set } : null; };
   const spent = () => (ST.camp.expenses || []).reduce((a, e) => a + Number(e.amount || 0), 0);
+
+  // سعر الفرد في المعسكر: بيتحدد لكل فرد لوحده، والإجمالي بيتجمع (سعر × عدده).
+  // مفيش قاعدة توزيع بتتطبق هنا — اللي بيدخل الرقم هو اللي بيحدد الفرد على أي سعر.
+  function askCampPrice(key, root) {
+    const m = R.byKey[key] || {};
+    const it = tierAmt(key);
+    const cur = it ? it.amount : Number(ST.camp.price || 0);
+    modal('سعر الفرد في المعسكر', esc2(m.name || ''),
+      '<div class="hint" style="margin-bottom:8px">السعر اللي الفرد ده بيتحسب بيه في مطلوب المعسكر. الإجمالي بيتجمع سعر × عدد اللي على نفس السعر.</div>' +
+      '<input class="in" id="prIn" type="number" inputmode="numeric" value="' + cur + '">' +
+      (it && it.set ? '' : '<div class="hint" style="margin-top:8px">حالياً بياخد السعر الافتراضي ' + n(ST.camp.price) + ' جنيه</div>'), [
+      { label: 'حفظ', cls: 'btn', onClick: () => {
+          const v = Number((document.getElementById('prIn') || {}).value || 0);
+          post('/api/act', { op: 'setprice', id: 'camp2027', key, price: v }).then((r) => {
+            if (r && r.ok) { toast('سعر ' + (m.name || '') + ' بقى ' + n(v) + ' جنيه', 'ok'); S.events(root); }
+            else toast((r && r.error) || 'مش قادر', 'bad');
+          });
+        } },
+      { label: 'إلغاء', cls: 'btn ghost' },
+    ]);
+  }
 
   S.events = function (root) {
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل المعسكر…</div></div>';
@@ -1286,11 +1349,15 @@
         const regN = regCount(), noRow = Math.max(regN - rg.length, 0);
         return C('الحجز', row('محجوز', n(regN) + ' فرد') + row('دفعوا', n(pd.length)) + row('لسه', n(regN - pd.length)) +
           (noRow ? '<div class="hint">' + n(noRow) + ' تسجيل مالوش صف فرد في القايمة — بيتحسب في العدد والمتوقع، ومش بيتحسب في الوجبات والأتوبيسات</div>' : '') +
-          row('سعر الفرد', n(ST.camp.price) + ' جنيه') +
-          row('المتوقع', n(expected()) + ' جنيه') + row('المحصّل', n(collected()) + ' جنيه') +
+          (tierRows().length > 1
+            ? row('المطلوب', n(expected()) + ' جنيه') + tierRows().map((t) => row('سعر ' + n(t.amount) + ' × ' + n(t.count) + ' فرد', n(t.amount * t.count) + ' جنيه')).join('')
+            : row('سعر الفرد', n(ST.camp.price) + ' جنيه') + row('المطلوب', n(expected()) + ' جنيه')) +
+          row('المحصّل', n(collected()) + ' جنيه') +
+          (ST.tiers && ST.tiers.no_price ? '<div class="hint">' + n(ST.tiers.no_price) + ' مسجل من غير سعر محدد له — بيتحسب بسعر المعسكر الافتراضي ' + n(ST.camp.price) + ' جنيه. حدد سعره من تاب الأفراد</div>' : '') +
           `<div class="bar" style="margin-top:10px"><i style="width:${expected() ? Math.round(collected() / expected() * 100) : 0}%;background:#16237C"></i></div>
            <div class="hint" style="margin-top:6px">${expected() ? Math.round(collected() / expected() * 100) : 0}٪ من المتوقع</div>
-           <div class="row" style="gap:8px;margin-top:10px"><input class="in" id="cPrice" type="number" value="${Number(ST.camp.price || 0)}" style="flex:1"><button class="btn sm" id="cPriceGo">حفظ سعر الفرد</button></div>
+           <div class="hint" style="margin-top:10px">سعر التسجيل الافتراضي — بيتحط لأي فرد جديد يتسجل، ومش بيغير سعر حد متسجل</div>
+           <div class="row" style="gap:8px;margin-top:6px"><input class="in" id="cPrice" type="number" value="${Number(ST.camp.price || 0)}" style="flex:1"><button class="btn sm" id="cPriceGo">حفظ السعر الافتراضي</button></div>
            ${ST.closed ? '<div class="notice bad" style="margin-top:10px">المعسكر مقفول — التسجيل والفلوس واقفين</div>' : ''}`, 'بيتحسب من التسجيل الحقيقي');
       };
       b.people = () => {
@@ -1299,7 +1366,10 @@
         const list = ST.sec ? all.filter((m) => m.s === ST.sec) : all;
         return C('الأفراد المسجلين',
           `<div class="chips" style="margin-bottom:8px"><button class="chip ${ST.sec ? '' : 'on'}" data-cs="">الكل ${n(all.length)}</button>${secs.map((s) => `<button class="chip ${ST.sec === s ? 'on' : ''}" data-cs="${esc2(s)}">${esc2(s)} ${n(all.filter((m) => m.s === s).length)}</button>`).join('')}</div>` +
-          (list.length ? list.slice(0, 80).map((m) => `<button class="v3" data-cp="${esc2(m.k)}" style="width:100%;text-align:start"><div class="mhead"><b>${esc2(m.name)}</b><span class="chip ${Number(m.paidNow || 0) > 0 ? 'paid' : 'due'}">${Number(m.paidNow || 0) > 0 ? n(m.paidNow) : 'لسه'}</span></div><div class="mrow-s">${esc2(m.s)} · ${esc2(m.st || '')}</div></button>`).join('') : '<div class="empty">مفيش حد مسجل لسه — سجّل من ملف الفرد</div>'),
+          (list.length ? list.slice(0, 80).map((m) => {
+            const am = tierAmt(m.k);
+            return `<div class="row between" style="gap:6px;align-items:stretch"><button class="v3" data-cp="${esc2(m.k)}" style="flex:1;text-align:start"><div class="mhead"><b>${esc2(m.name)}</b><span class="chip ${Number(m.paidNow || 0) > 0 ? 'paid' : 'due'}">${Number(m.paidNow || 0) > 0 ? n(m.paidNow) : 'لسه'}</span></div><div class="mrow-s">${esc2(m.s)} · ${esc2(m.st || '')} · سعره ${am ? n(am.amount) + ' جنيه' : '—'}</div></button><button class="btn ghost sm" data-pr="${esc2(m.k)}">السعر</button></div>`;
+          }).join('') : '<div class="empty">مفيش حد مسجل لسه — سجّل من ملف الفرد</div>'),
           n(list.length) + ' فرد');
       };
       b.meals = () => {
@@ -1346,6 +1416,7 @@
       document.querySelectorAll('[data-ev]').forEach((x) => (x.onclick = () => { ST.tab = x.dataset.ev; S.events(root); }));
       document.querySelectorAll('[data-cs]').forEach((x) => (x.onclick = () => { ST.sec = x.dataset.cs; S.events(root); }));
       document.querySelectorAll('[data-cp]').forEach((x) => (x.onclick = () => window.openMember && window.openMember(x.dataset.cp)));
+      document.querySelectorAll('[data-pr]').forEach((x) => (x.onclick = () => askCampPrice(x.dataset.pr, root)));
       const pg = document.getElementById('cPriceGo');
       if (pg) pg.onclick = async () => { const v = Number(document.getElementById('cPrice').value || 0); const r = await post('/api/camp', { op: 'set', patch: { price: v } }); if (r.ok) { ST.camp = r.camp; toast('اتحفظ سعر الفرد ' + n(v), 'ok'); S.events(root); } else toast('مش قادر', 'bad'); };
       document.querySelectorAll('[data-del]').forEach((x) => (x.onclick = async () => {
@@ -1433,6 +1504,13 @@
   };
 
   // ===== الإيصال =====
+  // اسم الفرد على الإيصال مربوط بملفه: الاسم زرار ظاهر إنه بيتدوس، وبيفتح كارت الفرد.
+  // لو الدفعة مش مربوطة بفرد (مفيش مفتاح) الاسم بيفضل نص عادي، مش زرار مش شغال.
+  function nmCell(p) {
+    const k = String((p && (p.key || p.memberKey)) || '');
+    if (!k || typeof window.openMember !== 'function') return '<b>' + esc2((p && p.name) || '') + '</b>';
+    return '<button type="button" class="nm-link" data-nmk="' + esc2(k) + '">' + esc2(p.name || '') + '<span class="nm-go">الملف ›</span></button>';
+  }
   window.openReceipt = function (p) {
     if (!p) return;
     const body = `<div class="paper" style="background:#fff;padding:6px">
@@ -1447,7 +1525,7 @@
         ${p.bookName || p.book ? `<tr><td style="padding:6px 0;color:#667">الخزنة</td><td style="text-align:end"><b>${esc2(p.bookName || p.book)}</b></td></tr>` : ''}
         <tr><td style="padding:6px 0;color:#667">النشاط</td><td style="text-align:end"><b>${esc2(p.activity || 'معسكر ٢٠٢٧')}</b></td></tr>
       </table></div>`;
-    modal('إيصال ' + (p.receipt || ''), p.name || '', body, [
+    const mk = modal('إيصال ' + (p.receipt || ''), nmCell(p), body, [
       { label: 'اطبع الإيصال', cls: 'btn', onClick: () => {
           window.printDoc('إيصال استلام', 'جمعية أڤا شنودة الكشفية', `<table><tr><th>رقم الإيصال</th><td dir="ltr">${esc2(p.receipt || '')}</td></tr>
             <tr><th>الاسم</th><td>${esc2(p.name || '')}</td></tr><tr><th>المبلغ</th><td>${n(p.amount)} جنيه</td></tr>
@@ -1458,6 +1536,11 @@
         } },
       { label: 'إغلاق', cls: 'btn ghost' },
     ]);
+    if (mk) mk.querySelectorAll('[data-nmk]').forEach((b) => (b.onclick = () => {
+      const k = b.getAttribute('data-nmk');
+      if (typeof closeModal === 'function') closeModal();
+      if (typeof window.openMember === 'function') window.openMember(k);
+    }));
   };
 
   // ===== دفعة في ثواني =====
@@ -1512,6 +1595,10 @@
         document.querySelectorAll('[data-amt]').forEach((x) => x.classList.remove('on')); b.classList.add('on');
       }));
     };
+    // لو جاي بمفتاح فرد معروف (زي «تسجيل دفع» من مالية الفعاليات) نفتح الدفعة على الفرد نفسه
+    // بدل ما نرجع لخطوة البحث. لو المفتاح مش موجود في القايمة نكمل على البحث زي الأول.
+    const preM = preKey ? ((R.byKey || {})[preKey] || ((window.REAL || {}).byKey || {})[preKey] || null) : null;
+    if (preM) { pick(preM); return; }
     modal('دفعة سريعة', 'دوّر بالاسم أو التليفون واختار',
       `<input class="in" id="psQ" placeholder="اسم أو تليفون…" autocomplete="off"><div id="psList" style="margin-top:8px"></div>`,
       [{ label: 'إغلاق', cls: 'btn ghost' }]);
@@ -1573,6 +1660,7 @@
     if (!card) return;
     card.insertAdjacentHTML('afterend', `<button class="btn wide" id="repPrint" style="margin-bottom:10px">اطبع الكشف ده</button>`);
     document.getElementById('repPrint').onclick = () => {
+      if (!exportOk()) return;
       const rows = [...root.querySelectorAll('.row.between')].map((r) => r.innerText.split('\n').filter(Boolean));
       const html = `<table><tr><th>البند</th><th>العدد</th></tr>${rows.map((r) => `<tr><td>${esc2(r[0] || '')}</td><td>${esc2(r[1] || '')}</td></tr>`).join('')}</table>`;
       window.printDoc('تقرير — أعداد بس', 'مفيش أسماء ولا تليفونات في الكشف', html);
@@ -1734,12 +1822,21 @@
   };
   S.events = function (root) {
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>';
-    api('/api/events').then(function (d) {
+    api('/api/events').then(async function (d) {
       EV.list = d.events || [];
       if (!EV.cur && EV.list.length) EV.cur = EV.list[0].id;
       const ev = cur();
       if (!ev) { root.innerHTML = '<div class="card"><div class="empty">مفيش فعاليات — ضيف واحدة</div></div>'; return; }
+      // تفصيل المطلوب بالسعر: كل مسجل بسعره، والإجمالي مجموع (سعر × عدد اللي على السعر ده)
+      const tEv = await api('/api/camptiers?id=' + encodeURIComponent(ev.id)).catch(() => null);
+      EV.tiers = (tEv && Array.isArray(tEv.tiers)) ? tEv : null;
+      const evTierRows = () => (EV.tiers && Array.isArray(EV.tiers.tiers)) ? EV.tiers.tiers : [];
+      const evExpected = () => (EV.tiers && Number.isFinite(Number(EV.tiers.total))) ? Number(EV.tiers.total) : (ev.regs || []).length * Number(ev.price || 0);
+      const evCases = () => (EV.tiers && Array.isArray(EV.tiers.cases)) ? EV.tiers.cases : [];
+      const evHasCases = () => !!(EV.tiers && EV.tiers.has_cases);
       const tabs = [['book', 'الحجز'], ['people', 'الأفراد'], ['meals', 'الوجبات'], ['bus', 'الأتوبيسات'], ['rooms', 'الأوض'], ['cash', 'المالية'], ['sched', 'الجدول'], ['duty', 'المناوبات'], ['comp', 'المسابقات'], ['occ', 'المناسبات']];
+      // الحالات تاب للمعسكر بس — هو اللي بيعرّف حالاته وأسعارها
+      if (ev.kind === 'معسكر') tabs.splice(1, 0, ['cases', 'الحالات']);
       (ev.tabs || []).forEach((t2) => { if (t2 && t2.id && t2.name) tabs.push(['ct_' + t2.id, String(t2.name)]); });
       const b = {};
       const rg = regRows(ev);
@@ -1747,16 +1844,32 @@
       const regN = (ev.regs || []).length;
       b.book = () => C('الحجز', row('محجوز', n(regN) + ' فرد') + row('دفعوا', n(rg.filter((m) => Number(m.paidNow || 0) > 0).length)) +
         (regN > rg.length ? '<div class="hint">' + n(regN - rg.length) + ' تسجيل مالوش صف فرد في القايمة — بيتحسب في العدد والمتوقع، ومش بيتحسب في الوجبات والأتوبيسات</div>' : '') +
-        row('سعر الفرد', n(ev.price) + ' جنيه') + row('المتوقع', n(regN * Number(ev.price || 0)) + ' جنيه') + row('المحصّل', n(collected(ev)) + ' جنيه') +
+        (evHasCases()
+          ? row('المطلوب', n(evExpected()) + ' جنيه') + evCases().map((c) => row(esc2(c.name) + ' <span class="hint">· سعر ' + n(c.price) + ' × ' + n(c.count) + ' فرد</span>', n(c.sum) + ' جنيه')).join('')
+          : (evTierRows().length > 1
+            ? row('المطلوب', n(evExpected()) + ' جنيه') + evTierRows().map((t) => row('سعر ' + n(t.amount) + ' × ' + n(t.count) + ' فرد', n(t.amount * t.count) + ' جنيه')).join('')
+            : row('سعر الفرد', n(ev.price) + ' جنيه') + row('المطلوب', n(evExpected()) + ' جنيه'))) +
+        row('المحصّل', n(collected(ev)) + ' جنيه') +
+        (evHasCases() && EV.tiers && EV.tiers.no_case ? '<div class="hint">' + n(EV.tiers.no_case) + ' مسجل من غير حالة — مش داخل في المطلوب. حدد حالته من تاب «الأفراد».</div>' : '') +
+        (!evHasCases() && EV.tiers && EV.tiers.no_price ? '<div class="hint">' + n(EV.tiers.no_price) + ' مسجل من غير سعر محدد له — بيتحسب بسعر المعسكر الافتراضي</div>' : '') +
         row('نسبة الاكتمال', n(donePct(ev, rg)) + '%') +
         row('الناقص', doneMissing(ev, rg).join(' · ') || 'مفيش — كله تمام') +
-        '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="evPrice" type="number" value="' + Number(ev.price || 0) + '" style="flex:1"><button class="btn sm" id="evPriceGo">حفظ السعر</button></div>', ev.closed ? 'مقفول' : 'مفتوح');
+        (evHasCases()
+          ? '<div class="hint" style="margin-top:10px">الأسعار بتتحدد في تاب «الحالات» — كل حالة ليها سعر، والفرد بياخد سعر حالته. مفيش سعر بيتكتب لفرد لوحده.</div>'
+          : '<div class="hint" style="margin-top:10px">سعر التسجيل الافتراضي — بيتحط لأي فرد جديد يتسجل، ومش بيغير سعر حد متسجل</div><div class="row" style="gap:8px;margin-top:6px"><input class="in" id="evPrice" type="number" value="' + Number(ev.price || 0) + '" style="flex:1"><button class="btn sm" id="evPriceGo">حفظ السعر الافتراضي</button></div>'), ev.closed ? 'مقفول' : 'مفتوح');
       b.people = () => {
         const secs = []; rg.forEach((m) => { if (secs.indexOf(m.s) < 0) secs.push(m.s); });
         const list = EV.sec ? rg.filter((m) => m.s === EV.sec) : rg;
         return C('الأفراد المسجلين', '<div class="chips" style="margin-bottom:8px"><button class="chip ' + (EV.sec ? '' : 'on') + '" data-cs="">الكل ' + n(rg.length) + '</button>' + secs.map((s) => '<button class="chip ' + (EV.sec === s ? 'on' : '') + '" data-cs="' + esc2(s) + '">' + esc2(s) + '</button>').join('') + '</div>' +
-          (list.slice(0, 60).map((m) => '<button class="v3" data-cp="' + esc2(m.k) + '" style="width:100%;text-align:start"><div class="mhead"><b>' + esc2(m.name) + '</b><span class="chip ' + (Number(m.paidNow || 0) > 0 ? 'paid' : 'due') + '">' + (Number(m.paidNow || 0) > 0 ? n(m.paidNow) : 'لسه') + '</span></div><div class="mrow-s">' + esc2(m.s) + ' · ' + esc2(m.st || '') + '</div></button>').join('') || '<div class="empty">مفيش حد مسجل — سجّل من ملف الفرد</div>'), n(list.length));
+          (list.slice(0, 60).map((m) => {
+            const itP = ((EV.tiers && EV.tiers.items) || []).find((x) => x.k === m.k) || null;
+            const caseTxt = (itP && itP.caseName) ? esc2(itP.caseName) + ' · ' + n(itP.amount) + ' جنيه' : ((itP && itP.amount != null) ? 'سعره ' + n(itP.amount) + ' جنيه' : 'بدون حالة');
+            return '<button class="v3" data-cp="' + esc2(m.k) + '" style="width:100%;text-align:start"><div class="mhead"><b>' + esc2(m.name) + '</b><span class="chip ' + (Number(m.paidNow || 0) > 0 ? 'paid' : 'due') + '">' + (Number(m.paidNow || 0) > 0 ? n(m.paidNow) : 'لسه') + '</span></div><div class="mrow-s">' + esc2(m.s) + ' · ' + esc2(m.st || '') + ' · ' + caseTxt + '</div></button>';
+          }).join('') || '<div class="empty">مفيش حد مسجل — سجّل من ملف الفرد</div>'), n(list.length));
       };
+      b.cases = () => C('حالات المعسكر وأسعارها', (evCases().map((c) => '<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6;gap:6px;align-items:flex-start"><span><b>' + esc2(c.name) + '</b><div class="mrow-s">سعر ' + n(c.price) + ' جنيه · ' + n(c.count) + ' فرد · ' + n(c.sum) + ' جنيه</div></span><span class="row" style="gap:6px"><button class="btn ghost sm" data-cedit="' + esc2(c.id) + '">تعديل</button><button class="btn ghost sm" data-cdel="' + esc2(c.id) + '">حذف</button></span></div>').join('') || '<div class="hint">مفيش حالات لسه — ضيف أول حالة وسعرها</div>') +
+        '<div class="hint" style="margin-top:10px">الحالة هي اللي بتحدد سعر الفرد: اللي عليها بياخد سعرها. تغيير السعر بيمشي على كل اللي على الحالة، وكل تغيير بيتسجل في السجل.</div>' +
+        '<div class="row" style="gap:8px;margin-top:8px"><input class="in" id="csName" placeholder="اسم الحالة (مثال: شبل مقيم)" style="flex:2"><input class="in" id="csPrice" type="number" inputmode="numeric" placeholder="السعر" style="flex:1"><button class="btn sm" id="csAdd">+</button></div>', n(evCases().length) + ' حالة');
       b.meals = () => C('الوجبات', row('عدد الأكل', n(rg.length)) + row('أيام', n(ev.days)) + row('عدد الوجبات', n(rg.length * Number(ev.days || 0))) +
         row('حساسية', n(rg.filter((m) => m.h).length)) + row('خبز', n(rg.length * Number(ev.days || 0)) + ' رغيف') +
         '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="evDays" type="number" value="' + Number(ev.days || 1) + '" style="flex:1"><button class="btn sm" id="evDaysGo">حفظ الأيام</button></div>', 'محسوب');
@@ -1789,7 +1902,7 @@
       };
       root.innerHTML = '<div class="card tight" style="padding:10px"><div class="row between"><b style="font-size:14px">الفعاليات</b><button class="btn ghost sm" id="evNew">+ فعالية</button></div><div class="chips" style="margin-top:8px">' +
         EV.list.map((x) => '<button class="chip ' + (x.id === ev.id ? 'on' : '') + '" data-ec="' + esc2(x.id) + '">' + esc2(x.name) + (x.closed ? ' · مقفول' : '') + '</button>').join('') + '</div></div>' +
-        '<div class="card tight" style="padding:12px;margin-bottom:10px"><div class="row between"><b style="font-size:15px">' + esc2(ev.name) + '</b><span class="chip ' + (ev.closed ? 'none' : 'request') + '">' + esc2(ev.kind) + '</span></div><div class="hint">' + n((ev.regs || []).length) + ' مسجل · محصّل ' + n(collected(ev)) + ' من ' + n((ev.regs || []).length * Number(ev.price || 0)) + ' جنيه</div></div>' +
+        '<div class="card tight" style="padding:12px;margin-bottom:10px"><div class="row between"><b style="font-size:15px">' + esc2(ev.name) + '</b><span class="chip ' + (ev.closed ? 'none' : 'request') + '">' + esc2(ev.kind) + '</span></div><div class="hint">' + n((ev.regs || []).length) + ' مسجل · محصّل ' + n(collected(ev)) + ' من ' + n(evExpected()) + ' جنيه</div></div>' +
         '<div class="tabs wrap">' + tabs.map((t) => '<button class="tab ' + (EV.tab === t[0] ? 'on' : '') + '" data-ev="' + t[0] + '">' + esc2(t[1]) + '</button>').join('') + '<button class="tab" id="evAddTab">+ تبويب</button></div>' +
         '<div id="evBody">' + (b[EV.tab] || b.book)() + '</div>';
       const re = () => S.events(root);
@@ -1797,6 +1910,55 @@
       root.querySelectorAll('[data-ev]').forEach((x) => (x.onclick = () => { EV.tab = x.dataset.ev; re(); }));
       root.querySelectorAll('[data-cs]').forEach((x) => (x.onclick = () => { EV.sec = x.dataset.cs; re(); }));
       root.querySelectorAll('[data-cp]').forEach((x) => (x.onclick = () => window.openMember && window.openMember(x.dataset.cp)));
+      // حالة الفرد: سعره بييجي من حالته، مفيش سعر بيتكتب لفرد لوحده
+      const askCase = (key) => {
+        const mm = (window.REAL && window.REAL.byKey[key]) || {};
+        const it = ((EV.tiers && EV.tiers.items) || []).find((x) => x.k === key) || null;
+        const cs = evCases();
+        if (!cs.length) { toast('مفيش حالات — ضيفها من تاب «الحالات» الأول', 'bad'); return; }
+        const opts = '<option value="">بدون حالة</option>' + cs.map((c) => '<option value="' + esc2(c.id) + '"' + (it && it.caseId === c.id ? ' selected' : '') + '>' + esc2(c.name) + ' — ' + n(c.price) + ' جنيه</option>').join('');
+        modal('حالة الفرد في ' + ev.name, esc2(mm.name || ''),
+          '<div class="hint" style="margin-bottom:8px">سعر الفرد بييجي من حالته. اختار الحالة وهو ياخد سعرها على طول.</div>' +
+          '<select class="in" id="csPick">' + opts + '</select>',
+          [{ label: 'حفظ', cls: 'btn', onClick: () => {
+              const v = (document.getElementById('csPick') || {}).value || '';
+              post('/api/act', { op: 'setcase', id: ev.id, key, caseId: v }).then((r) => {
+                if (r && r.ok) { toast('اتحفظ', 'ok'); re(); }
+                else toast((r && r.error) || 'مش قادر', 'bad');
+              });
+            } },
+           { label: 'إلغاء', cls: 'btn ghost' }]);
+      };
+      const csAddB = root.querySelector('#csAdd');
+      if (csAddB) csAddB.onclick = async () => {
+        const nm = ((root.querySelector('#csName') || {}).value || '').trim();
+        const pr = Number((root.querySelector('#csPrice') || {}).value || 0);
+        if (!nm) { toast('اكتب اسم الحالة', 'bad'); return; }
+        const r = await post('/api/act', { op: 'addcase', id: ev.id, name: nm, price: pr });
+        if (r && r.ok) { toast('اتضافت الحالة', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
+      };
+      root.querySelectorAll('[data-cedit]').forEach((bE) => (bE.onclick = () => {
+        const c = evCases().find((x) => x.id === bE.dataset.cedit);
+        if (!c) return;
+        modal('تعديل الحالة', esc2(c.name),
+          '<input class="in" id="ceName" value="' + esc2(c.name) + '">' +
+          '<input class="in" id="cePrice" type="number" inputmode="numeric" value="' + Number(c.price) + '" style="margin-top:8px">' +
+          '<div class="hint" style="margin-top:8px">تغيير السعر بيمشي على ' + n(c.count) + ' فرد عليها، وكل تغيير بيتسجل في السجل</div>',
+          [{ label: 'حفظ', cls: 'btn', onClick: () => {
+              const nm2 = ((document.getElementById('ceName') || {}).value || '').trim();
+              const pr2 = Number((document.getElementById('cePrice') || {}).value || 0);
+              post('/api/act', { op: 'editcase', id: ev.id, caseId: c.id, name: nm2, price: pr2 }).then((r) => {
+                if (r && r.ok) { toast('اتحفظ', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
+              });
+            } }, { label: 'إلغاء', cls: 'btn ghost' }]);
+      }));
+      root.querySelectorAll('[data-cdel]').forEach((bD) => (bD.onclick = async () => {
+        const c = evCases().find((x) => x.id === bD.dataset.cdel);
+        if (!c) return;
+        if (!window.confirm('أحذف حالة «' + c.name + '»؟')) return;
+        const r = await post('/api/act', { op: 'delcase', id: ev.id, caseId: c.id });
+        if (r && r.ok) { toast('اتحذفت الحالة', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
+      }));
       const nw = root.querySelector('#evNew');
       if (nw) nw.onclick = () => modal('فعالية جديدة', 'معسكر، رحلة، اجتماع، يوم كشفي — كل واحد بتاباته',
         '<input class="in" id="neName" placeholder="اسم الفعالية"><input class="in" id="neKind" placeholder="النوع (معسكر/رحلة/اجتماع)" style="margin-top:8px">',
@@ -1817,6 +1979,58 @@
         const r = await post('/api/events', { op: 'remove', id: ev.id, list: p2[0], index: Number(p2[1]) });
         if (r.ok) { EV.list = r.events; re(); }
       }));
+      // C20 — تسجيل فرد في الفعالية: زرار حقيقي، مش شكلي
+      (function regCard() {
+        const body = root.querySelector('#evBody');
+        if (!body || EV.tab !== 'people') return;
+        const taken = ev.regs || [];
+        const free = (R.rows || []).filter((m) => taken.indexOf(m.k) < 0).slice(0, 300);
+        const box = document.createElement('div');
+        box.id = 'evRegCard';
+        const csReg = evCases();
+        box.innerHTML = '<div class="card tight" style="padding:12px;margin-top:10px"><b style="font-size:14px">تسجيل فرد في ' + esc2(ev.name) + '</b>' +
+          (free.length ? '<div class="row" style="gap:8px;margin-top:8px"><select class="in" id="evRegSel" style="flex:1">' + free.map((m) => '<option value="' + esc2(m.k) + '">' + esc2(m.name) + ' — ' + esc2(m.s) + '</option>').join('') + '</select><button class="btn sm" id="evRegGo">تسجيل</button></div>' +
+            (csReg.length ? '<select class="in" id="evRegCase" style="margin-top:8px">' + csReg.map((c) => '<option value="' + esc2(c.id) + '">' + esc2(c.name) + ' — ' + n(c.price) + ' جنيه</option>').join('') + '</select>' : '')
+            : '<div class="hint" style="margin-top:8px">كل الأفراد المسجلين في الفعالية خلاص.</div>') +
+          '<div class="hint" style="margin-top:6px">' + (csReg.length ? 'السعر بييجي من الحالة اللي بتختارها.' : 'التسجيل بيحط الفرد في قايمة الفعالية وبيحسبه في المتوقع.') + ' مش بيدفع فلوس لوحده.</div></div>';
+        body.appendChild(box);
+        body.querySelectorAll('[data-cp]').forEach(function (rb) {
+          if (!rb.dataset.cp || rb.dataset.uwrap) return;
+          rb.dataset.uwrap = '1';
+          const key = rb.dataset.cp;
+          const host = document.createElement('div');
+          host.style.cssText = 'display:flex;gap:8px;align-items:center;width:100%';
+          rb.parentNode.insertBefore(host, rb);
+          host.appendChild(rb);
+          rb.style.flex = '1';
+          const ub = document.createElement('button');
+          ub.className = 'btn ghost sm';
+          ub.setAttribute('data-unreg', key);
+          ub.textContent = 'شيل';
+          ub.onclick = async (ev2) => {
+            ev2.stopPropagation();
+            const r = await post('/api/events', { op: 'unregister', id: ev.id, key });
+            if (r.ok) { if (r.events) EV.list = r.events; toast('اتشال من الفعالية', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
+          };
+          host.appendChild(ub);
+          // سعر الفرد في التسجيل ده: زرار جنب «شيل»، بيفتح نافذة تعديل السعر
+          const pb = document.createElement('button');
+          pb.className = 'btn ghost sm';
+          pb.setAttribute('data-pc', key);
+          pb.textContent = 'الحالة';
+          pb.onclick = (ev3) => { ev3.stopPropagation(); askCase(key); };
+          host.insertBefore(pb, ub);
+        });
+        const go = box.querySelector('#evRegGo');
+        if (go) go.onclick = async () => {
+          const sel = box.querySelector('#evRegSel');
+          const key = sel ? sel.value : '';
+          if (!key) { toast('اختار فرد', 'bad'); return; }
+          const cid = ((box.querySelector('#evRegCase') || {}).value || '');
+          const r = await post('/api/events', { op: 'register', id: ev.id, key, caseId: cid });
+          if (r.ok) { if (r.events) EV.list = r.events; toast('اتسجل في الفعالية', 'ok'); re(); } else toast((r && r.error) || 'مش قادر', 'bad');
+        };
+      })();
       const addTabBtn = root.querySelector('#evAddTab');
       if (addTabBtn) addTabBtn.onclick = () => modal('تبويب مخصص', 'أي تبويب زيادة تحتاجه للفعالية',
         '<input class="in" id="ntName" placeholder="اسم التبويب">',
@@ -2057,9 +2271,11 @@
       const list = (R.rows || []).filter((m) => !sec || m.s === sec).slice(0, 60);
       const box = document.createElement('div');
       box.id = 'attCard';
-      box.innerHTML = C('تسجيل حضور حقيقي' + (sec ? ' — ' + esc(sec) : ''),
+      const MT = (window.MEET && window.MEET.sector === sec) ? window.MEET : null;
+      box.innerHTML = C('تسجيل حضور حقيقي' + (sec ? ' — ' + esc(sec) : '') + (MT ? ' · ' + esc(MT.name) + ' · ' + esc(MT.date) : ''),
+        (MT ? '<div class="hint" style="font-weight:700;color:#1f7a4d">الحضور هيتسجل على اجتماع «' + esc(MT.name) + '» بتاريخ ' + esc(MT.date) + '</div>' : '<div class="hint">من غير اختيار اجتماع، التسجيل بيروح على «اجتماع ' + esc(sec || 'المجموعة') + '» النهاردة زي الأول.</div>') +
         '<div class="hint">اختار مين حاضر النهاردة (أول ٦٠ في القطاع)</div>' +
-        list.map((m) => '<label class="row between" style="padding:6px 0;border-bottom:1px solid #f1f2f6"><span>' + esc(m.name) + '<span class="hint" style="display:block">' + esc(m.s) + '</span></span><input type="checkbox" data-at="' + esc(m.k) + '"></div>').join('') +
+        list.map((m) => '<label style="display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid #f1f2f6;width:100%;box-sizing:border-box"><input type="checkbox" data-at="' + esc(m.k) + '" style="flex:0 0 auto;width:18px;height:18px;margin:0"><span style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere;text-align:start"><b style="font-size:13px;display:block;line-height:1.35">' + esc(m.name) + '</b><span class="hint" style="display:block">' + esc(m.s) + '</span></span></label>').join('') +
         '<button class="btn wide" id="attSave" style="margin-top:10px">سجّل الحضور</button>' +
         '<div class="hint" style="margin-top:8px">كل تسجيل بيتحفظ باسم اللي سجّله ووقته، وبيظهر في ملف الفرد كـ«آخر حضور».</div>', n(list.length) + ' فرد');
       root.appendChild(box);
@@ -2067,7 +2283,7 @@
       if (sv) sv.onclick = async function () {
         const keys = [].slice.call(document.querySelectorAll('[data-at]')).filter((c) => c.checked).map((c) => c.dataset.at);
         if (!keys.length) { toast('اختار حد الأول', 'bad'); return; }
-        const r = await post('/api/att', { op: 'mark', keys, event: 'اجتماع ' + (sec || 'المجموعة'), who: who() });
+        const r = await post('/api/att', Object.assign({ op: 'mark', keys, who: who() }, MT ? { event: MT.name, date: MT.date } : { event: 'اجتماع ' + (sec || 'المجموعة') }));
         if (r.ok) { toast('اتسجل حضور ' + keys.length, 'ok'); ST.att = (await api('/api/att')).att; S.attendance(root); } else toast('مش قادر', 'bad');
       };
     });
@@ -2445,6 +2661,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       if (!card) return;
       card.insertAdjacentHTML('beforeend', '<button class="btn ghost sm" id="mExp" style="margin-top:8px">نزّل نتيجة الفلاتر CSV</button>');
       document.getElementById('mExp').onclick = function () {
+      if (!exportOk()) return;
         const F = window.MF || {};
         const list = (R.rows || []).filter((m) => {
           if (F.sector && m.s !== F.sector) return false;
@@ -2531,6 +2748,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       S.messages(root);
     }));
     document.getElementById('gexp').onclick = () => {
+      if (!exportOk()) return;
       const list = apply();
       const csv = 'name,sector,stage,message\n' + list.map((m) => [m.name, m.s, m.st, render(m, G.text).replace(/,/g, ' ')].join(',')).join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/plain;charset=utf-8' }));
@@ -2635,7 +2853,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           const one = g.length <= 40 ? '<div class="chips" style="margin-top:6px">' + g.map(function (f) { return '<button class="chip" data-fone="' + f.id + '">فك: ' + esc(f.label) + '</button>'; }).join('') + '</div>' : '';
           return '<div class="v3"><div class="mhead"><b>' + esc(g[0].filter || g[0].label) + '</b><span class="chip request">' + n(g.length) + ' فرد</span></div>' +
             '<div class="mrow-s">' + esc(g[0].who) + ' · ' + esc(when(g[0].ts)) + (g[0].note ? ' · ' + esc(g[0].note) : '') + '</div>' +
-            '<div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" data-funb="' + esc(b) + '">فك الدفعة (رجوع)</button></div>' +
+            '<div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" data-funb="' + esc(b) + '">فك التجميد</button></div>' +
             '<div class="hint" style="margin-top:6px">' + names + '</div>' + one + '</div>';
         }).join('')
       : '<div class="empty">مفيش حد متجمّد</div>';
@@ -2662,28 +2880,29 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         <div class="hint" style="margin-top:8px">الفلاتر بتتجمّع على بعض — كل ما تضيف فلتر العدد بيقل.</div>`, 'الفلتر الأول') +
       '<div class="hero"><div class="hint">المحدد دلوقتي</div><div class="big">' + n(list.length) + ' <span class="cur">فرد</span></div>' +
         '<div class="row between" style="margin-top:8px"><span>' + esc(desc()) + '</span></div></div>' +
-      '<div class="card"><button class="btn wide" id="fzGo" ' + (list.length ? '' : 'disabled') + '>ثبّت المحدد (' + n(list.length) + ')</button>' +
+      '<div class="card"><button class="btn wide" id="fzGo" ' + (list.length ? '' : 'disabled') + '>جمّد المحدد (' + n(list.length) + ')</button>' +
         '<button class="btn ghost wide" id="fzCsv" style="margin-top:8px" ' + (list.length ? '' : 'disabled') + '>نزّل القائمة CSV</button>' +
-        '<div class="hint" style="margin-top:8px">التثبيت بيمسك الشريحة دي بس — باقي البرنامج بيفضل شغال عادي. أي دفعة أو تعديل على واحد متجمّد بيترفض لحد ما تفك التجميد.</div></div>' +
+        '<div class="hint" style="margin-top:8px">التجميد بيمسك الشريحة دي بس — باقي البرنامج بيفضل شغال عادي. أي دفعة أو تعديل على واحد متجمّد بيترفض لحد ما تفك التجميد.</div></div>' +
       C('معاينة', prevHtml, list.length ? n(list.length) + ' فرد' : '') +
       C('المتجمّد دلوقتي', batchHtml, n(fz.length) + ' متجمّد') +
       C('تجميد حاجات مش أفراد', '<div class="chips">' + kinds.map(function (k) { return '<button class="chip" data-fkind="' + k[0] + '">' + k[1] + '</button>'; }).join('') + '</div>' +
         '<div class="hint" style="margin-top:8px">دوس على النوع، وبعدها اختار الحاجة من القايمة اللي هتظهر.</div><div id="fzOther" style="margin-top:8px"></div>' + otherHtml, 'اختياري') +
-      '<div class="card"><div class="hint">كل تثبيت بيتسجل باسم صاحبه ووقته والفلاتر اللي اتحددت بيها، وفكه بيرجّع الشريحة زي ما كانت.</div></div>';
+      '<div class="card"><div class="hint">كل تجميد بيتسجل باسم صاحبه ووقته والفلاتر اللي اتحددت بيها، وفكه بيرجّع الشريحة زي ما كانت.</div></div>';
 
     document.querySelectorAll('[data-fk]').forEach((b) => (b.onclick = () => { F[b.dataset.fk] = b.dataset.fv; F.q = (document.getElementById('fq') || {}).value || F.q; draw(root); }));
     const q = document.getElementById('fq');
-    if (q) q.oninput = () => { F.q = q.value; const l = pick(); const go = document.getElementById('fzGo'); if (go) { go.textContent = 'ثبّت المحدد (' + n(l.length) + ')'; go.disabled = !l.length; } };
+    if (q) q.oninput = () => { F.q = q.value; const l = pick(); const go = document.getElementById('fzGo'); if (go) { go.textContent = 'جمّد المحدد (' + n(l.length) + ')'; go.disabled = !l.length; } };
 
     document.getElementById('fzGo').onclick = async function () {
       const l = pick();
       if (!l.length) return;
       const r = await post('/api/freeze', { op: 'bulk', kind: 'person', filter: desc(), note: '', who: who(), targets: l.map((m) => ({ target: m.k, label: m.name + ' — ' + m.s })) }).catch(() => null);
       if (!r || !r.ok) { toast((r && r.error) || 'مش قادر', 'bad'); return; }
-      toast('اتثبّت ' + n(r.added) + ' فرد', 'ok');
+      toast(r.added ? ('اتجمّد ' + n(r.added) + ' فرد') : 'متجمّدين أصلاً', r.added ? 'ok' : '');
       await load(); draw(root);
     };
     document.getElementById('fzCsv').onclick = function () {
+      if (!exportOk()) return;
       const l = pick();
       const csv = '\uFEFFname,sector,stage,paid,left,annual_sub\n' + l.map((m) => [m.name, m.s, m.st || '', m.paidNow || 0, m.leftNow || 0, (R.subs || {})[m.k] ? 'yes' : 'no'].join(',')).join('\n');
       const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -2907,6 +3126,9 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     const secs = []; (R.rows || []).forEach((m) => { if (m.s && secs.indexOf(m.s) < 0) secs.push(m.s); });
     const chip = (k, v, label, cur) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-xk="' + k + '" data-xv="' + esc(v) + '">' + esc(label) + '</button>';
     const l = X.what === 'members' ? members() : null;
+    // التصدير والاستيراد محتاجين صلاحية: قبل كده زرار التصدير كان بيفضل شغال لأي حد ويصدّر من المتصفح نفسه
+    const canExport = (typeof can !== 'function') || can('export');
+    const canImport = (typeof can !== 'function') || can('edit');
 
     const plan = X.plan;
     const planHtml = plan
@@ -2921,7 +3143,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       : '<div class="hint">اختار ملف الأول.</div>';
 
     root.innerHTML =
-      C('١) تصدير', `
+      C('١) تصدير', (canExport ? `
         <div class="chips">${WHAT.map((w) => chip('what', w[0], w[1], X.what)).join('')}</div>
         ${X.what === 'members' ? `
           <input class="in" id="xq" placeholder="اسم…" value="${esc(X.q)}" style="margin-top:8px">
@@ -2933,13 +3155,13 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
           <div class="chips">${chip('sub', '', 'الكل', X.sub)}${chip('sub', 'paid', 'مسدد', X.sub)}${chip('sub', 'unpaid', 'لسه', X.sub)}</div>` : ''}
         <div class="hint" style="margin-top:10px">الصيغة</div>
         <div class="chips" style="margin:4px 0 8px">${chip('fmt', 'csv', 'CSV (يفتح في Excel)', X.fmt)}${chip('fmt', 'json', 'JSON', X.fmt)}</div>
-        <button class="btn wide" id="xGo">نزّل ${X.what === 'members' ? n(l.length) + ' فرد' : 'الملف'}</button>`, 'الفلتر الأول') +
-      C('٢) استيراد ملف', `
+        <button class="btn wide" id="xGo">نزّل ${X.what === 'members' ? n(l.length) + ' فرد' : 'الملف'}</button>` : '<div class="empty">التصدير مقفول لصلاحيتك — محتاج صلاحية «تصدير» من الأدمن.</div>'), 'الفلتر الأول') +
+      C('٢) استيراد ملف', (canImport ? `
         <div class="hint">ملف CSV (من Excel: Save as → CSV). البرنامج بيقرا الملف، بيطابق كل سطر بعضو، وبيعرضلك التغييرات قبل ما تحفظ.</div>
         <label class="btn wide" for="xFile" style="margin-top:10px;display:block;text-align:center">اختار ملف CSV من جهازك</div>
         <input type="file" id="xFile" accept=".csv,text/csv" style="display:none">
         <div class="hint" style="margin-top:8px">${X.fname ? 'الملف: ' + esc(X.fname) + ' · ' + n((X.rows || []).length) + ' سطر' : 'لسه مفيش ملف'}</div>
-        ${X.head ? '<div class="hint" style="margin-top:10px">طابق كل عمود بالحقل اللي بيمثله:</div>' + X.head.map((h, i) => '<div class="row" style="gap:8px;margin-top:6px"><span class="hint" style="flex:1">' + esc(h || ('عمود ' + (i + 1))) + '</span><select class="in" data-xm="' + i + '" style="flex:1">' + MAPS.map((mp) => '<option value="' + mp[0] + '" ' + ((X.map[i] || '') === mp[0] ? 'selected' : '') + '>' + mp[1] + '</option>').join('') + '</select></div>').join('') + '<button class="btn wide" id="xPrev" style="margin-top:10px">اعرض التغييرات</button>' : ''}`, 'قبل أي حفظ') +
+        ${X.head ? '<div class="hint" style="margin-top:10px">طابق كل عمود بالحقل اللي بيمثله:</div>' + X.head.map((h, i) => '<div class="row" style="gap:8px;margin-top:6px"><span class="hint" style="flex:1">' + esc(h || ('عمود ' + (i + 1))) + '</span><select class="in" data-xm="' + i + '" style="flex:1">' + MAPS.map((mp) => '<option value="' + mp[0] + '" ' + ((X.map[i] || '') === mp[0] ? 'selected' : '') + '>' + mp[1] + '</option>').join('') + '</select></div>').join('') + '<button class="btn wide" id="xPrev" style="margin-top:10px">اعرض التغييرات</button>' : ''}` : '<div class="empty">الاستيراد مقفول لصلاحيتك — محتاج صلاحية «تعديل» من الأدمن.</div>'), 'قبل أي حفظ') +
       C('٣) التغييرات قبل الحفظ', planHtml, plan ? n(plan.items.length) + ' تغيير' : '') +
       C('سجل الاستيراد', log.length ? log.map((e) => '<div class="v3"><div class="mhead"><b>' + n(e.count) + ' تغيير · ' + n(e.people) + ' فرد</b><span class="chip read">' + esc(dt(e.ts)) + '</span></div><div class="mrow-s">' + esc(e.who) + (e.note ? ' · ' + esc(e.note) : '') + '</div><button class="btn sm ghost" data-xrev="' + e.id + '" style="margin-top:6px;align-self:flex-start">رجّع الاستيراد ده</button></div>').join('') : '<div class="empty">مفيش استيراد لسه</div>', n(log.length) + ' عملية') +
       '<div class="card"><div class="hint">التصدير بيقرا اللي في البرنامج دلوقتي (بعد الدفعات والتعديلات). الاستيراد بيكتب فوق نسخة الشيتات في البرنامج بس — أي شيت أصلي مش بيتلمس.</div></div>';
@@ -2947,7 +3169,8 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     document.querySelectorAll('[data-xk]').forEach((b) => (b.onclick = () => { X[b.dataset.xk] = b.dataset.xv; X.plan = null; draw(root); }));
     const q = document.getElementById('xq');
     if (q) q.oninput = () => { X.q = q.value; const btn = document.getElementById('xGo'); if (btn) btn.textContent = 'نزّل ' + n(members().length) + ' فرد'; };
-    document.getElementById('xGo').onclick = async () => { try { await exportNow(); } catch (e) { toast('مش قادر أصدّر', 'bad'); } };
+    const xg = document.getElementById('xGo');
+    if (xg) xg.onclick = async () => { if (!canExport) { toast('التصدير مقفول لصلاحيتك', 'bad'); return; } try { await exportNow(); } catch (e) { toast('مش قادر أصدّر', 'bad'); } };
     const fi = document.getElementById('xFile');
     if (fi) fi.onchange = function () {
       const f = fi.files && fi.files[0]; if (!f) return;
@@ -3145,9 +3368,10 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         '<div class="card"><div class="sec-h"><span class="sec-n">حضور</span></div>' + (((att.att || []).length) ? kv('سجلات الحضور', nums((att.att || []).length)) : '<div class="empty">مفيش سجلات حضور لحد الآن</div>') + '</div>' +
         '<div class="card"><div class="sec-h"><span class="sec-n">شارات واجتياز</span></div>' + kv('شارات في الكتالوج', nums((bad.catalog || []).length)) + kv('منح شارات', nums((bad.badges || []).length)) + kv('اجتيازات مسجّلة', nums((pas.pass || []).length)) + '</div>';
       const pb = root.querySelector('#repPrint');
-      if (pb) pb.onclick = () => { try { window.print(); } catch (e) {} };
+      if (pb) pb.onclick = () => { if (!exportOk()) return; try { window.print(); } catch (e) {} };
       const cb = root.querySelector('#repCsv');
       if (cb) cb.onclick = () => {
+        if (!exportOk()) return;
         const L = [];
         L.push(['التقرير', 'البند', 'القيمة']);
         L.push(['إحصائي', 'إجمالي الأفراد', String(rep.n || rep.base || 0)]);
@@ -3196,6 +3420,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     if (A.what) qs.push('what=' + encodeURIComponent(A.what));
     if (A.q) qs.push('q=' + encodeURIComponent(A.q));
     A.data = await api('/api/audit' + (qs.length ? '?' + qs.join('&') : '')).catch(() => ({ rows: [], total: 0, whos: [], whats: [] }));
+    A.err = (A.data && A.data.error) ? String(A.data.error) : '';
     return A.data;
   }
   async function loadLogins() {
@@ -3206,6 +3431,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     if (L.result) qs.push('result=' + encodeURIComponent(L.result));
     if (L.q) qs.push('q=' + encodeURIComponent(L.q));
     L.data = await api('/api/logins' + (qs.length ? '?' + qs.join('&') : '')).catch(() => ({ rows: [], total: 0, whos: [], results: [] }));
+    L.err = (L.data && L.data.error) ? String(L.data.error) : '';
     return L.data;
   }
   function csv(name, head, rows) {
@@ -3216,6 +3442,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 
   function renderEdits(box, root) {
     loadEdits().then(function (d) {
+      if (A.err) { root.innerHTML = '<div class="card"><div class="empty">' + esc(A.err) + '</div><div class="hint" style="margin-top:6px">السجل وسجل الدخول للأدمن بس — الرسالة دي مش معناها إن مفيش حركة في السجل.</div></div>'; return; }
       const rows = d.rows || [];
       const chip = (k, v, label, cur) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-ak="' + k + '" data-av="' + esc(v) + '">' + esc(label) + '</button>';
       const listHtml = rows.length ? rows.map(function (r) {
@@ -3241,6 +3468,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const q = document.getElementById('aQ'); if (q) q.onchange = () => { A.q = q.value; S.audit(root); };
       const c = document.getElementById('aCsv');
       if (c) c.onclick = function () {
+      if (!exportOk()) return;
         csv('audit-log.csv', 'time,who,what,target,field,before,after', rows.map((r) => [r.ts, r.who, r.what, r.target, r.field, r.before, r.after]));
         toast('اتحمّل ' + n(rows.length) + ' تعديل', 'ok');
       };
@@ -3249,12 +3477,13 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
 
   function renderLogins(box, root) {
     loadLogins().then(function (d) {
+      if (L.err) { box.innerHTML = '<div class="card"><div class="empty">' + esc(L.err) + '</div><div class="hint" style="margin-top:6px">سجل الدخول للأدمن بس.</div></div>'; return; }
       const rows = d.rows || [];
       const chip = (k, v, label, cur) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-lk="' + k + '" data-lv="' + esc(v) + '">' + esc(label) + '</button>';
       const listHtml = rows.length ? rows.map(function (r) {
         return '<div class="v3"><div class="mhead"><b>' + esc(r.who || '—') + '</b><span class="chip ' + resTone(r.result) + '">' + esc(resLabel(r.result)) + '</span></div>' +
           '<div class="mrow-s">' + esc(when(r.ts)) + (r.user ? ' · ' + esc(r.user) : '') + (r.dev ? ' · ' + esc(String(r.dev).slice(0, 40)) : '') + (r.ip ? ' · ' + esc(maskIp(r.ip)) : '') + '</div></div>';
-      }).join('') : '<div class="empty">مفيش دخول مطابق للفلاتر دي</div>';
+      }).join('') : '<div class="empty">' + (L.err ? esc(L.err) : 'مفيش دخول مطابق للفلاتر دي') + '</div>';
       box.innerHTML =
         C('فلتر الدخول', `
           <div class="row" style="gap:8px"><div style="flex:1"><div class="hint">من تاريخ</div><input class="in" id="lFrom" dir="ltr" placeholder="2026-12-01" value="${esc(L.from)}"></div>
@@ -3273,6 +3502,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       const q = document.getElementById('lQ'); if (q) q.onchange = () => { L.q = q.value; S.audit(root); };
       const c = document.getElementById('lCsv');
       if (c) c.onclick = function () {
+      if (!exportOk()) return;
         csv('login-log.csv', 'time,who,user,result,device,ip', rows.map((r) => [r.ts, r.who, r.user, resLabel(r.result), r.dev, maskIp(r.ip)]));
         toast('اتحمّل ' + n(rows.length) + ' دخول', 'ok');
       };
@@ -3399,6 +3629,24 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     const base = window.go;
     window.go = function (id) {
       try {
+        const acctBlocked = function (sid) {
+          try {
+            if (sid !== 'perms') return false;
+            if (!PS.loaded || !PS.serverMe) return false;
+            if (PS.serverMe.kind === 'master') return false;
+            return String((PS.serverMe.perms || {}).accounts || 'none') !== 'edit';
+          } catch (e) { return false; }
+        };
+        if (acctBlocked(id)) {
+          CUR = id;
+          if (typeof setActionBar === 'function') setActionBar('');
+          if (typeof renderTabs === 'function') renderTabs();
+          if (typeof headerFor === 'function') headerFor(id);
+          const page0 = document.getElementById('page');
+          if (page0) page0.innerHTML = '<div class="card"><div class="empty">الشاشة دي مش مسموحة لدور «' + esc((me().role && me().role.name) || me().label) + '».</div></div>';
+          window.scrollTo({ top: 0, behavior: 'auto' });
+          return;
+        }
         if (PS.loaded && typeof window.screenGuard === 'function' && !window.screenGuard(id)) {
           CUR = id;
           if (typeof setActionBar === 'function') setActionBar('');
@@ -3540,9 +3788,13 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     const m = me();
     const roles = PS.roles;
     const exs = PS.exceptions || [];
-    const chips = (rid, perms) => '<div class="chips" style="margin-top:6px">' + ACTS.map(function (a) {
+    // v20: دور من غير صلاحية إدارة الحسابات بيشوف المصفوفة للقراءة بس — مفيش أزرار تعديل
+    const ro = !canAccts();
+    const chips = (rid, perms, readonly) => '<div class="chips" style="margin-top:6px">' + ACTS.map(function (a) {
       const lv = (perms || {})[a[0]] || 'none';
-      return '<button class="chip ' + (lv === 'edit' ? 'paid' : lv === 'view' ? 'read' : '') + '" data-rp="' + esc(rid) + '|' + a[0] + '">' + esc(a[1]) + ': ' + LVC[lv] + '</button>';
+      const cls = 'chip ' + (lv === 'edit' ? 'paid' : lv === 'view' ? 'read' : '');
+      return readonly ? '<span class="' + cls + '">' + esc(a[1]) + ': ' + LVC[lv] + '</span>'
+        : '<button class="' + cls + '" data-rp="' + esc(rid) + '|' + a[0] + '">' + esc(a[1]) + ': ' + LVC[lv] + '</button>';
     }).join('') + '</div>';
 
     root.innerHTML =
@@ -3554,14 +3806,14 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       }).join('') + '</div><div class="hint" style="margin-top:8px">شغال دلوقتي كـ <b>' + esc(m.label) + '</b> — أي شاشة مش مسموحة للدور ده بتتقفل على طول.</div>', 'الصلاحية سارية')) +
       (canAccts() ? '<div id="acctCard"></div>' : '') +
       C('الأدوار', roles.map(function (r) {
-        return '<div class="v3"><div class="mhead"><input class="in" data-rn="' + esc(r.id) + '" value="' + esc(r.name) + '" style="flex:1;max-width:170px"><button class="btn ghost sm" data-rdel="' + esc(r.id) + '">حذف</button></div>' + chips(r.id, r.perms) + '</div>';
-      }).join('') + '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="newRole" placeholder="اسم الدور الجديد" style="flex:2"><button class="btn sm" id="addRole">+ دور جديد</button></div><div class="hint" style="margin-top:8px">دوس على أي صلاحية تتنقل: ممنوع ← قراءة ← كامل. أي تغيير بيتحفظ وبيتسجل في سجل التعديلات باسمك.</div>', n(roles.length) + ' دور') +
+        return '<div class="v3"><div class="mhead">' + (ro ? '<b style="flex:1">' + esc(r.name) + '</b>' : '<input class="in" data-rn="' + esc(r.id) + '" value="' + esc(r.name) + '" style="flex:1;max-width:170px"><button class="btn ghost sm" data-rdel="' + esc(r.id) + '">حذف</button>') + '</div>' + chips(r.id, r.perms, ro) + '</div>';
+      }).join('') + (ro ? '' : '<div class="row" style="gap:8px;margin-top:10px"><input class="in" id="newRole" placeholder="اسم الدور الجديد" style="flex:2"><button class="btn sm" id="addRole">+ دور جديد</button></div>') + '<div class="hint" style="margin-top:8px">' + (ro ? 'الصلاحيات دي معروضة للقراءة بس — تغييرها محتاج صلاحية إدارة الحسابات.' : 'دوس على أي صلاحية تتنقل: ممنوع ← قراءة ← كامل. أي تغيير بيتحفظ وبيتسجل في سجل التعديلات باسمك.') + '</div>', n(roles.length) + ' دور') +
       C('استثناء لشخص بعينه',
-        '<div class="row" style="gap:8px;flex-wrap:nowrap"><input class="in" id="exq" placeholder="اكتب اسم الفرد…" style="flex:1;min-width:0"><button class="btn sm" id="exSearch" style="flex:0 0 auto;white-space:nowrap;min-width:70px">دوّر</button></div><div id="exRes" style="margin-top:8px"></div>' +
+        (ro ? '' : '<div class="row" style="gap:8px;flex-wrap:nowrap"><input class="in" id="exq" placeholder="اكتب اسم الفرد…" style="flex:1;min-width:0"><button class="btn sm" id="exSearch" style="flex:0 0 auto;white-space:nowrap;min-width:70px">دوّر</button></div><div id="exRes" style="margin-top:8px"></div>') +
         (exs.length ? '<div style="margin-top:10px">' + exs.map(function (x) {
           const role = PS.roles.find(function (r) { return r.id === x.role || r.name === x.role; }) || {};
           const diffs = ACTS.filter(function (a) { return (x.perms || {})[a[0]]; }).map(function (a) { return a[1] + ': ' + LVC[(x.perms || {})[a[0]]]; }).join(' · ');
-          return '<div class="v3"><div class="mhead"><b>' + esc(x.name || x.key) + '</b><span class="chip read">' + esc(role.name || x.role) + '</span><button class="btn ghost sm" data-exdel="' + esc(x.key) + '">شيل</button></div><div class="mrow-s">' + esc(diffs || 'زي الدور بالظبط') + '</div></div>';
+          return '<div class="v3"><div class="mhead"><b>' + esc(x.name || x.key) + '</b><span class="chip read">' + esc(role.name || x.role) + '</span>' + (ro ? '' : '<button class="btn ghost sm" data-exdel="' + esc(x.key) + '">شيل</button>') + '</div><div class="mrow-s">' + esc(diffs || 'زي الدور بالظبط') + '</div></div>';
         }).join('') + '</div>' : '<div class="hint" style="margin-top:8px">مفيش استثناءات — كل واحد على صلاحية دوره.</div>'), exs.length + ' استثناء') +
       C('إزاي بتتحسب', '<div class="hint">الصلاحية = صلاحية الدور، والاستثناء بيغيّر حقل أو أكتر لشخص واحد بس. تغيير صلاحية دور بيقفل الشاشات الممنوعة عليه فوراً، وكل تعديل هنا بيتسجل في سجل التعديلات بالاسم والوقت والقيمة القديمة والجديدة.</div>', 'قاعدة واحدة');
 
@@ -3589,11 +3841,25 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       };
     });
     root.querySelectorAll('[data-rdel]').forEach(function (b) {
-      b.onclick = function () {
+      b.onclick = async function () {
+        const rid = b.dataset.rdel;
         if (roles.length <= 1) { toast('لازم يفضل دور واحد على الأقل', 'bad'); return; }
-        const used = (PS.exceptions || []).some(function (x) { return x.role === b.dataset.rdel; });
+        const used = (PS.exceptions || []).some(function (x) { return x.role === rid; });
         if (used) { toast('الدور عليه استثناءات — شيلها الأول', 'bad'); return; }
-        save({ roles: roles.filter(function (r) { return r.id !== b.dataset.rdel; }) });
+        let list = (window.ACCT && window.ACCT.list) || [];
+        if (!list.length) {
+          try { const d = await api('/api/accounts'); list = (d && d.accounts) || []; window.ACCT.list = list; } catch (e) { list = []; }
+        }
+        const onRole = list.filter(function (a) { return a.roleId === rid; });
+        if (onRole.length) {
+          const cnt = onRole.length;
+          const word = cnt === 2 ? 'حسابين' : (cnt >= 3 && cnt <= 10 ? 'حسابات' : 'حساب');
+          toast('الدور عليه ' + n(cnt) + ' ' + word + ' — غيّر دورهم الأول', 'bad');
+          return;
+        }
+        const nm = (roles.find(function (r) { return r.id === rid; }) || {}).name || '';
+        if (typeof window.confirm === 'function' && !window.confirm('أشيل دور «' + nm + '»؟ محدش متسجل عليه، والحذف بيتسجل في سجل التعديلات.')) return;
+        save({ roles: roles.filter(function (r) { return r.id !== rid; }) });
       };
     });
     const addBtn = document.getElementById('addRole');
@@ -3905,16 +4171,20 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     const pos = pairs(posSh);
     const rls = pairs(roleSh);
     if (!pos.length) { ST.msg = 'مفيش مناصب في ورقة الهيكل'; draw(root); return; }
-    const titles = pos.map((x, i) => ({ id: 't' + (i + 1), name: x.head, rank: i + 1 }));
-    const positions = [];
-    pos.forEach((x, i) => {
-      const id = 'n' + (i + 1);
-      positions.push({ id, parent: i === 0 ? null : 'n1', title: 't' + (i + 1), person: x.names[0] || '' });
-      x.names.slice(1).forEach((nm, j) => positions.push({ id: id + '_' + (j + 2), parent: id, title: 't' + (i + 1), person: nm }));
-    });
+    // الهيكل في مستند المتطلبات منصب واحد لكل سطر: اسم المنصب + الإدارة + المسمى + تحت منصب + الفرد الشايله.
+    // فالمستورد بيكتب في نفس مخزن المناصب اللي شاشة الهيكل بتقرا منه، مش في مخزن تاني.
     const data = await fetch('/api/data', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({ rows: [] }));
     const byName = {};
     ((data && data.rows) || []).forEach((m) => { byName[norm(m.name)] = m; });
+    const keyOfName = (nm) => { const m = byName[norm(nm)]; return m ? String(m.k || '') : ''; };
+    const titles = pos.map((x, i) => ({ id: 't' + (i + 1), name: x.head, rank: i + 1 }));
+    const positions = [];
+    const idBase = Date.now();
+    pos.forEach((x, i) => {
+      const id = idBase + i * 20;
+      positions.push({ id, label: x.head, title: '', dept: '', parent_id: i === 0 ? null : idBase, member_key: keyOfName(x.names[0] || '') });
+      x.names.slice(1).forEach((nm, j) => positions.push({ id: id + j + 1, label: x.head, title: '', dept: '', parent_id: id, member_key: keyOfName(nm) }));
+    });
     const roleAssignments = [];
     let unmatched = [];
     rls.forEach((g) => g.names.forEach((nm) => {
@@ -4162,7 +4432,8 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     }).catch(function () {});
   };
   window.__paintCounts = paint;
-  const NAMES = { home: 'المجموعة', members: 'الأعضاء', org: 'الهيكل', more: 'المزيد', money: 'الفلوس', finance: 'الفلوس', sheets: 'الشيتات', events: 'الفعاليات', titles: 'المسميات', freeze: 'التجميد والطلبات', year: 'نهاية السنة', rules: 'القواعد', reports: 'التقارير', audit: 'السجل', perms: 'الصلاحيات', settings: 'الإعدادات', store: 'المخزن', reqs: 'الطلبات', messages: 'الرسائل', backup: 'النسخ', struct: 'استيراد الهيكل', imp: 'استيراد', tpl: 'القوالب', attendance: 'الحضور', pass: 'الاجتياز', search: 'البحث', app: 'البرنامج', depts: 'الإدارات', grid: 'جريد التعديل', fees: 'فئات الأسعار', map: 'خريطة العلاقات' };
+  const NAMES = {
+    events_fin: 'مالية الفعاليات', home: 'المجموعة', members: 'الأعضاء', org: 'الهيكل', more: 'المزيد', money: 'الفلوس', finance: 'الفلوس', sheets: 'الشيتات', events: 'الفعاليات', titles: 'المسميات', freeze: 'التجميد والطلبات', year: 'نهاية السنة', rules: 'القواعد', reports: 'التقارير', audit: 'السجل', perms: 'الصلاحيات', settings: 'الإعدادات', store: 'المخزن', reqs: 'الطلبات', messages: 'الرسائل', backup: 'النسخ', struct: 'استيراد الهيكل', imp: 'استيراد', tpl: 'القوالب', attendance: 'الحضور', pass: 'الاجتياز', search: 'البحث', app: 'البرنامج', depts: 'الإدارات', grid: 'جريد التعديل', fees: 'فئات الأسعار', map: 'خريطة العلاقات' };
   const fixTitle = function (id) {
     const el = document.getElementById('title');
     if (!el || !id) return;
@@ -4517,7 +4788,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     const ad = root.querySelector('#feAdd');
     if (ad) ad.onclick = async () => {
       const nm = (root.querySelector('#feName') || {}).value || '';
-      if (!nm.trim()) return;
+      if (!nm.trim()) { FE.msg = 'اكتب اسم الفئة الأول'; go('fees'); return; }
       ad.disabled = true;
       const r = await post({ op: 'add', name: nm });
       ad.disabled = false;
@@ -4949,19 +5220,18 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       }).join('') || '<div class="hint">مفيش تعديلات</div>';
       const rqRows = Array.isArray(m.req_rows) ? m.req_rows : [];
       const rqLeft = rqRows.filter(function (x) { return Number(x.left || 0) > 0; });
+      const moneySee = function () { try { const p = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(p.paid || 'none') !== 'none' || String(p.money || 'none') !== 'none'; } catch (e) { return false; } };
       const reqBlock = rqLeft.length
-        ? '<div class="card"><div class="cardhead"><b>\u0627\u0644\u0645\u0628\u0644\u063a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</b></div>' +
-          '<div class="kv"><span>\u0627\u0644\u0625\u062c\u0645\u0627\u0644\u064a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</span><b>' + money(m.req_left) + '</b></div>' +
-          (Number(m.req_sub_left || 0) > 0 ? '<div class="kv"><span>\u0627\u0634\u062a\u0631\u0627\u0643 \u0633\u0646\u0648\u064a ' + esc(m.req_year || '') + '</span><b>' + money(m.req_sub_left) + '</b></div>' : '') +
-          (Number(m.req_act_left || 0) > 0 ? '<div class="kv"><span>\u0623\u0646\u0634\u0637\u0629</span><b>' + money(m.req_act_left) + '</b></div>' : '') +
-          rqLeft.map(function (x, i) { return '<div class="kv"><span>' + n(i + 1) + '. ' + esc(x.label || '') + '</span><b>' + money(x.left) + '</b></div>'; }).join('') +
+        ? '<div class="card"><div class="cardhead"><b>المبلغ المطلوب</b></div>' +
+          '<div class="kv"><span>الإجمالي المطلوب</span><b>' + money(m.req_left) + '</b></div>' +
+          (rqLeft.length > 1 ? rqLeft.map(function (x) { return '<div class="kv"><span>' + esc(x.label || '') + '</span><b>' + money(x.left) + '</b></div>'; }).join('') : '') +
           '</div>'
         : '<div class="card"><div class="cardhead"><b>\u0627\u0644\u0645\u0628\u0644\u063a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</b></div><div class="hint">\u0644\u0627 \u064a\u0648\u062c\u062f \u0645\u0628\u0627\u0644\u063a \u0645\u0637\u0644\u0648\u0628\u0629</div></div>';
 
       root.innerHTML =
-        '<div class="card"><div class="cardhead"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
+        '<div class="card"><div class="cardhead nm-head"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
         (m.num ? '<div class="kv"><span>\u0631\u0642\u0645 \u0627\u0644\u0639\u0636\u0648\u064a\u0629</span><b dir="ltr">' + esc(m.num) + '</b></div>' : '') +
-        reqBlock +
+        (moneySee() ? reqBlock : '<div class="card"><div class="cardhead"><b>المبلغ المطلوب</b></div><div class="hint">الأرقام المالية مش متاحة لصلاحيتك.</div></div>') +
         (Number(m.paid) > 0 ? '<div class="kv"><span>\u0627\u0644\u0645\u062f\u0641\u0648\u0639 (\u0627\u0644\u0645\u0633\u062c\u0651\u0644 \u0641\u064a \u0627\u0644\u0643\u0634\u0641)</span><b>' + money(m.paid) + '</b></div>' : '') +
         (Number(d.paySum) > 0 ? '<div class="kv"><span>إجمالي الدفعات السارية في البرنامج</span><b>' + money(d.paySum) + '</b></div>' : '') +
         (Number(m.req) === 0 && Number(d.paySum) > 0 ? '<div class="hint">فئة الرسم مش محددة للفرد ده، فالمطلوب والمدفوع في الكشف بيطلعوا صفر — الدفعات نفسها مسجّلة تحت.</div>' : '') +
@@ -5126,6 +5396,13 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
       fetch('/api/pays', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }),
       fetch('/api/logins', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }),
     ]).then(function (res) {
+      // السجل وسجل الدخول للأدمن بس: لو السيرفر رفض، نقول السبب بدل ما نقول «مفيش حاجة»
+      const eAud = (res[0] && res[0].error) ? String(res[0].error) : '';
+      const eLog = (res[2] && res[2].error) ? String(res[2].error) : '';
+      if (eAud || eLog) {
+        root.innerHTML = '<div class="card"><div class="empty">' + esc(eAud || eLog) + '</div><div class="hint" style="margin-top:6px">السجل وسجل الدخول للأدمن بس — الرسالة دي مش معناها إن مفيش حركة في السجل.</div></div>';
+        return;
+      }
       const audit = res[0] || {};
       const pays = (res[1] && res[1].pays) || [];
       const logins = (res[2] && res[2].rows) || [];
@@ -5192,7 +5469,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         };
       });
     }).catch(function () {
-      root.innerHTML = '<div class="card"><div class="empty">حصل خطأ في تحميل السجل</div></div>';
+      root.innerHTML = '<div class="card"><div class="empty">حصل خطأ في تحميل السجل</div><div class="hint">جرّب تحديث الصفحة. لو المشكلة فضلت، ابعتلنا وقتها.</div></div>';
     });
   };
 })();
@@ -5280,5 +5557,152 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     setTimeout(ensure, 700);
     setTimeout(ensure, 1400);
     setTimeout(ensure, 2400);
+  };
+})();
+
+/* ===== v20: بوابة الصلاحيات — أي زرار مش من صلاحية الدور ميبانش خالص =====
+   قاعدة أڤا: لو الدور مالوش صلاحية على حاجة، الزرار بتاعها ميتعرضش أصلاً —
+   مش يتعطل، ومش يتخفي بلون. الكود هنا بيشيله من العرض على طول، والسيرفر كمان
+   بيرفض العملية نفسها لو حد ناداها من بره الشاشة. */
+(function () {
+  var GATED = [
+    { p: 'accounts', sel: '#acctCard,#approveHost,[data-approve],[data-reject],[data-ok],[data-no],[data-pd],[data-vf],[data-acdel],[data-apass],[data-aact],[data-role],#acAdd,#addRole,#newRole,#exq,#exSearch,[data-rp],[data-rdel],[data-rn],[data-exdel]' },
+    { p: 'money', sel: '#payAmt,#payWay,#psAmt,#psWay,#psNote,#homePay,#moneyPay,#evRegGo,#evRegSel,[data-unreg],#evFinNav,.finpay' },
+    { p: 'del', sel: '[data-del]' },
+    { p: 'edit', sel: '[data-edit],[data-add],#absGo,#ofAdd,#attSave,#pfSave,#bcAdd,#bgGo,#psUp,#yRun,#yRunAll,#yAll,#yNone,#gapply,#gfile,#fzGo,#shSync,#gadd,#gpvSave,#gundo,#stAdd,#gtplSave' },
+    { p: 'export', sel: '#rpEx,#gexp,#fzCsv,#bkNow' },
+    { p: 'edit', sel: '#yGo,#yrGo,#yrNewGo' },
+    { p: 'add', sel: '#feAdd' }
+  ];
+  var TEXTS = [
+    { p: 'money', re: /^(سجّل الدفعة|فك الدفعة \(رجوع\)|الغِ الاشتراك السنوي|علّم الاشتراك السنوي مسدد)$/ },
+    { p: 'del', re: /^(حذف|امسح)$/ },
+    { p: 'edit', re: /^(تعديل كامل|تعديل سريع|نهاية السنة|حفظ|احفظ)$/ },
+    { p: 'accounts', re: /^(الموافقة على الحساب|رفض الحساب|أيوه، وافق|أيوه، ارفض)$/ },
+    { p: 'accounts', re: /^الصلاحيات/ }
+  ];
+  function permsOf() { try { var m = window.mePerms ? window.mePerms() : null; return (m && m.perms) || {}; } catch (e) { return {}; } }
+  function isMaster() { try { var s = window.PS && window.PS.serverMe; return !!(s && s.kind === 'master'); } catch (e) { return false; } }
+  function ready() { try { return !!(window.PS && window.PS.loaded && window.PS.serverMe); } catch (e) { return false; } }
+  function can(p) { if (!ready()) return true; if (isMaster()) return true; return String(permsOf()[p] || 'none') === 'edit'; }
+
+  // ===== بوابة التصدير: أي ملف أو طباعة بتطلع من بيانات محمّلة في المتصفح لازم صلاحية «تصدير» =====
+  // قبل كده الأزرار دي كانت بتعمل ملف من غير أي نداء للسيرفر، فمصفوفة الصلاحيات مكانتش بتتطبق عليها.
+  function exportOk() {
+    if (typeof can !== 'function') return true;
+    if (can('export')) return true;
+    if (typeof toast === 'function') toast('التصدير والطباعة مقفولين لصلاحيتك — محتاج صلاحية «تصدير» من الأدمن.', 'bad');
+    return false;
+  }
+  (function hideExportUi() {
+    // الصلاحيات مش متاحة غير بعد ما الجلسة تحمّل، فالانتظار ده مقصود
+    var tries = 0;
+    var wait = setInterval(function () {
+      tries++;
+      var okNow = (typeof ready === 'function') && ready();
+      if (!okNow && tries < 60) return;
+      clearInterval(wait);
+      applyExportGate();
+    }, 300);
+    function applyExportGate() {
+    if (typeof can !== 'function' || can('export')) return;
+    var st = document.createElement('style');
+    st.textContent = '#mExp,#gexp,#fzCsv,#aCsv,#lCsv,#repCsv,#repPrint,#prGo,[data-print],[data-exp]{display:none!important}';
+    document.head.appendChild(st);
+    var put = function () {
+      var host = document.getElementById('page');
+      if (!host || document.getElementById('expGateNote')) return;
+      var b = document.createElement('div');
+      b.id = 'expGateNote';
+      b.className = 'card';
+      b.innerHTML = '<div class="hint">التصدير والطباعة مقفولين لصلاحيتك — محتاج صلاحية «تصدير» من الأدمن.</div>';
+      host.insertBefore(b, host.firstChild);
+    };
+    put();
+    try { new MutationObserver(put).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+    try { setInterval(put, 1200); } catch (e) {}
+    }
+  })();
+  window.canPerm = can;
+  function stamp(el, hide) {
+    if (hide) { if (!el.hasAttribute('data-noperm')) el.setAttribute('data-noperm', '1'); }
+    else if (el.hasAttribute('data-noperm')) el.removeAttribute('data-noperm');
+  }
+  function apply() {
+    if (!ready()) return;
+    var i, k, els, allow;
+    for (i = 0; i < GATED.length; i++) {
+      allow = can(GATED[i].p);
+      try { els = document.querySelectorAll(GATED[i].sel); } catch (e) { els = []; }
+      for (k = 0; k < els.length; k++) stamp(els[k], !allow);
+    }
+    els = document.querySelectorAll('#page button, #page a.btn, .modal button, #approveHost button');
+    for (k = 0; k < els.length; k++) {
+      var t = (els[k].textContent || '').replace(/\s+/g, ' ').trim();
+      if (!t) continue;
+      for (i = 0; i < TEXTS.length; i++) {
+        if (!can(TEXTS[i].p) && TEXTS[i].re.test(t)) { stamp(els[k], true); break; }
+      }
+    }
+  }
+  function flush() { try { apply(); } catch (e) {} }
+  var st = document.createElement('style');
+  st.id = 'nopermCss';
+  st.textContent = '[data-noperm]{display:none !important}';
+  (document.head || document.documentElement).appendChild(st);
+  try {
+    new MutationObserver(flush).observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
+  setInterval(flush, 300);
+  document.addEventListener('DOMContentLoaded', flush);
+  window.addEventListener('load', flush);
+  flush();
+})();
+
+/* ===== C28: قوالب الرسايل — احفظ النص باسم واستخدمه بعدين ===== */
+(function () {
+  const S = (window.SCREENS = window.SCREENS || {});
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const card = function (title, sub, body) {
+    return '<div class="card"><div class="sec-h"><span class="sec-n">' + esc(title) + '</span>' + (sub ? '<span class="sec-c">' + esc(sub) + '</span>' : '') + '</div>' + (body || '') + '</div>';
+  };
+  const prev = S.messages;
+  if (typeof prev !== 'function') return;
+  let TPL = null;
+  const load = () => fetch('/api/settings', { cache: 'no-store' }).then((r) => r.json()).then((d) => ((d.settings || {}).msg_templates || [])).catch(() => []);
+  S.messages = function (root) {
+    prev(root);
+    setTimeout(async function () {
+      const page = document.getElementById('page');
+      if (!page || document.getElementById('gtplCard')) return;
+      if (TPL === null) TPL = await load();
+      const box = document.createElement('div');
+      box.id = 'gtplCard';
+      box.innerHTML = card('قوالب الرسايل', 'احفظ النص باسم واستخدمه بعدين',
+        '<div class="chips" style="margin-bottom:8px">' + ((TPL && TPL.length) ? TPL.map((t) => '<button class="chip" data-gtpluse="' + esc(t.id) + '">' + esc(t.name) + '</button>').join(' ') : '<span class="hint">مفيش قوالب محفوظة</span>') + '</div>' +
+        '<div class="row" style="gap:8px"><input class="in" id="gtplName" placeholder="اسم القالب" style="flex:1"><button class="btn sm" id="gtplSave">احفظ النص كقالب</button></div>' +
+        '<div class="hint" style="margin-top:6px">القالب بيتحفظ بنص الرسالة اللي فوق زي ما هو، و{{الاسم}} و{{الباقي}} بيتغيروا لكل فرد وقت الاستخدام.</div>');
+      page.appendChild(box);
+      box.querySelectorAll('[data-gtpluse]').forEach((b) => {
+        b.onclick = function () {
+          const t = (TPL || []).filter((x) => String(x.id) === String(b.getAttribute('data-gtpluse')))[0];
+          const ta = document.getElementById('gtext');
+          if (t && ta) { ta.value = t.text || ''; ta.dispatchEvent(new Event('input')); if (window.toast) window.toast('اتحط القالب', 'ok'); }
+        };
+      });
+      const sv = box.querySelector('#gtplSave');
+      if (sv) sv.onclick = async function () {
+        const ta = document.getElementById('gtext');
+        const nmEl = document.getElementById('gtplName');
+        const nm = nmEl ? nmEl.value : '';
+        const text = ta ? ta.value : '';
+        if (!String(nm).trim()) { if (window.toast) window.toast('اكتب اسم القالب', 'bad'); return; }
+        if (!String(text).trim()) { if (window.toast) window.toast('النص فاضي', 'bad'); return; }
+        const next = (TPL || []).concat([{ id: 't' + Date.now(), name: String(nm).trim().slice(0, 40), text: String(text).slice(0, 2000) }]);
+        const r = await fetch('/api/settings', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'set', patch: { msg_templates: next } }) }).then((x) => x.json()).catch(() => ({ ok: false }));
+        if (r && r.ok) { TPL = next; if (window.toast) window.toast('اتحفظ القالب', 'ok'); const old = document.getElementById('gtplCard'); if (old) old.remove(); S.messages(root); }
+        else if (window.toast) window.toast((r && r.error) || 'مش قادر', 'bad');
+      };
+    }, 500);
   };
 })();

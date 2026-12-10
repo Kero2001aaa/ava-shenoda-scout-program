@@ -402,17 +402,18 @@
         if (d.pays && d.pays.length) {
           html += '<div class="sec-h"><span class="sec-n">إيصالات</span><span class="sec-c">' + d.pays.length + '</span></div>' +
             d.pays.map(function (p) {
-              return '<div class="v3"><div class="mhead"><b>' + esc(p.receipt || '') + '</b><span class="chip paid">' + nm(p.amount) + '</span></div>' +
-                '<div class="mrow-s">' + esc(p.name || '') + ' · ' + esc(p.sector || '') + '</div></div>';
+              const goCard = p.member_id ? ('<a class="v3" href="#/card?id=' + esc(String(p.member_id)) + '" style="display:block;text-decoration:none;color:inherit">') : '<div class="v3">';
+              return goCard + '<div class="mhead"><b>' + esc(p.receipt || '') + '</b><span class="chip paid">' + nm(p.amount) + '</span></div>' +
+                '<div class="mrow-s">' + esc(p.name || '') + ' · ' + esc(p.sector || '') + '</div>' + (p.member_id ? '</a>' : '</div>');
             }).join('');
         }
         if (d.camps && d.camps.length) {
           html += '<div class="sec-h"><span class="sec-n">معسكرات</span><span class="sec-c">' + d.camps.length + '</span></div>' +
-            d.camps.map(function (c) { return '<div class="v3"><div class="mhead"><b>' + esc(c.name) + '</b><span class="chip">' + nm(c.price) + '</span></div></div>'; }).join('');
+            d.camps.map(function (c) { return '<a class="v3" href="#/events" style="display:block;text-decoration:none;color:inherit"><div class="mhead"><b>' + esc(c.name) + '</b><span class="chip">' + nm(c.price) + '</span></div><div class="mrow-s">افتح شاشة المعسكرات</div></a>'; }).join('');
         }
         if (d.custody && d.custody.length) {
           html += '<div class="sec-h"><span class="sec-n">عهد</span><span class="sec-c">' + d.custody.length + '</span></div>' +
-            d.custody.map(function (c) { return '<div class="v3"><div class="mhead"><b>' + esc(c.item) + '</b><span class="chip">' + esc(c.direction) + ' ' + nm(c.qty) + '</span></div><div class="mrow-s">' + esc(c.name || '') + '</div></div>'; }).join('');
+            d.custody.map(function (c) { return '<a class="v3" href="#/store" style="display:block;text-decoration:none;color:inherit"><div class="mhead"><b>' + esc(c.item) + '</b><span class="chip">' + esc(c.direction) + ' ' + nm(c.qty) + '</span></div><div class="mrow-s">' + esc(c.name || '') + ' · افتح شاشة المخزن</div></a>'; }).join('');
         }
         out.innerHTML = html;
       }, 350);
@@ -473,7 +474,7 @@
       }
       page.appendChild(wrap);
       const pr = document.getElementById('printRc');
-      if (pr) pr.onclick = function () { window.print(); };
+      if (pr) pr.onclick = function () { if (typeof can === 'function' && !can('export')) { if (window.toast) window.toast('الطباعة مقفولة لصلاحيتك — محتاج صلاحية «تصدير» من الأدمن.', 'bad'); return; } window.print(); };
     }, 500);
   };
 
@@ -506,6 +507,8 @@
     setTimeout(async function () {
       const page = document.getElementById('page');
       if (!page || document.getElementById('yearWiz')) return;
+      // خطوة ٧٦: المعالج ده بيخص انتقال السنة (تغيير المرحلة) — مبيظهرش تحت مسار تاني
+      if (window.__yearOp && window.__yearOp !== 'stage') return;
       let d = null;
       try { d = await fetch('/api/years/plan', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
       if (!d || !d.plan) return;
@@ -544,16 +547,24 @@
       let d = null;
       try { d = await fetch('/api/positions', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
       if (!d || !d.positions) return;
+      let mems = [];
+      try {
+        const dd = await fetch('/api/data', { cache: 'no-store' }).then(function (r) { return r.json(); });
+        mems = (dd.rows || []).slice(0, 400).map(function (m) { return { k: String(m.k || ''), n: String(m.name || '') }; }).filter(function (m) { return m.k && m.n; });
+      } catch (e) { mems = []; }
+      const free = (d.stats && typeof d.stats.unassigned === 'number') ? d.stats.unassigned : d.positions.filter(function (p) { return !p.member_key; }).length;
       const wrap = document.createElement('div');
-      wrap.innerHTML = card('المناصب ↔ الأفراد', nm(d.empty) + ' منصب فاضي',
+      wrap.innerHTML = card('المناصب ↔ الأفراد', nm(free) + ' منصب فاضي',
         '<div class="hint">اربط المنصب بفرد، أو فكّ الربط. كل تغيير بيتسجل في السجل.</div>' +
         d.positions.slice(0, 60).map(function (p) {
+          const who = p.member_name || p.member || '';
           return '<div class="v3"><div class="mhead"><b>' + esc(p.label || p.title || ('منصب #' + p.id)) + '</b>' +
-            '<span class="chip ' + (p.member ? 'paid' : 'none') + '">' + (p.member ? esc(p.member) : 'فاضي') + '</span></div>' +
+            '<span class="chip ' + (who ? 'paid' : 'none') + '">' + (who ? esc(who) : 'فاضي') + '</span></div>' +
             '<div class="mrow-s">' + esc(p.dept || '') + ' ' + esc(p.sector || '') + '</div>' +
-            '<div class="row" style="gap:6px;margin-top:6px"><input class="in" data-pos-in="' + p.id + '" placeholder="رقم الفرد" style="max-width:110px">' +
-            '<button class="chip" data-pos-set="' + p.id + '">اربط</button>' +
-            (p.member ? '<button class="chip" data-pos-clear="' + p.id + '">فك</button>' : '') + '</div></div>';
+            '<div class="row" style="gap:6px;margin-top:6px"><select class="in" data-pos-in="' + esc(String(p.id)) + '" style="max-width:190px"><option value="">— اختار فرد —</option>' +
+            mems.map(function (m) { return '<option value="' + esc(m.k) + '">' + esc(m.n) + '</option>'; }).join('') + '</select>' +
+            '<button class="chip" data-pos-set="' + esc(String(p.id)) + '">اربط</button>' +
+            (p.member_key ? '<button class="chip" data-pos-clear="' + esc(String(p.id)) + '">فك</button>' : '') + '</div></div>';
         }).join(''), 'posCard');
       page.appendChild(wrap);
       const post = async function (body) {
@@ -565,14 +576,14 @@
       wrap.querySelectorAll('[data-pos-set]').forEach(function (b) {
         b.onclick = function () {
           const pid = b.dataset.posSet;
-          const inp = wrap.querySelector('[data-pos-in="' + pid + '"]');
-          const mid = Number((inp.value || '').trim());
-          if (!mid) { if (window.toast) window.toast('اكتب رقم الفرد', 'bad'); return; }
-          post({ op: 'assign', position_id: Number(pid), member_id: mid });
+          const sel = wrap.querySelector('[data-pos-in="' + pid + '"]');
+          const key = sel ? String(sel.value || '') : '';
+          if (!key) { if (window.toast) window.toast('اختار فرد', 'bad'); return; }
+          post({ op: 'assign', id: Number(pid), key: key });
         };
       });
       wrap.querySelectorAll('[data-pos-clear]').forEach(function (b) {
-        b.onclick = function () { post({ op: 'assign', position_id: Number(b.dataset.posClear), member_id: 0 }); };
+        b.onclick = function () { post({ op: 'clear', id: Number(b.dataset.posClear) }); };
       });
     }, 400);
   };
@@ -583,11 +594,14 @@
     if (typeof prevAtt === 'function') prevAtt(root);
     setTimeout(async function () {
       const page = document.getElementById('page');
-      if (!page || document.getElementById('attChain')) return;
+      if (!page) return;
+      page.querySelectorAll('#attChain, .attChainWrap').forEach(function (el) { el.remove(); });
       let d = null;
       try { d = await fetch('/api/att/chain', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
       if (!d) return;
       const wrap = document.createElement('div');
+      wrap.id = 'attChain';
+      wrap.className = 'attChainWrap';
       wrap.innerHTML = card('سلسلة الغياب', 'حد الغياب ' + nm(d.limit) + ' اجتماعات',
         '<div class="hint">' + nm(d.attendance_rows) + ' تسجيل حضور · ' + nm(d.meetings.length) + ' اجتماع · ' + nm(d.streaks) + ' فرد عليه غياب متصل</div>' +
         (d.flagged.length ? d.flagged.map(function (x) {
@@ -596,6 +610,9 @@
             '<div class="row" style="margin-top:6px"><button class="chip" data-att-c="' + x.member_id + '">تم التواصل</button></div></div>';
         }).join('') : '<div class="empty">مفيش حد وصل حد الغياب</div>'), 'attChain');
       page.appendChild(wrap);
+      // في رندرين بيلفّوا مع بعض: يفضل كارت واحد بس
+      var dups = page.querySelectorAll('.attChainWrap');
+      for (var di = 0; di < dups.length - 1; di++) { if (dups[di] !== wrap) dups[di].remove(); }
       wrap.querySelectorAll('[data-att-c]').forEach(function (b) {
         b.onclick = async function () {
           const r = await fetch('/api/att/chain', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ member_id: Number(b.dataset.attC), note: 'تم التواصل من شاشة الحضور' }) });
@@ -774,4 +791,93 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
+})();
+
+/* ===== C21: مالية الفعاليات — شاشة #/events_fin ===== */
+(function () {
+  const S = (window.SCREENS = window.SCREENS || {});
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const nm = (v) => Number(v || 0).toLocaleString('en-US');
+  const card = function (title, sub, body, id) {
+    return '<div class="card"' + (id ? ' id="' + id + '"' : '') + '><div class="sec-h"><span class="sec-n">' + esc(title) + '</span>' +
+      (sub ? '<span class="sec-c">' + esc(sub) + '</span>' : '') + '</div>' + (body || '') + '</div>';
+  };
+  const FINF = { kind: 'all' };
+  S.events_fin = function (root) {
+    root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>';
+    Promise.all([
+      fetch('/api/campfin', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; }),
+      fetch('/api/events', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; }),
+      fetch('/api/members', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; })
+    ]).then(function (res) {
+      const fin = res[0] || {};
+      const evs = ((res[1] || {}).events) || [];
+      const mems = ((res[2] || {}).members) || ((res[2] || {}).rows) || [];
+      const nameOf = {};
+      mems.forEach(function (m) { if (!m) return; const kk = m.k || (String(m.sector || '') + '|' + String(m.roster_no != null ? m.roster_no : '')); nameOf[kk] = m.name || kk; });
+      if (!fin.camps) { root.innerHTML = card('مالية الفعاليات', 'نفس مصدر شاشة الفعاليات', '<div class="empty">مش قادر أقرأ الأرقام دلوقتي</div>', 'eventsFinCard'); return; }
+      const byName = {};
+      evs.forEach(function (e) { byName[e.name] = e; });
+      const spend = {};
+      evs.forEach(function (e) { spend[e.name] = (e.expenses || []).reduce(function (a, x) { return a + Number(x.amount || 0); }, 0); });
+      const list = fin.camps.filter(function (c) {
+        const e = byName[c.name] || {};
+        if (FINF.kind === 'closed') return !!e.closed;
+        if (FINF.kind === 'open') return !e.closed;
+        return true;
+      });
+      const chips = [['all', 'كل الفعاليات'], ['open', 'مفتوحة'], ['closed', 'مقفولة']].map(function (k) {
+        return '<button class="chip' + (FINF.kind === k[0] ? ' on' : '') + '" data-finkind="' + k[0] + '">' + k[1] + '</button>';
+      }).join(' ');
+      const rows = list.map(function (c) {
+        const e = byName[c.name] || {};
+        const sp = spend[c.name] || 0;
+        const regs = e.regs || [];
+        const opts = regs.map(function (k) { return '<option value="' + esc(k) + '">' + esc(nameOf[k] || k) + '</option>'; }).join('');
+        return '<div class="v3"><div class="mhead"><b>' + esc(c.name) + '</b><span class="chip">' + nm(c.price) + ' للفرد</span></div>' +
+          '<div class="mrow-s">مسجّل ' + nm(c.regs) + ' · متوقع ' + nm(c.expected) + ' · محصّل ' + nm(c.paid) + ' · باقي ' + nm(c.left) + '</div>' +
+          '<div class="mrow-s">مصروف ' + nm(sp) + ' · صافي ' + nm(Number(c.paid || 0) - sp) + '</div>' +
+          (regs.length ? '<div class="row" style="gap:8px;margin-top:8px"><select class="in finpay" id="finSel_' + esc(e.id || c.name) + '" style="flex:1">' + opts + '</select>' +
+            '<button class="btn sm finpay" id="finPay_' + esc(e.id || c.name) + '">تسجيل دفع</button></div>' : '<div class="hint" style="margin-top:6px">مفيش مسجلين — سجّل حد الأول من تاب الأفراد.</div>') +
+          '</div>';
+      }).join('');
+      const t = fin.totals || {};
+      root.innerHTML = card('مالية الفعاليات', 'كل فعالية وأرقامها — نفس مصدر شاشة الفعاليات',
+        '<div class="chips" style="margin-bottom:8px">' + chips + '</div>' +
+        (rows || '<div class="empty">مفيش فعاليات في الفلتر ده</div>') +
+        '<div class="hint" style="margin-top:8px">الإجمالي: مسجّل ' + nm(t.regs) + ' · متوقع ' + nm(t.expected) + ' · محصّل ' + nm(t.paid) + ' · باقي ' + nm(t.left) + '</div>' +
+        '<div class="hint">دفعات عامة مش مربوطة بفعالية: ' + nm((fin.general_payments || {}).total) + '</div>', 'eventsFinCard');
+      root.querySelectorAll('[data-finkind]').forEach(function (b) {
+        b.onclick = function () { FINF.kind = b.dataset.finkind; S.events_fin(root); };
+      });
+      root.querySelectorAll('[id^="finPay_"]').forEach(function (b) {
+        b.onclick = function () {
+          const id = b.id.replace('finPay_', '');
+          const sel = root.querySelector('#finSel_' + id);
+          const key = sel ? sel.value : '';
+          if (!key) { return; }
+          if (typeof window.paySheet === 'function') window.paySheet(key);
+        };
+      });
+    });
+  };
+})();
+
+/* ===== C20/C21: مدخل مالية الفعاليات في القائمة (متحكوم بصلاحية الفلوس) ===== */
+(function () {
+  const add = function () {
+    const bar = document.getElementById('tabsbar');
+    if (!bar || document.getElementById('evFinNav')) return;
+    const b = document.createElement('button');
+    b.className = 'tab' + (String(location.hash || '').indexOf('events_fin') >= 0 ? ' on' : '');
+    b.id = 'evFinNav';
+    b.setAttribute('data-go', 'events_fin');
+    b.textContent = 'مالية الفعاليات';
+    b.onclick = function () { if (typeof window.go === 'function') window.go('events_fin'); };
+    const ev = bar.querySelector('[data-go="events"]');
+    if (ev && ev.nextSibling) bar.insertBefore(b, ev.nextSibling); else bar.appendChild(b);
+  };
+  setInterval(add, 700);
+  document.addEventListener('DOMContentLoaded', add);
+  window.addEventListener('hashchange', add);
 })();

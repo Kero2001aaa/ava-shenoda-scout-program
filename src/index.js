@@ -1,3 +1,4 @@
+import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 // src/index.js
@@ -791,7 +792,7 @@ var actFor = /* @__PURE__ */ __name((p, method, sess) => {
 var ROUTE_ACT = {
   "/api/members": "view", "/api/family": "view", "/api/search": "view", "/api/positions": "view", "/api/summary": "view",
   "/api/counts": "view", "/api/alarms": "view", "/api/report": "view", "/api/badges": "view", "/api/act": "view", "/api/data": "view",
-  "/api/card": "edit", "/api/member": "edit", "/api/member/edit": "edit", "/api/member/add": "edit", "/api/member/del": "edit",
+  "/api/card": "view", "/api/member": "view", "/api/member/edit": "edit", "/api/member/add": "edit", "/api/member/del": "edit",
   "/api/pays": "money", "/api/pay": "money", "/api/pay2": "money", "/api/cash": "money", "/api/money": "money",
   "/api/fees": "money", "/api/subs": "money", "/api/sub": "money", "/api/campfin": "money", "/api/camp": "money", "/api/events": "money",
   "/api/export": "export", "/api/export/full": "export", "/api/export/csv": "export", "/api/export/doc": "export",
@@ -1869,19 +1870,84 @@ function docAppPaid(doc, m) {
 }
 function docCampCharge(m) { return (Array.isArray(m.camp_charges) ? m.camp_charges : []).reduce((a, c) => a + Number(c.amount || 0), 0); }
 function docReq(m) { return Number(m.req || 0) + docCampCharge(m); }
-async function campCharge(env, a, key, op, actor) {
+async function campCharge(env, a, key, op, actor, amt) {
   const doc = await docLoad(env);
   const m = doc.members.find((x) => x.k === key);
   if (!m) return;
-  let price = a.price;
+  let price = amt != null ? amt : a.price;
   if (price == null) { try { const rc = await env.SCOUT_KV.get("camp"); price = rc ? Number(JSON.parse(rc).price || 1800) : 1800; } catch (e) { price = 1800; } }
   m.camp_charges = Array.isArray(m.camp_charges) ? m.camp_charges : [];
-  const had = m.camp_charges.some((c) => c.id === a.id);
-  if (op === "add" && !had) m.camp_charges.push({ id: a.id, name: a.name, amount: Number(price || 0) });
-  else if (op === "del" && had) m.camp_charges = m.camp_charges.filter((c) => c.id !== a.id);
+  const cur = m.camp_charges.find((c) => String(c.id) === String(a.id)) || null;
+  const oldAmt = cur ? Number(cur.amount || 0) : null;
+  if (op === "add" && !cur) m.camp_charges.push({ id: a.id, name: a.name, amount: Number(price || 0) });
+  else if (op === "del" && cur) m.camp_charges = m.camp_charges.filter((c) => c.id !== a.id);
+  // set: بيغير المبلغ لو التسجيل موجود، ولو الفرد متسجل من غير مبلغ بيكتبله واحد — مش بينجح من غير ما يعمل حاجة
+  else if (op === "set") {
+    if (cur) cur.amount = Number(price || 0);
+    else m.camp_charges.push({ id: a.id, name: a.name, amount: Number(price || 0) });
+  }
   else return;
-  docLog(doc, { at: (new Date()).toISOString(), actor, kind: "campcharge", memberId: m.id, member: m.name, field: "مطلوب المعسكر", before: "", after: (op === "add" ? "+" : "-") + String(price) + " " + a.name, note: "تسجيل في معسكر" });
+  docLog(doc, { at: (new Date()).toISOString(), actor, kind: "campcharge", memberId: m.id, member: m.name, field: "مطلوب المعسكر", before: op === "set" ? String(oldAmt) : "", after: op === "set" ? String(price) : (op === "add" ? "+" : "-") + String(price) + " " + a.name, note: op === "set" ? "تغيير سعر الفرد في المعسكر" : "تسجيل في معسكر" });
   await docSave(env, doc);
+}
+// سعر المعسكر لكل فرد: المبلغ المسجّل في تسجيله هو سعره، مفيش سعر واحد للكل.
+// اللي اتسجل ومفيش له مبلغ مسجّل بيتحسب بسعر المعسكر الافتراضي، وعدده بيطلع في «بدون سعر»
+// عشان الشاشة تقول الحقيقة بدل ما تختفي في الإجمالي.
+function docCampAmt(m, actId) {
+  const list = Array.isArray(m && m.camp_charges) ? m.camp_charges : [];
+  const hit = list.find((c) => String(c.id) === String(actId));
+  return hit ? Number(hit.amount || 0) : null;
+}
+// الحالات: كل نشاط بيعرّف حالاته هو (اسم + سعر)، والفرد بيتحط على حالة، وسعره بييجي منها.
+// مفيش سعر بيتكتب لفرد لوحده. المطلوب = مجموع (سعر الحالة × عدد اللي عليها).
+function campCasesOf(act) {
+  return (Array.isArray(act && act.cases) ? act.cases : []).filter((c) => c && c.id != null && String(c.id) !== "").map((c) => ({ id: String(c.id), name: String(c.name || ""), price: Number(c.price || 0) }));
+}
+function campTiersOf(doc, act, defPrice) {
+  const regs = Array.isArray(act && act.regs) ? act.regs.slice() : [];
+  const byKey = {};
+  (doc && doc.members ? doc.members : []).forEach((m) => { byKey[m.k] = m; });
+  const cs = campCasesOf(act);
+  const caseOf = (act && act.caseOf) || {};
+  const map = {};
+  const items = [];
+  let total = 0, noRow = 0, noCase = 0, noPrice = 0;
+  if (!cs.length) {
+    // نشاط لسه مفيش فيه حالات: السعر المسجّل على تسجيل الفرد، وإلا السعر الافتراضي للنشاط
+    regs.forEach((k) => {
+      const m = byKey[k];
+      if (!m) noRow++;
+      const rec = m ? docCampAmt(m, act.id) : null;
+      const isSet = rec != null;
+      const amt = isSet ? rec : Number(defPrice || 0);
+      if (!isSet) noPrice++;
+      const kk = String(amt);
+      if (!map[kk]) map[kk] = { amount: amt, count: 0 };
+      map[kk].count++;
+      total += amt;
+      items.push({ k: k, amount: amt, set: isSet, caseId: null, caseName: "" });
+    });
+    const tiers = Object.keys(map).map((k) => map[k]).sort((a, b) => a.amount - b.amount);
+    return { id: String(act && act.id || ""), regs: regs.length, has_cases: false, cases: [], no_case: 0, no_price: noPrice, no_row: noRow, total, tiers, items };
+  }
+  const byCase = {};
+  cs.forEach((c) => { byCase[c.id] = 0; });
+  regs.forEach((k) => {
+    const m = byKey[k];
+    if (!m) noRow++;
+    const cid = String(caseOf[k] || "");
+    const c = cs.find((x) => x.id === cid) || null;
+    if (!c) { noCase++; items.push({ k: k, amount: null, set: false, caseId: null, caseName: "" }); return; }
+    byCase[c.id] = (byCase[c.id] || 0) + 1;
+    total += c.price;
+    const kk = String(c.price);
+    if (!map[kk]) map[kk] = { amount: c.price, count: 0 };
+    map[kk].count++;
+    items.push({ k: k, amount: c.price, set: true, caseId: c.id, caseName: c.name });
+  });
+  const casesOut = cs.map((c) => ({ id: c.id, name: c.name, price: c.price, count: byCase[c.id] || 0, sum: c.price * (byCase[c.id] || 0) }));
+  const tiers = Object.keys(map).map((k) => map[k]).sort((a, b) => a.amount - b.amount);
+  return { id: String(act && act.id || ""), regs: regs.length, has_cases: true, cases: casesOut, no_case: noCase, no_price: 0, no_row: noRow, total, tiers, items };
 }
 // D1/D3: rows for "required amount" - one row for the year's subscription, one per registered activity.
 // Subscription and camp stay separate entities: no row overwrites another, and the year lives on the row
@@ -2024,7 +2090,7 @@ async function docRoute(p, req, env, sess, u) {
         if (bk.entries.length === before) return bad("الحركة مش موجودة", 404);
       } else return bad("عملية غير معروفة");
     }
-    await env.SCOUT_KV.put("cash", JSON.stringify(books));
+    try { await env.SCOUT_KV.put("cash", JSON.stringify(books)); } catch (e) { return bad("الحركة ما اتسجلتش — مخزن البيانات مش متاح دلوقتي. جرّب تاني.", 503); }
     await logEdit(env, { who, what: op === "del" ? "حذف حركة خزنة" : op === "addbook" ? "إضافة خزنة" : "حركة خزنة", target: String(b.id || b.name || ""), field: "cash", before: "", after: String(b.amount || "") });
     return json({ ok: true, books, src: "kv-doc" });
   }
@@ -2098,12 +2164,27 @@ async function docRoute(p, req, env, sess, u) {
   // فبتقفل هنا بنفس القاعدة: none ممنوع، view قراءة، edit تعديل.
   const moneyRead = () => canSee(sess, "money") || canSee(sess, "paid");
   const denyP = (act) => json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062d\u064a\u0629 \u00ab" + act + "\u00bb", need: act, code: 403 }, 403);
-  if ((p === "/api/card" || p === "/api/member") && !canSee(sess, "edit")) return denyP("edit");
+  if ((p === "/api/card" || p === "/api/member") && !canSee(sess, "view")) return denyP("view");
+  if ((p === "/api/card" || p === "/api/member") && req.method !== "GET" && !canWrite(sess, "edit")) return denyP("edit");
   if (req.method !== "GET") {
     if ((p === "/api/member/edit" || p === "/api/att" || p === "/api/store" || p === "/api/structure" || p === "/api/years/plan") && !canWrite(sess, "edit")) return denyP("edit");
     if (p === "/api/pay" && !canWrite(sess, "money")) return denyP("money");
   } else if ((p === "/api/pays" || p === "/api/campfin" || p === "/api/money") && !moneyRead()) {
     return denyP("paid");
+  }
+  // تفصيل مطلوب المعسكر بالسعر: كل مسجل بسعره، والإجمالي = مجموع (سعر × عدده).
+  // مفيش قاعدة توزيع مخترعة هنا — السعر هو المبلغ المسجل لكل فرد.
+  if (p === "/api/camptiers" && req.method === "GET") {
+    if (!moneyRead()) return denyP("paid");
+    const docT = await docLoad(env);
+    let actsT = [];
+    try { const raT = await env.SCOUT_KV.get("acts"); actsT = raT ? JSON.parse(raT) : []; } catch (e) {}
+    let defT = 1800;
+    try { const rcT = await env.SCOUT_KV.get("camp"); if (rcT) defT = Number(JSON.parse(rcT).price || 1800); } catch (e) {}
+    const idT = String(u.searchParams.get("id") || "camp2027");
+    const actT = actsT.find((x) => String(x.id) === idT) || { id: idT, regs: [] };
+    const outT = campTiersOf(docT, actT, actT.price != null ? actT.price : defT);
+    return json(Object.assign({ ok: true, src: "kv-doc" }, outT));
   }
   if (p === "/api/data") {
     const doc = await docLoad(env);
@@ -2591,15 +2672,18 @@ async function docRoute(p, req, env, sess, u) {
     let campPrice = 1800;
     try { const rc = await env.SCOUT_KV.get("camp"); if (rc) campPrice = Number(JSON.parse(rc).price || 1800); } catch (e) {}
     if (!actsL.length) actsL = [{ id: "camp2027", name: "معسكر ٢٠٢٧", kind: "معسكر", regs: [] }];
-    const campList = actsL.filter((a) => a.kind === "معسكر").map((a) => ({ id: a.id, name: a.name, price: a.price != null ? a.price : campPrice, days: a.days || 5, regs: a.regs || [] }));
+    // المعسكر بيتقري من نفس السجل اللي فيه الحالات (acts) — عشان المطلوب هنا يطابق شاشة المعسكر بالحرف
+    const campList = actsL.filter((a) => a.kind === "معسكر");
     const camps = campList.map((c) => {
       const regs = Array.isArray(c.regs) ? c.regs.length : 0;
-      const price = Number(c.price || 0);
-      const expected = regs * price;
+      const price = Number(c.price != null ? c.price : campPrice);
+      const tierO = campTiersOf(doc, c, price);
+      const expected = tierO.total;
       const linked = (doc.payments || []).filter((x) => !x.voided && x.campId === c.id);
       const paid = linked.reduce((a, x) => a + Number(x.amount || 0), 0);
       return { id: c.id, name: c.name, price, days: Number(c.days || 0), regs, expected, paid, left: Math.max(expected - paid, 0),
-        paid_direct: paid, year_id: null };
+        paid_direct: paid, year_id: null, tiers: tierO.tiers, no_price: tierO.no_price,
+        has_cases: tierO.has_cases, cases: tierO.cases, no_case: tierO.no_case };
     });
     const totals = camps.reduce((a, c) => ({ regs: a.regs + c.regs, expected: a.expected + c.expected, paid: a.paid + c.paid, left: a.left + c.left }), { regs: 0, expected: 0, paid: 0, left: 0 });
     const general = (doc.payments || []).filter((x) => !x.voided && !x.campId);
@@ -2792,9 +2876,28 @@ async function docRoute(p, req, env, sess, u) {
   }
   if (p === "/api/structure") {
     const doc = await docLoad(env);
-    const stS = doc.kv && doc.kv.structure ? doc.kv.structure : null;
-    if (req.method === "GET") return json({ structure: stS, positions: [], src: "kv-doc",
-      note: stS ? "" : "مفيش هيكل محفوظ لسه — ابنيه من الشاشة وهيتحفظ" });
+    // مصدر واحد للمناصب: نفس المفتاح اللي /api/positions بيقرا منه. قبل كده القراءة دي كانت بترجع قايمة فاضية عن قصد
+    // والمحتوى في حقل تاني، فأي تقرير أو تصدير كان هيقرا صفر مناصب على مجموعة فيها مناصب.
+    let stS = null;
+    try {
+      const rawSt = await env.SCOUT_KV.get("structure");
+      stS = rawSt ? JSON.parse(rawSt) : null;
+    } catch (e) { stS = null; }
+    if (!stS && doc.kv && doc.kv.structure) stS = doc.kv.structure;
+    if (req.method === "GET") {
+      const listS = stS && Array.isArray(stS.positions) ? stS.positions : [];
+      const byKeyS = {};
+      ((doc && doc.members) || []).forEach((m) => { byKeyS[String(m.k)] = m; });
+      const posRowsS = listS.map((x) => {
+        const mk = String(x.member_key || "");
+        const mm = mk ? byKeyS[mk] : null;
+        return { id: x.id, label: String(x.label || ""), title: String(x.title || ""), dept: String(x.dept || ""),
+          parent_id: x.parent_id || null, member_key: mk, member_name: mm ? String(mm.name || "") : "" };
+      });
+      return json({ structure: stS, positions: posRowsS, titles: (stS && Array.isArray(stS.titles)) ? stS.titles : [],
+        stats: { positions: posRowsS.length, assigned: posRowsS.filter((r) => r.member_key).length, unassigned: posRowsS.filter((r) => !r.member_key).length },
+        src: "kv-structure", note: stS ? "" : "مفيش هيكل محفوظ لسه — ابنيه من الشاشة وهيتحفظ" });
+    }
     const bSt = await req.json().catch(() => ({}));
     if (String(bSt.op || "") !== "apply") return bad("عملية غير معروفة", 400);
     const positions = Array.isArray(bSt.positions) ? bSt.positions.slice(0, 400) : [];
@@ -4562,7 +4665,7 @@ var index_default = {
             }
             // D5: مفيش دفع زيادة من غير تأكيد وسبب مكتوب. الباقي بيتحسب من نفس مصدر المطلوب.
             const leftP = Number(docLeft(mP, docP) || 0);
-            const overP = Number(b.over_reason || "").trim().slice(0, 200);
+            const overP = String(b.over_reason || "").trim().slice(0, 200);
             if (amount > leftP + 0.001) {
               if (!overP) return json({ error: "المبلغ أكبر من الباقي (" + leftP + " ج.م) — محتاج تأكيد وسبب مكتوب", need_over_reason: true, left: leftP, over: Number((amount - leftP).toFixed(2)), code: 409 }, 409);
             }
@@ -4578,7 +4681,7 @@ var index_default = {
             docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowP.toISOString(), receipt: receiptP, slot: slotP, voided: false,
               over_reason: amount > leftP + 0.001 ? overP : "", over_amount: amount > leftP + 0.001 ? Number((amount - leftP).toFixed(2)) : 0 });
             if (amount > leftP + 0.001) docLog(docP, { at: nowP.toISOString(), actor: actor, kind: "overpay", memberId: mP.id, member: mP.name, field: "دفعة أكبر من الباقي", before: leftP, after: amount, receipt: receiptP, note: "سبب الزيادة: " + overP });
-            await docSave(env, docP);
+            try { await docSave(env, docP); } catch (e) { return bad("الدفعة ما اتسجلتش — مخزن البيانات مش متاح دلوقتي. جرّب تاني.", 503); }
             let cashAdded = 0;
             try {
               const rawC = await env.SCOUT_KV.get("cash");
@@ -4803,12 +4906,42 @@ var index_default = {
         const keys = Array.isArray(b.keys) ? b.keys.slice(0, 3e3).map(String) : [];
         const to = String(b.to || "").slice(0, 60);
         if (!op || !keys.length) return bad("\u0645\u0641\u064A\u0634 \u0646\u0627\u0633 \u0645\u062E\u062A\u0627\u0631\u0629");
+        const OPS_Y = { stage: 1, sector: 1, pass: 1, handkerchief: 1 };
+        if (!OPS_Y[op]) return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        if ((op === "stage" || op === "sector") && !to) return bad("\u0627\u062E\u062A\u0627\u0631 \u0627\u0644\u0647\u062F\u0641 \u0627\u0644\u0623\u0648\u0644");
+        const docY = await docLoad(env);
+        const byKeyY = /* @__PURE__ */ new Map();
+        (docY.members || []).forEach((m) => byKeyY.set(String(m.k), m));
+        const moved = [];
+        const skipped = [];
+        const targetPs = op === "pass" ? "\u0645\u062C\u062A\u0627\u0632" : "\u0627\u0633\u062A\u0644\u0645 \u0627\u0644\u0645\u0646\u062F\u064A\u0644";
+        keys.forEach((k) => {
+          const m = byKeyY.get(k);
+          if (!m) { skipped.push({ k, why: "\u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }); return; }
+          if (op === "stage") {
+            if (String(m.stage || "") === to) { skipped.push({ k, why: "\u0648\u0627\u0635\u0644" }); return; }
+            moved.push({ k, from: String(m.stage || ""), to });
+            m.stage = to;
+            return;
+          }
+          if (op === "sector") {
+            if (String(m.sector || "") === to) { skipped.push({ k, why: "\u0648\u0627\u0635\u0644" }); return; }
+            moved.push({ k, from: String(m.sector || ""), to });
+            m.sector = to;
+            return;
+          }
+          if (String(m.ps || "") === targetPs) { skipped.push({ k, why: "\u0648\u0627\u0635\u0644" }); return; }
+          moved.push({ k, from: String(m.ps || ""), to: targetPs });
+          m.ps = targetPs;
+        });
         const raw = await env.SCOUT_KV.get("year_moves");
         const moves = raw ? JSON.parse(raw) : [];
-        moves.push({ id: Date.now(), op, keys, to, ts: (/* @__PURE__ */ new Date()).toISOString(), by: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40) });
+        if (!moved.length) return json({ ok: true, count: 0, moved: [], skipped, moves, message: "\u0645\u0641\u064A\u0634 \u062D\u062F \u0627\u062A\u063A\u064A\u0631 \u2014 \u0643\u0644 \u0627\u0644\u0645\u062E\u062A\u0627\u0631\u064A\u0646 \u0648\u0627\u0635\u0644\u064A\u0646 \u0644\u0644\u0647\u062F\u0641 \u062F\u0647" });
+        await docSave(env, docY);
+        moves.push({ id: Date.now(), op, keys: moved.map((x) => x.k), to, ts: (/* @__PURE__ */ new Date()).toISOString(), by: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40) });
         await env.SCOUT_KV.put("year_moves", JSON.stringify(moves));
-        await logEdit(env, { who: sess.name, what: "\u062D\u0631\u0643\u0629 \u0646\u0647\u0627\u064A\u0629 \u0633\u0646\u0629: " + op, target: n2(keys.length) + " \u0641\u0631\u062F", field: "\u0627\u0644\u0645\u0631\u062D\u0644\u0629/\u0627\u0644\u0642\u0637\u0627\u0639", before: "", after: to });
-        return json({ ok: true, count: keys.length, moves });
+        await logEdit(env, { who: sess.name, what: "\u062D\u0631\u0643\u0629 \u0646\u0647\u0627\u064A\u0629 \u0633\u0646\u0629: " + op, target: n2(moved.length) + " \u0641\u0631\u062F", field: "\u0627\u0644\u0645\u0631\u062D\u0644\u0629/\u0627\u0644\u0642\u0637\u0627\u0639", before: moved.map((x) => x.from).filter((v, i, a) => a.indexOf(v) === i).join("\u060C ").slice(0, 120), after: to });
+        return json({ ok: true, count: moved.length, moved, skipped, moves });
       }
       if (p === "/api/freeze") {
         const raw = await env.SCOUT_KV.get("freezes");
@@ -4865,16 +4998,76 @@ var index_default = {
         if (!list) list = [{ id: "camp2027", name: "\u0645\u0639\u0633\u0643\u0631 \u0662\u0660\u0662\u0667", kind: "\u0645\u0639\u0633\u0643\u0631", closed: false, regs: [] }];
         if (req.method === "GET") return json({ acts: list });
         const b = await req.json().catch(() => ({}));
+        const actorX = String(sess.name || "أدمن");
+        const extra = {};
         const a = list.find((x2) => x2.id === b.id);
         if (b.op === "add") {
           list.push({ id: "a" + Date.now(), name: String(b.name || "\u0646\u0634\u0627\u0637").slice(0, 60), kind: String(b.kind || "\u0646\u0634\u0627\u0637").slice(0, 20), closed: false, regs: [], price: Number(b.price || 0) });
         } else if (!a) return bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
         else if (b.op === "register") {
           if (!a.regs.includes(String(b.key))) a.regs.push(String(b.key));
-          if (a.kind === "معسكر") await campCharge(env, a, String(b.key), "add", String(sess.name || "أدمن"));
+          if (a.kind === "معسكر") {
+            const csR = campCasesOf(a);
+            const cR = csR.find((c) => String(c.id) === String(b.caseId || "")) || null;
+            if (cR) { a.caseOf = a.caseOf || {}; a.caseOf[String(b.key)] = String(cR.id); await campCharge(env, a, String(b.key), "set", actorX, cR.price); }
+            else await campCharge(env, a, String(b.key), "add", actorX);
+          }
         } else if (b.op === "unregister") {
           a.regs = a.regs.filter((k) => k !== String(b.key));
-          if (a.kind === "معسكر") await campCharge(env, a, String(b.key), "del", String(sess.name || "أدمن"));
+          if (a.caseOf) delete a.caseOf[String(b.key)];
+          if (a.kind === "معسكر") await campCharge(env, a, String(b.key), "del", actorX);
+        } else if (b.op === "addcase") {
+          if (a.kind !== "معسكر") return bad("الحالات للمعسكر بس");
+          const nmC = String(b.name || "").trim();
+          const prC = Number(b.price);
+          if (!nmC) return bad("اكتب اسم الحالة");
+          if (!(prC >= 0)) return bad("سعر الحالة لازم صفر أو أكتر");
+          a.cases = Array.isArray(a.cases) ? a.cases : [];
+          a.cases.push({ id: "c" + Date.now(), name: nmC.slice(0, 40), price: prC });
+          extra.cases = a.cases.length;
+        } else if (b.op === "editcase") {
+          const csE = Array.isArray(a.cases) ? a.cases : [];
+          const cE = csE.find((x) => String(x.id) === String(b.caseId));
+          if (!cE) return bad("الحالة مش موجودة", 404);
+          if (b.name != null && String(b.name).trim()) cE.name = String(b.name).trim().slice(0, 40);
+          if (b.price != null) {
+            const prE = Number(b.price);
+            if (!(prE >= 0)) return bad("سعر الحالة لازم صفر أو أكتر");
+            if (prE !== Number(cE.price || 0)) {
+              cE.price = prE;
+              // السعر الجديد بيمشي على كل اللي على الحالة، وكل تغيير بيتسجل باسمه
+              extra.cascaded = 0;
+              for (const kE of (a.regs || [])) {
+                if (String((a.caseOf || {})[kE] || "") === String(cE.id)) { await campCharge(env, a, String(kE), "set", actorX, prE); extra.cascaded++; }
+              }
+            }
+          }
+        } else if (b.op === "delcase") {
+          const csD = Array.isArray(a.cases) ? a.cases : [];
+          const cD = csD.find((x) => String(x.id) === String(b.caseId));
+          if (!cD) return bad("الحالة مش موجودة", 404);
+          const onD = (a.regs || []).filter((kD) => String((a.caseOf || {})[kD] || "") === String(cD.id));
+          if (onD.length) return bad("الحالة عليها " + onD.length + " فرد — انقلهم لحالة تانية الأول", 400);
+          a.cases = csD.filter((x) => String(x.id) !== String(cD.id));
+        } else if (b.op === "setcase") {
+          if (a.kind !== "معسكر") return bad("الحالات للمعسكر بس");
+          const kS = String(b.key || "");
+          if (!(a.regs || []).includes(kS)) return bad("الفرد ده مش مسجل في المعسكر", 400);
+          const cidS = String(b.caseId || "");
+          a.caseOf = a.caseOf || {};
+          if (!cidS) { delete a.caseOf[kS]; await campCharge(env, a, kS, "del", actorX); }
+          else {
+            const cS = (Array.isArray(a.cases) ? a.cases : []).find((x) => String(x.id) === cidS);
+            if (!cS) return bad("الحالة مش موجودة", 404);
+            a.caseOf[kS] = cidS;
+            await campCharge(env, a, kS, "set", actorX, cS.price);
+          }
+        } else if (b.op === "setprice") {
+          if (a.kind !== "معسكر") return bad("السعر للمعسكر بس");
+          const prS = Number(b.price);
+          if (!(prS >= 0)) return bad("السعر لازم صفر أو أكتر");
+          if (!(a.regs || []).includes(String(b.key))) return bad("الفرد ده مش مسجل في المعسكر", 400);
+          await campCharge(env, a, String(b.key), "set", actorX, prS);
         } else if (b.op === "close") a.closed = true;
         else if (b.op === "open") a.closed = false;
         else if (b.op === "remove") {
@@ -4883,7 +5076,7 @@ var index_default = {
         }
         else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
         await env.SCOUT_KV.put("acts", JSON.stringify(list));
-        return json({ ok: true, acts: list });
+        return json(Object.assign({ ok: true, acts: list }, extra));
       }
       if (p === "/api/camp") {
         const DEF = { price: 1800, days: 5, buses: [{ name: "\u0623\u062A\u0648\u0628\u064A\u0633 \u0661", cap: 52 }, { name: "\u0623\u062A\u0648\u0628\u064A\u0633 \u0662", cap: 52 }], sched: [], duty: [], teams: [], occ: [], expenses: [] };
@@ -5164,6 +5357,19 @@ var index_default = {
         const keyR = String(bR.key || "").slice(0, 40);
         const defR = RULE_DEFS.find((x) => x.key === keyR);
         if (!defR) return bad("\u0627\u0644\u0642\u0627\u0639\u062f\u0629 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f\u0629", 404);
+        if (bR.op === "toggle") {
+          const kvT = await rulesLoad(env);
+          const curT = kvT[keyR] ? kvT[keyR].enabled !== false : true;
+          kvT[keyR] = {
+            value: kvT[keyR] ? String(kvT[keyR].value) : String(defR.value),
+            enabled: !curT,
+            at: (/* @__PURE__ */ new Date()).toISOString(),
+            by: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40)
+          };
+          await rulesSave(env, kvT);
+          await logEdit(env, { who: sess.name, what: "\u062a\u0634\u063a\u064a\u0644/\u0625\u064a\u0642\u0627\u0641 \u0642\u0627\u0639\u062f\u0629", target: defR.label || keyR, field: keyR, before: curT ? "\u0634\u063a\u0627\u0644\u0629" : "\u0645\u0642\u0641\u0648\u0644\u0629", after: curT ? "\u0645\u0642\u0641\u0648\u0644\u0629" : "\u0634\u063a\u0627\u0644\u0629" });
+          return json({ ok: true, key: keyR, enabled: !curT, src: "kv-rules" });
+        }
         const valR = String(bR.value == null ? "" : bR.value).trim().slice(0, 60);
         if (defR.kind === "num") {
           if (!/^-?\d+(\.\d+)?$/.test(valR)) return bad("\u0627\u0644\u0642\u064a\u0645\u0629 \u0644\u0627\u0632\u0645 \u0631\u0642\u0645");
@@ -5392,8 +5598,13 @@ var index_default = {
               if (a3) {
                 a3.regs = Array.isArray(a3.regs) ? a3.regs : [];
                 if (a3.regs.indexOf(String(b.key)) < 0) a3.regs.push(String(b.key));
+                const csR2 = campCasesOf(a3);
+                const cR2 = csR2.find((c) => String(c.id) === String(b.caseId || "")) || null;
+                if (cR2) { a3.caseOf = a3.caseOf || {}; a3.caseOf[String(b.key)] = String(cR2.id); }
                 await env.SCOUT_KV.put("acts", JSON.stringify(actsL2));
-                await campCharge(env, a3, String(b.key), "add", String(sess.name || "\u0623\u062F\u0645\u0646"));
+                // مع حالات: السعر بييجي من الحالة. من غير حالات: السعر الافتراضي زي الأول.
+                if (cR2) await campCharge(env, a3, String(b.key), "set", String(sess.name || "\u0623\u062F\u0645\u0646"), cR2.price);
+                else if (!csR2.length) await campCharge(env, a3, String(b.key), "add", String(sess.name || "\u0623\u062F\u0645\u0646"));
               }
             }
           } else if (b.op === "unregister") {
@@ -5403,6 +5614,7 @@ var index_default = {
               const a4 = actsL3.find((x3) => String(x3.id) === String(ev.id));
               if (a4) {
                 a4.regs = (Array.isArray(a4.regs) ? a4.regs : []).filter((k) => k !== String(b.key));
+                if (a4.caseOf) delete a4.caseOf[String(b.key)];
                 await env.SCOUT_KV.put("acts", JSON.stringify(actsL3));
                 await campCharge(env, a4, String(b.key), "del", String(sess.name || "\u0623\u062F\u0645\u0646"));
               }
@@ -5652,6 +5864,10 @@ var index_default = {
           const rowP = { id: Date.now(), key: kk, member: String(mP.name || ""), sector: String(mP.sector || ""), stage: stageP, date: dateP, reason: reasonP, by: whoP, ts: nowP };
           listP.push(rowP);
           await env.SCOUT_KV.put("pass_v1", JSON.stringify(listP));
+          if (String(mP.ps || "") !== "\u0645\u062c\u062a\u0627\u0632") {
+            mP.ps = "\u0645\u062c\u062a\u0627\u0632";
+            await docSave(env, docP);
+          }
           await logEdit(env, { who: whoP, what: "\u062a\u0633\u062c\u064a\u0644 \u0627\u062c\u062a\u064a\u0627\u0632", target: String(mP.name || kk), field: "\u0627\u0644\u0627\u062c\u062a\u064a\u0627\u0632", before: "", after: stageP + " \u00b7 " + dateP });
           return json({ ok: true, item: rowP, stats: statsP(), src: "kv-pass" });
         }
@@ -5702,6 +5918,7 @@ var index_default = {
         }
         const b = await req.json().catch(() => ({}));
         const data = { years: kv.years || [], history: kv.history || {} };
+        try {
         if (b.op === "price" || b.op === "add") {
           const label = String(b.label || "").trim().slice(0, 20);
           const price = Number(b.price);
@@ -5750,7 +5967,7 @@ var index_default = {
             });
           });
           data.years.push({ label, closedAt: (/* @__PURE__ */ new Date()).toISOString(), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), people: keys.size });
-          await env.DB.prepare("INSERT INTO lk_year(label, price, closed_at, closed_by, people) VALUES(?,?,?,?,?) ON CONFLICT(label) DO NOTHING").bind(label, Number(b.price || 0), (/* @__PURE__ */ new Date()).toISOString(), String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), keys.size).run();
+          await env.DB.prepare("INSERT INTO lk_year(label, price, closed_at, closed_by, people) VALUES(?,?,?,?,?) ON CONFLICT(label) DO UPDATE SET closed_at = excluded.closed_at, closed_by = excluded.closed_by, people = excluded.people").bind(label, Number(b.price || 0), (/* @__PURE__ */ new Date()).toISOString(), String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), keys.size).run();
         } else if (b.op === "delYear") {
           const label = String(b.label);
           data.years = (data.years || []).filter((y) => y.label !== label);
@@ -5764,6 +5981,9 @@ var index_default = {
           if (!row) return bad("\u0627\u0644\u0633\u0646\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
           row.passPct = Number(b.pct || 0);
         } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        } catch (e) {
+          return bad("\u0645\u062e\u0632\u0646 \u0627\u0644\u0633\u0646\u0648\u0627\u062a \u0645\u0634 \u0645\u062a\u0627\u062d \u062f\u0644\u0648\u0642\u062a\u064a \u2014 \u0645\u0641\u064a\u0634 \u0627\u062a\u0635\u0627\u0644 \u0628\u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a", 503);
+        }
         await env.SCOUT_KV.put("years", JSON.stringify(data));
         return json(Object.assign({ ok: true, src: "d1" }, data));
       }
