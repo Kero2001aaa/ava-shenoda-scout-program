@@ -5778,6 +5778,7 @@ var index_default = {
         }
         const b = await req.json().catch(() => ({}));
         const data = { years: kv.years || [], history: kv.history || {} };
+        try {
         if (b.op === "price" || b.op === "add") {
           const label = String(b.label || "").trim().slice(0, 20);
           const price = Number(b.price);
@@ -5840,6 +5841,9 @@ var index_default = {
           if (!row) return bad("\u0627\u0644\u0633\u0646\u0629 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
           row.passPct = Number(b.pct || 0);
         } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+        } catch (e) {
+          return bad("\u0645\u062e\u0632\u0646 \u0627\u0644\u0633\u0646\u0648\u0627\u062a \u0645\u0634 \u0645\u062a\u0627\u062d \u062f\u0644\u0648\u0642\u062a\u064a \u2014 \u0645\u0641\u064a\u0634 \u0627\u062a\u0635\u0627\u0644 \u0628\u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a", 503);
+        }
         await env.SCOUT_KV.put("years", JSON.stringify(data));
         return json(Object.assign({ ok: true, src: "d1" }, data));
       }
