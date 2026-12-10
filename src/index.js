@@ -5827,7 +5827,7 @@ var index_default = {
             });
           });
           data.years.push({ label, closedAt: (/* @__PURE__ */ new Date()).toISOString(), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), people: keys.size });
-          await env.DB.prepare("INSERT INTO lk_year(label, price, closed_at, closed_by, people) VALUES(?,?,?,?,?) ON CONFLICT(label) DO NOTHING").bind(label, Number(b.price || 0), (/* @__PURE__ */ new Date()).toISOString(), String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), keys.size).run();
+          await env.DB.prepare("INSERT INTO lk_year(label, price, closed_at, closed_by, people) VALUES(?,?,?,?,?) ON CONFLICT(label) DO UPDATE SET closed_at = excluded.closed_at, closed_by = excluded.closed_by, people = excluded.people").bind(label, Number(b.price || 0), (/* @__PURE__ */ new Date()).toISOString(), String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), keys.size).run();
         } else if (b.op === "delYear") {
           const label = String(b.label);
           data.years = (data.years || []).filter((y) => y.label !== label);
