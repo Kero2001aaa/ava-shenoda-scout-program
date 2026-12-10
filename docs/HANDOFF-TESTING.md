@@ -9,7 +9,7 @@ Branch: `slice2-writes`. Scratch DB: `scout_test` (never the live tables). No de
 | 1 roles/permissions | done | `ae77a96` |
 | 2 accounts | done | `1ee7d06` |
 | 3 members | done | `50e24fa` |
-| 4 money | partially verified, one open defect | see below |
+| 4 money | done | `pending commit` |
 | 5 camp | not started | |
 | 6 store/custody | not started | |
 | 7 attendance/structure/positions | not started | |
@@ -32,9 +32,11 @@ Branch: `slice2-writes`. Scratch DB: `scout_test` (never the live tables). No de
 1. An unknown member key was not refused: with no `real_data` key present the legacy path skipped the existence check and fell through to the cash insert. It now returns 400 `الفرد مش موجود في قايمة الأفراد`.
 2. Both `rel_cash` inserts (`recordPayment` and `voidPayment`) used `INSERT ... SELECT` without an `id`, so they threw `null value in column "id" of relation "rel_cash"` (a 500). They now allocate `id` explicitly.
 
-## Stage 4 open defect (next run)
+## Stage 4 defect fixed in the same round
 
-Voiding a payment does **not** reverse its cash entry. `rel_payment` gets `voided = 1` and a refund receipt is returned, but no cash-out row is written: `rel_cash` keeps the original `in` row, so the cash book overstates money by the voided amount. Also every `rel_cash` row written by the doc path has `payment_id = NULL`, so a cash row cannot be traced back to its payment. The doc-path void scans the kv `cash` books for the receipt, finds nothing, and returns `cash_reversed: 0` instead of failing loudly.
+Voiding a payment left the money in the cash box. Fixed three ways: `cashLoad` now joins `rel_payment` so every cash line knows its receipt and payment id, `cashSave` writes `payment_id` on every line it inserts, and the void matches its cash line by receipt or by the receipt inside the note, and refuses to reverse twice.
+
+Proof on the scratch db: cash total 4200.00 -> pay 400 -> 4600.00 -> cancel -> 4200.00. Both cash lines of that payment carry `payment_id = 102`, and the payment row is marked voided.
 
 ## How to run the harnesses
 
