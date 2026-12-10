@@ -402,17 +402,18 @@
         if (d.pays && d.pays.length) {
           html += '<div class="sec-h"><span class="sec-n">إيصالات</span><span class="sec-c">' + d.pays.length + '</span></div>' +
             d.pays.map(function (p) {
-              return '<div class="v3"><div class="mhead"><b>' + esc(p.receipt || '') + '</b><span class="chip paid">' + nm(p.amount) + '</span></div>' +
-                '<div class="mrow-s">' + esc(p.name || '') + ' · ' + esc(p.sector || '') + '</div></div>';
+              const goCard = p.member_id ? ('<a class="v3" href="#/card?id=' + esc(String(p.member_id)) + '" style="display:block;text-decoration:none;color:inherit">') : '<div class="v3">';
+              return goCard + '<div class="mhead"><b>' + esc(p.receipt || '') + '</b><span class="chip paid">' + nm(p.amount) + '</span></div>' +
+                '<div class="mrow-s">' + esc(p.name || '') + ' · ' + esc(p.sector || '') + '</div>' + (p.member_id ? '</a>' : '</div>');
             }).join('');
         }
         if (d.camps && d.camps.length) {
           html += '<div class="sec-h"><span class="sec-n">معسكرات</span><span class="sec-c">' + d.camps.length + '</span></div>' +
-            d.camps.map(function (c) { return '<div class="v3"><div class="mhead"><b>' + esc(c.name) + '</b><span class="chip">' + nm(c.price) + '</span></div></div>'; }).join('');
+            d.camps.map(function (c) { return '<a class="v3" href="#/events" style="display:block;text-decoration:none;color:inherit"><div class="mhead"><b>' + esc(c.name) + '</b><span class="chip">' + nm(c.price) + '</span></div><div class="mrow-s">افتح شاشة المعسكرات</div></a>'; }).join('');
         }
         if (d.custody && d.custody.length) {
           html += '<div class="sec-h"><span class="sec-n">عهد</span><span class="sec-c">' + d.custody.length + '</span></div>' +
-            d.custody.map(function (c) { return '<div class="v3"><div class="mhead"><b>' + esc(c.item) + '</b><span class="chip">' + esc(c.direction) + ' ' + nm(c.qty) + '</span></div><div class="mrow-s">' + esc(c.name || '') + '</div></div>'; }).join('');
+            d.custody.map(function (c) { return '<a class="v3" href="#/store" style="display:block;text-decoration:none;color:inherit"><div class="mhead"><b>' + esc(c.item) + '</b><span class="chip">' + esc(c.direction) + ' ' + nm(c.qty) + '</span></div><div class="mrow-s">' + esc(c.name || '') + ' · افتح شاشة المخزن</div></a>'; }).join('');
         }
         out.innerHTML = html;
       }, 350);
