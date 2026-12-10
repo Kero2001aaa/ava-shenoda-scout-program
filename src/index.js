@@ -1730,8 +1730,7 @@ var applyMemberEdit = /* @__PURE__ */ __name(async (env, sess, ids, patch, actor
     const ts = (/* @__PURE__ */ new Date()).toISOString();
     await env.DB.prepare("UPDATE members SET " + sets.join(", ") + ", updated_at = ? WHERE id = ?").bind(...binds, ts, id).run();
     for (const c of ch) {
-      await env.DB.prepare("INSERT INTO audit(ts, actor, action, member_id, detail) VALUES(?,?,?,?,?)").bind(ts, who, "\u062A\u0639\u062F\u064A\u0644 \u0641\u0631\u062F", id, c.field + ": " + (c.before || "\u0641\u0627\u0636\u064A") + " \u2192 " + (c.after || "\u0641\u0627\u0636\u064A")).run();
-      await logEdit(env, { who, what: "\u062A\u0639\u062F\u064A\u0644 \u0641\u0631\u062F", target: String(id), field: c.field, before: c.before, after: c.after });
+            await logEdit(env, { who, what: "\u062A\u0639\u062F\u064A\u0644 \u0641\u0631\u062F", target: String(id), field: c.field, before: c.before, after: c.after });
     }
     await cardDrop(env, id);
   }
@@ -6709,13 +6708,51 @@ if (p === "/api/master-pass" && req.method === "POST") {
         if (b.op === "apply") {
           const items = (Array.isArray(b.items) ? b.items : []).slice(0, 5e3).map((it) => ({ key: String(it.key || "").slice(0, 120), field: String(it.field || ""), value: it.value })).filter((it) => it.key && FIELDS.indexOf(it.field) >= 0);
           if (!items.length) return bad("\u0645\u0641\u064A\u0634 \u062A\u063A\u064A\u064A\u0631\u0627\u062A");
+          // installments: the import logs the plan, and must also apply the installment change
+          // to the member row, through the same gate as the member edit (money permission,
+          // non-negative amount, audit entry).
+          const instFields = ["p1", "p2", "p3"];
+          const instItems = items.filter((it) => instFields.indexOf(it.field) >= 0);
+          const applied = [];
+          const refused = [];
+          if (instItems.length) {
+            if (!canWrite(sess, "money")) {
+              instItems.forEach((it) => refused.push({ key: it.key, field: it.field, reason: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u062a\u0639\u062f\u064a\u0644 \u0627\u0644\u0623\u0642\u0633\u0627\u0637 \u0645\u062d\u062a\u0627\u062c \u0635\u0644\u0627\u062d\u064a\u0629 \u0641\u0644\u0648\u0633" }));
+            } else {
+              const byKey = {};
+              instItems.forEach((it) => { (byKey[it.key] = byKey[it.key] || []).push(it); });
+              for (const kk of Object.keys(byKey)) {
+                const mrow = await env.DB.prepare("SELECT id FROM members WHERE k = ?").bind(String(kk)).first();
+                if (!mrow) {
+                  byKey[kk].forEach((it) => refused.push({ key: kk, field: it.field, reason: "\u0627\u0644\u0641\u0631\u062f \u0645\u0634 \u0645\u0648\u062c\u0648\u062f" }));
+                  continue;
+                }
+                const patch = {};
+                byKey[kk].forEach((it) => { patch[it.field] = it.value; });
+                const res = await applyMemberEdit(env, sess, [mrow.id], patch, String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645"), false);
+                if (res && res.error) {
+                  byKey[kk].forEach((it) => refused.push({ key: kk, field: it.field, reason: String(res.error) }));
+                } else {
+                  byKey[kk].forEach((it) => applied.push({ key: kk, field: it.field, value: it.value, changed: !!(res && res.updated) }));
+                }
+              }
+            }
+          }
           const people = new Set(items.map((i2) => i2.key)).size;
           const rec = { id: Date.now(), ts: (/* @__PURE__ */ new Date()).toISOString(), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), note: String(b.note || "").slice(0, 160), count: items.length, people, items };
           log.push(rec);
           while (log.length > 60) log.shift();
           await env.SCOUT_KV.put("imports", JSON.stringify(log));
           await logEdit(env, { who: rec.who, what: "\u0627\u0633\u062A\u064A\u0631\u0627\u062F \u0645\u0644\u0641", target: rec.people + " \u0641\u0631\u062F", field: rec.note, before: "", after: rec.count + " \u062A\u063A\u064A\u064A\u0631" });
-          return json({ ok: true, rec: { id: rec.id, ts: rec.ts, count: rec.count, people: rec.people } });
+          if (refused.length) {
+            return json({
+              ok: false, partial: applied.length > 0,
+              error: "\u0627\u062a\u0637\u0628\u0642 " + applied.length + " \u0648\u0627\u062a\u0631\u0641\u0636 " + refused.length + " \u2014 \u0634\u0648\u0641 \u0627\u0644\u062a\u0641\u0627\u0635\u064a\u0644",
+              applied, refused,
+              rec: { id: rec.id, ts: rec.ts, count: rec.count, people: rec.people }
+            });
+          }
+          return json({ ok: true, applied, refused, rec: { id: rec.id, ts: rec.ts, count: rec.count, people: rec.people } });
         }
         if (b.op === "revert") {
           const id = Number(b.id);
