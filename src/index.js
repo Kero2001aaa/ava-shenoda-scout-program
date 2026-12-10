@@ -1735,6 +1735,11 @@ async function bumpStamp(env) {
     await env.DB.prepare("INSERT INTO cache_stamp(family, ver) VALUES('all', ?) ON CONFLICT(family) DO UPDATE SET ver = excluded.ver").bind(Date.now()).run();
   } catch (e) {}
 }
+function hasSessCookie(req) {
+  const c = String(req.headers.get("cookie") || "");
+  if (/scout_sid=|scout_auth=/.test(c)) return true;
+  return !!String(req.headers.get("x-scout-session") || "");
+}
 async function sigOf(req) {
   const c = req.headers.get("cookie") || req.headers.get("x-scout-session") || "";
   try {
@@ -1747,6 +1752,9 @@ async function sigOf(req) {
 async function cacheGet(req, env) {
   const u = new URL(req.url);
   if (CACHE_PATHS.indexOf(u.pathname) < 0) return null;
+  // الرد المخزّن بيتقدم لجلسة بعينها بس: أي طلب من غير كوكي جلسة (زائر) بيتخطى الكاش
+  // وبيعدي على بوابة الصلاحيات، عشان مايتقدملهوش رد اتخزن بصلاحية حد تاني.
+  if (!hasSessCookie(req)) return null;
   if (u.searchParams.get("nocache") === "1") return null;
   const ver = await stampVer(env);
   if (ver == null) return null;
@@ -1760,6 +1768,7 @@ async function cacheGet(req, env) {
 async function cachePut(req, env, res) {
   const u = new URL(req.url);
   if (CACHE_PATHS.indexOf(u.pathname) < 0) return;
+  if (!hasSessCookie(req)) return;
   if (u.searchParams.get("nocache") === "1") return;
   if (!res || res.status !== 200) return;
   const ct = res.headers.get("content-type") || "";
