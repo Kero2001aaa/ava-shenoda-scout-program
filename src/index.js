@@ -4591,7 +4591,7 @@ var index_default = {
             }
             // D5: مفيش دفع زيادة من غير تأكيد وسبب مكتوب. الباقي بيتحسب من نفس مصدر المطلوب.
             const leftP = Number(docLeft(mP, docP) || 0);
-            const overP = Number(b.over_reason || "").trim().slice(0, 200);
+            const overP = String(b.over_reason || "").trim().slice(0, 200);
             if (amount > leftP + 0.001) {
               if (!overP) return json({ error: "المبلغ أكبر من الباقي (" + leftP + " ج.م) — محتاج تأكيد وسبب مكتوب", need_over_reason: true, left: leftP, over: Number((amount - leftP).toFixed(2)), code: 409 }, 409);
             }
