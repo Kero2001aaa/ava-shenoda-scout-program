@@ -11,7 +11,7 @@ Branch: `slice2-writes`. Scratch DB: `scout_test` (never the live tables). No de
 | 3 members | done | `50e24fa` |
 | 4 money | done | `pending commit` |
 | 5 camp | done | `pending commit` |
-| 6 store/custody | not started | |
+| 6 store/custody | done | `pending commit` |
 | 7 attendance/structure/positions | not started | |
 | 8 events/badges/freeze/password requests/print templates | not started | |
 | 9 reports/export/audit/login log/settings | not started | |
@@ -43,6 +43,13 @@ Proof on the scratch db: cash total 4200.00 -> pay 400 -> 4600.00 -> cancel -> 4
 A camp payment was never counted as camp money: the camp id in the activities list is text (`camp2027`) while `rel_payment.camp_id` is an integer, so the link was dropped on save and the finance screen counted every camp payment as a general payment. Added `rel_payment.camp_key text` (migration `migrations-stage5.sql`, additive only), write it on save, read it back into `campId`, and the finance screen now counts camp payments. Proven on the scratch db: register -> finance regs 1, pay 900 -> `paid` 900, cancel -> `paid` 0, unregister -> `regs` 0.
 
 Note: a camp that has cases shows `expected = 0` for a member with no case assigned. That is by design (no invented price), not a defect.
+
+## Stage 6 fixed (two defects, one systemic)
+
+1. `env.DB.batch` ran its statements in parallel (`Promise.all` in `server.js`). Any statement that read a row written earlier in the same batch found nothing, so those steps silently did nothing: the cash line after a payment insert, the item delete after the custody unlink. It now runs them one after another in order.
+2. Deleting a store item was a silent no-op in tables mode: the API answered `ok` and the item stayed in `lk_item`, because the store save path skipped deletes on purpose while the kv-style store handler is the one that runs. The save now unlinks any custody line and deletes the row.
+
+Proved on the scratch db: add item qty 10 -> take out 4 (qty 6, custody line 4) -> return -> approve (qty back to 10) -> delete -> the row is gone.
 
 ## Stage 5 starting notes (camp)
 
