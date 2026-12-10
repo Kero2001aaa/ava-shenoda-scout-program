@@ -10,7 +10,7 @@ Branch: `slice2-writes`. Scratch DB: `scout_test` (never the live tables). No de
 | 2 accounts | done | `1ee7d06` |
 | 3 members | done | `50e24fa` |
 | 4 money | done | `pending commit` |
-| 5 camp | not started | |
+| 5 camp | done | `pending commit` |
 | 6 store/custody | not started | |
 | 7 attendance/structure/positions | not started | |
 | 8 events/badges/freeze/password requests/print templates | not started | |
@@ -37,6 +37,12 @@ Branch: `slice2-writes`. Scratch DB: `scout_test` (never the live tables). No de
 Voiding a payment left the money in the cash box. Fixed three ways: `cashLoad` now joins `rel_payment` so every cash line knows its receipt and payment id, `cashSave` writes `payment_id` on every line it inserts, and the void matches its cash line by receipt or by the receipt inside the note, and refuses to reverse twice.
 
 Proof on the scratch db: cash total 4200.00 -> pay 400 -> 4600.00 -> cancel -> 4200.00. Both cash lines of that payment carry `payment_id = 102`, and the payment row is marked voided.
+
+## Stage 5 fixed
+
+A camp payment was never counted as camp money: the camp id in the activities list is text (`camp2027`) while `rel_payment.camp_id` is an integer, so the link was dropped on save and the finance screen counted every camp payment as a general payment. Added `rel_payment.camp_key text` (migration `migrations-stage5.sql`, additive only), write it on save, read it back into `campId`, and the finance screen now counts camp payments. Proven on the scratch db: register -> finance regs 1, pay 900 -> `paid` 900, cancel -> `paid` 0, unregister -> `regs` 0.
+
+Note: a camp that has cases shows `expected = 0` for a member with no case assigned. That is by design (no invented price), not a defect.
 
 ## Stage 5 starting notes (camp)
 
