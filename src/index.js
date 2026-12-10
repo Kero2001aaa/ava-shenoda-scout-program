@@ -217,6 +217,8 @@ var normDigits = /* @__PURE__ */ __name((v) => String(v == null ? "" : v).replac
 }), "normDigits");
 // ===== حالة الحساب الفعلية: KV + تجاوز فوري في D1 وقت الموافقة =====
 var accOverride = /* @__PURE__ */ __name(async (env, user) => {
+  // في وضع الجداول الحالة مصدرها users.status، فمفيش تجاوز منفصل يتعارض معاه
+  if (tablesMode(env)) return "";
   try {
     const r = await env.DB.prepare("SELECT v FROM meta WHERE k = ?").bind("acc:" + String(user || "")).first();
     return r && r.v != null ? String(r.v) : "";
@@ -225,6 +227,14 @@ var accOverride = /* @__PURE__ */ __name(async (env, user) => {
   }
 }, "accOverride");
 var accSetOverride = /* @__PURE__ */ __name(async (env, user, status) => {
+  if (tablesMode(env)) {
+    try {
+      const stT = String(status || "");
+      const onT = stT === "active";
+      await env.DB.prepare("UPDATE users SET status = ?, active = ? WHERE username = ?").bind(stT || "active", onT, String(user || "")).run();
+    } catch (e) {}
+    return;
+  }
   try {
     await env.DB.prepare("INSERT INTO meta(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind("acc:" + String(user || ""), String(status || "")).run();
   } catch (e) {
@@ -393,6 +403,8 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
 var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
+/* صلاحيات حساب القمة: نفس FULL_PERMS ومعاها المفاتيح اللي كانت للماستر بس (كلمة سر مؤقتة، السجل، الملاحظات، الهيكل، الإعدادات، كلمة سر الأدمن). */
+var TOP_PERMS = Object.assign({}, FULL_PERMS, { resets: "edit", notes: "edit", audit: "edit", ownerpass: "edit", struct: "edit", settings: "edit" });
 var BUILD_STAMP = "2026-12-09-abs-12";
 var RULES_KEY = "rules_v1";
 var RULE_DEFS = [
@@ -623,6 +635,11 @@ var purgeVoid = /* @__PURE__ */ __name(async (env, receipt0, actor) => {
   return { ok: true, receipt, id: p0.id, amount: p0.amount, cash_removed: cn ? cn.n : 0 };
 }, "purgeVoid");
 var kvJson = /* @__PURE__ */ __name(async (env, k, dflt2) => {
+  if (tablesMode(env)) {
+    if (k === "accounts") return await accLoadTbl(env);
+    if (k === "sessions") return await sessLoadTbl(env);
+    if (k === "settings") return await settingsLoadTbl(env);
+  }
   try {
     const v = await env.SCOUT_KV.get(k);
     return v ? JSON.parse(v) : dflt2;
@@ -630,6 +647,146 @@ var kvJson = /* @__PURE__ */ __name(async (env, k, dflt2) => {
     return dflt2;
   }
 }, "kvJson");
+
+/* ===== جسر الجداول: الحسابات والجلسات والإعدادات والأدوار =====
+   في وضع DATA_MODE=tables المفاتيح دي بتتقرا وتتكتب في الجداول العلائقية
+   (users / sessions / settings / lk_role) بدل مستندات kv.
+   الشكل اللي بيرجع للكود هو نفسه شكل المستند بالظبط، فكل المسارات القديمة
+   بتكمل زي ما هي من غير أي تغيير. */
+function tablesMode(env) {
+  return String((env && env.DATA_MODE) || "").toLowerCase() === "tables";
+}
+var ACC_SELECT = "id, username, name, role_id, perms, salt, hash, active, status, nid, phone, birth, sector, stage, note, member_key, phone_verified, verify_code, approver, approver_scope, source, pass_changed, pass_via, decided_by, decided_at, created";
+function accFromRow(r) {
+  return {
+    id: String(r.id == null ? "" : r.id),
+    user: String(r.username == null ? "" : r.username),
+    name: String(r.name == null ? "" : r.name),
+    roleId: r.role_id == null ? "" : String(r.role_id),
+    perms: r.perms && typeof r.perms === "object" ? r.perms : {},
+    salt: r.salt || "",
+    hash: r.hash || "",
+    active: r.active === false ? false : true,
+    status: r.status || "active",
+    nid: r.nid || "",
+    phone: r.phone || "",
+    birth: r.birth || "",
+    sector: r.sector || "",
+    stage: r.stage || "",
+    note: r.note || "",
+    memberKey: r.member_key || "",
+    phone_verified: !!r.phone_verified,
+    verify_code: r.verify_code || "",
+    approver: r.approver || "",
+    approver_scope: r.approver_scope || "",
+    source: r.source || "",
+    pass_changed: r.pass_changed ? new Date(r.pass_changed).toISOString() : "",
+    pass_via: r.pass_via || "",
+    decided_by: r.decided_by || "",
+    decided_at: r.decided_at ? new Date(r.decided_at).toISOString() : "",
+    created: r.created ? new Date(r.created).toISOString() : ""
+  };
+}
+function accToRow(a) {
+  return [
+    String(a.id || ""), String(a.user || ""), String(a.name || ""),
+    a.roleId ? String(a.roleId) : null,
+    JSON.stringify(a.perms && typeof a.perms === "object" ? a.perms : {}),
+    a.salt || "", a.hash || "",
+    a.active === false ? false : true,
+    String(a.status || "active"),
+    a.nid || "", a.phone || "", a.birth || "", a.sector || "", a.stage || "", a.note || "",
+    a.memberKey || "", !!a.phone_verified, a.verify_code || "", a.approver || "", a.approver_scope || "",
+    a.source || "", a.pass_changed || null, a.pass_via || "", a.decided_by || "", a.decided_at || null, a.created || null
+  ];
+}
+async function accLoadTbl(env) {
+  const r = await env.DB.prepare("SELECT " + ACC_SELECT + " FROM users ORDER BY created NULLS LAST, id").all();
+  return (r.results || []).map(accFromRow);
+}
+async function accSaveTbl(env, arr) {
+  const list = (Array.isArray(arr) ? arr : []).filter((a) => a && a.id);
+  const sqlIns = "INSERT INTO users (" + ACC_SELECT + ") VALUES (?,?,?,?,?::jsonb,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET " +
+    ACC_SELECT.split(", ").filter((c) => c !== "id").map((c) => c + " = EXCLUDED." + c).join(", ");
+  for (const a of list) {
+    await env.DB.prepare(sqlIns).bind.apply(null, accToRow(a)).run();
+  }
+  const keep = list.map((a) => String(a.id));
+  const cur = await env.DB.prepare("SELECT id FROM users").all();
+  for (const row of (cur.results || [])) {
+    const id = String(row.id);
+    if (keep.indexOf(id) >= 0) continue;
+    await env.DB.prepare("DELETE FROM sessions WHERE uid = ?").bind(id).run();
+    await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id).run();
+  }
+  return true;
+}
+async function sessLoadTbl(env) {
+  const r = await env.DB.prepare("SELECT token, uid, ts, temp, code_key FROM sessions").all();
+  const out = {};
+  (r.results || []).forEach((x) => {
+    out[String(x.token)] = {
+      uid: x.uid == null ? "" : String(x.uid),
+      ts: x.ts ? new Date(x.ts).toISOString() : "",
+      temp: x.temp ? 1 : 0,
+      codeKey: x.code_key || ""
+    };
+  });
+  return out;
+}
+async function sessSaveTbl(env, obj) {
+  const o = obj && typeof obj === "object" ? obj : {};
+  const toks = Object.keys(o);
+  for (const t of toks) {
+    const s = o[t] || {};
+    await env.DB.prepare("INSERT INTO sessions (token, uid, ts, temp, code_key) VALUES (?,?,?,?,?) ON CONFLICT (token) DO UPDATE SET uid = EXCLUDED.uid, ts = EXCLUDED.ts, temp = EXCLUDED.temp, code_key = EXCLUDED.code_key")
+      .bind(String(t), s.uid ? String(s.uid) : null, s.ts || null, !!s.temp, s.codeKey || "").run();
+  }
+  const cur = await env.DB.prepare("SELECT token FROM sessions").all();
+  for (const row of (cur.results || [])) {
+    if (toks.indexOf(String(row.token)) < 0) await env.DB.prepare("DELETE FROM sessions WHERE token = ?").bind(String(row.token)).run();
+  }
+  return true;
+}
+async function settingsLoadTbl(env) {
+  const r = await env.DB.prepare("SELECT data FROM settings WHERE id = 1").first();
+  const st = r && r.data && typeof r.data === "object" ? r.data : {};
+  const rl = await env.DB.prepare("SELECT id, name, perms, sort FROM lk_role ORDER BY sort NULLS LAST, id").all();
+  const roles = (rl.results || []).map((x) => ({ id: String(x.id), name: String(x.name || x.id), perms: x.perms && typeof x.perms === "object" ? x.perms : {}, sort: x.sort == null ? 0 : Number(x.sort) }));
+  if (roles.length) st.roles = roles;
+  else if (!Array.isArray(st.roles)) st.roles = [];
+  return st;
+}
+async function settingsSaveTbl(env, st) {
+  const data = Object.assign({}, st && typeof st === "object" ? st : {});
+  const roles = Array.isArray(data.roles) ? data.roles.filter((r) => r && r.id) : [];
+  delete data.roles;
+  await env.DB.prepare("INSERT INTO settings (id, data, updated_at) VALUES (1, ?::jsonb, now()) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()")
+    .bind(JSON.stringify(data)).run();
+  for (let i = 0; i < roles.length; i++) {
+    const r = roles[i];
+    await env.DB.prepare("INSERT INTO lk_role (id, name, perms, sort) VALUES (?,?,?::jsonb,?) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, perms = EXCLUDED.perms, sort = EXCLUDED.sort")
+      .bind(String(r.id), String(r.name || r.id), JSON.stringify(r.perms && typeof r.perms === "object" ? r.perms : {}), i).run();
+  }
+  const cur = await env.DB.prepare("SELECT id FROM lk_role").all();
+  for (const row of (cur.results || [])) {
+    if (roles.some((r) => String(r.id) === String(row.id))) continue;
+    const used = await env.DB.prepare("SELECT count(*) AS n FROM users WHERE role_id = ?").bind(String(row.id)).first();
+    if (used && Number(used.n) > 0) continue;
+    await env.DB.prepare("DELETE FROM lk_role WHERE id = ?").bind(String(row.id)).run();
+  }
+  return true;
+}
+async function kvPut(env, k, obj) {
+  if (tablesMode(env)) {
+    if (k === "accounts") return accSaveTbl(env, obj);
+    if (k === "sessions") return sessSaveTbl(env, obj);
+    if (k === "settings") return settingsSaveTbl(env, obj);
+  }
+  await env.SCOUT_KV.put(k, JSON.stringify(obj));
+  return true;
+}
+
 var cardDrop = /* @__PURE__ */ __name(async (env, id) => {
   const k = Number(id || 0);
   if (!k) return;
@@ -807,7 +964,28 @@ var ROUTE_ACT = {
   "/api/store": "view", "/api/att": "view"
 };
 // مسارات الدخول نفسها: مبتتحسبش على البوابة (مفيش جلسة قبلها)
-var PUBLIC_API = ["/api/login", "/api/forgot", "/api/setup", "/api/signup", "/api/verify/status", "/api/logout", "/api/me", "/api/health", "/api/sectors-public", "/api/visit", "/api/wa/inbound", "/api/export/reference", "/api/reset/use"];
+/* ===== أول مرة: كارت إنشاء أول حساب أدمن =====
+   بيظهر في شاشة الدخول بس لما مفيش أي حساب في القاعدة. المسار نفسه بيقفل
+   بمجرد ما يبقى فيه حساب واحد، فمش باب خلفي دائم. */
+var FIRST_RUN_CARD = '<div id="firstRun" style="background:#f6f8fb;border:1px solid #d5dae6;border-radius:12px;padding:12px;margin-bottom:14px;text-align:start">'
+  + '<div style="font-weight:700;margin-bottom:6px;font-size:16px">أول مرة: إنشاء حساب الأدمن</div>'
+  + '<div style="color:#5b6673;font-size:13px;line-height:1.7;margin-bottom:12px">مفيش أي حساب على البرنامج لسه. اكتب اسم مستخدم واسم وكلمة سر، وده يبقى أول حساب وأدمن كامل.</div>'
+  + '<input id="frUser" placeholder="اسم المستخدم (حروف إنجليزي)" style="width:100%;box-sizing:border-box;padding:10px;margin-bottom:8px;border:1px solid #cfd8e3;border-radius:10px;font:inherit">'
+  + '<input id="frName" placeholder="الاسم" style="width:100%;box-sizing:border-box;padding:10px;margin-bottom:8px;border:1px solid #cfd8e3;border-radius:10px;font:inherit">'
+  + '<input id="frPass" type="password" placeholder="كلمة السر (٨ حروف على الأقل)" style="width:100%;box-sizing:border-box;padding:10px;margin-bottom:10px;border:1px solid #cfd8e3;border-radius:10px;font:inherit">'
+  + '<button id="frGo" style="width:100%;padding:11px;border:0;border-radius:10px;background:#0f6b4f;color:#fff;font-weight:700;font:inherit">إنشاء الحساب</button>'
+  + '<div id="frMsg" style="margin-top:10px;font-size:13px;color:#b3261e"></div>'
+  + '<scr' + 'ipt>(function(){var g=document.getElementById("frGo");if(!g)return;g.onclick=async function(){var u=document.getElementById("frUser").value.trim(),n=document.getElementById("frName").value.trim(),p=document.getElementById("frPass").value,m=document.getElementById("frMsg");m.style.color="#b3261e";try{var r=await fetch("/api/first-run",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:u,name:n,pass:p})});var j=await r.json();if(!r.ok){m.textContent=j.error||"مش عارف أعمل الحساب";return}var l=await fetch("/api/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({user:u,pass:p})});if(l.ok){location.href="/"}else{m.style.color="#0f6b4f";m.textContent="اتعمل الحساب — سجّل دخول بيه دلوقتي"}}catch(e){m.textContent="حصلت مشكلة في الاتصال"}}})();</scr' + 'ipt>'
+  + '</div>';
+async function loginHtmlFor(env) {
+  var html = LOGIN_HTML;
+  try {
+    if ((await kvJson(env, "accounts", [])).length === 0) html = html.replace('<body><div class="box">', '<body><div class="box">' + FIRST_RUN_CARD);
+  } catch (e) {}
+  return html;
+}
+
+var PUBLIC_API = ["/api/first-run", "/api/login", "/api/forgot", "/api/setup", "/api/signup", "/api/verify/status", "/api/logout", "/api/me", "/api/health", "/api/sectors-public", "/api/visit", "/api/wa/inbound", "/api/export/reference", "/api/reset/use"];
 // ===== كلمة السر المؤقتة: صلاحية لوحدها (resets) + بتشتغل مرة واحدة بالعد مش بالوقت =====
 var RESET_ALPHA = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 var resetCanEdit = /* @__PURE__ */ __name((sess) => lv(sess, "resets") === "edit", "resetCanEdit");
@@ -2318,7 +2496,7 @@ async function docRoute(p, req, env, sess, u) {
   const scoped = (list) => (sc ? list.filter((m) => m.sector === sc) : list);
   // قفل القراءة العامة على مسار المستند: نفس سلوك مسار الجداول (الحي) — أي قراءة
   // من غير جلسة بتترفض 401، ما عدا مسارات الدخول والتسجيل اللي لازم تفضل مفتوحة.
-  const PUB_OK = ["/api/me", "/api/login", "/api/logout", "/api/signup", "/api/sectors-public", "/api/health", "/api/version"];
+  const PUB_OK = ["/api/me", "/api/first-run", "/api/login", "/api/logout", "/api/signup", "/api/sectors-public", "/api/health", "/api/version"];
   if ((!sess || sess.kind === "public") && p.indexOf("/api/") === 0 && PUB_OK.indexOf(p) < 0) {
     return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
   }
@@ -3086,7 +3264,7 @@ async function docRoute(p, req, env, sess, u) {
       });
       settings.exceptions = ex;
       settings.roles = rl;
-      await env.SCOUT_KV.put("settings", JSON.stringify(settings));
+      await kvPut(env, "settings", settings);
     }
     return json({ ok: true, saved: true, positions: positions.length, titles: titles.length, roles: rolesN, roles_new: rolesNew, src: "kv-doc",
       note: "الهيكل والقايمة اتحفظوا. ربط المناصب بأفراد محتاج جدول المناصب اللي مش موجود في النظام الجديد، فمفيش صفوف مناصب بتتكتب." });
@@ -3256,6 +3434,38 @@ var index_default = {
       if (!canSee(sExp, "export")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u062a\u0635\u062f\u064a\u0631 \u0645\u0634 \u0645\u0633\u0645\u0648\u062d \u0644\u062f\u0648\u0631\u0643" }, 403);
     }
     if (p === "/api/export/reference") return referenceDownload(u);
+    if (p === "/api/first-run") {
+      const accsFR = await kvJson(env, "accounts", []);
+      if (req.method === "GET") return json({ needed: accsFR.length === 0 });
+      if (req.method !== "POST") return json({ error: "طريقة غير مسموحة" }, 405);
+      if (accsFR.length) return json({ error: "في حسابات بالفعل — إنشاء أول حساب مقفول" }, 409);
+      const bFR = await req.json().catch(() => ({}));
+      const userFR = String(bFR.user || "").trim().toLowerCase();
+      const nameFR = String(bFR.name || "").trim();
+      const passFR = String(bFR.pass || "");
+      if (!/^[a-z0-9._-]{3,30}$/.test(userFR)) return bad("اسم المستخدم: حروف إنجليزي وأرقام من ٣ لـ ٣٠ حرف");
+      if (nameFR.length < 2) return bad("الاسم مطلوب");
+      if (passFR.length < 8) return bad("كلمة السر ٨ حروف على الأقل");
+      const stFR = await kvJson(env, "settings", {});
+      let rolesFR = Array.isArray(stFR.roles) ? stFR.roles.filter((r) => r && r.id) : [];
+      if (!rolesFR.length) {
+        rolesFR = [{ id: "r_top", name: "أدمن", perms: Object.assign({}, FULL_PERMS), sort: 0 }];
+        stFR.roles = rolesFR;
+        await kvPut(env, "settings", stFR);
+      }
+      const saltFR = randHex(16);
+      const nowFR = (new Date()).toISOString();
+      const accFR = {
+        id: "u" + Date.now(), user: userFR, name: nameFR, roleId: String(rolesFR[0].id), perms: Object.assign({}, TOP_PERMS),
+        salt: saltFR, hash: await hashPass(passFR, saltFR), active: true, status: "active",
+        nid: "", phone: "", birth: "", sector: "", stage: "", note: "", memberKey: "",
+        phone_verified: true, verify_code: "", approver: "", approver_scope: "", source: "first-run",
+        pass_changed: nowFR, pass_via: "self", decided_by: "first-run", decided_at: nowFR, created: nowFR
+      };
+      await kvPut(env, "accounts", accsFR.concat([accFR]));
+      await logEdit(env, { who: nameFR, what: "إنشاء أول حساب أدمن", target: userFR, field: "الحساب", before: "", after: "أدمن" });
+      return json({ ok: true, user: userFR });
+    }
     if (p === "/api/login" && req.method === "POST") {
       const b = await req.json().catch(() => ({}));
       const pass = String(b.pass || "");
@@ -3291,7 +3501,7 @@ var index_default = {
         Object.keys(sessions).forEach((k) => {
           if (sessions[k] && sessions[k].ts && Date.now() - new Date(sessions[k].ts).getTime() > 30 * 864e5) delete sessions[k];
         });
-        await env.SCOUT_KV.put("sessions", JSON.stringify(sessions));
+        await kvPut(env, "sessions", sessions);
         await logEdit(env, { who: acc.name || acc.user, what: "\u062F\u062E\u0648\u0644 \u062D\u0633\u0627\u0628", target: acc.user, field: "\u062F\u0648\u0631", before: "", after: acc.roleId || "" });
         await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "ok", ip: ipL, dev: uaL });
         return new Response(JSON.stringify({ ok: true, name: acc.name, role: acc.roleId || "", temp: tempIn, next: tempIn ? "/reset" : "/" }), { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "set-cookie": "scout_sid=" + tok + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" } });
@@ -3310,7 +3520,7 @@ var index_default = {
         if (sessions[sid]) {
           const uidL = sessions[sid].uid;
           delete sessions[sid];
-          await env.SCOUT_KV.put("sessions", JSON.stringify(sessions));
+          await kvPut(env, "sessions", sessions);
           try {
             const accsL = await kvJson(env, "accounts", []);
             const aL = (accsL || []).find((a) => a.id === uidL);
@@ -3385,7 +3595,7 @@ var index_default = {
       hit.phone_verified = true;
       hit.verified_at = (/* @__PURE__ */ new Date()).toISOString();
       hit.verify_code = "";
-      await env.SCOUT_KV.put("accounts", JSON.stringify(accountsIn));
+      await kvPut(env, "accounts", accountsIn);
       await logEdit(env, { who: "\u0648\u0627\u062a\u0633\u0627\u0628", what: "\u062a\u0623\u0643\u064a\u062f \u062a\u0644\u064a\u0641\u0648\u0646", target: hit.user, field: "\u0627\u0644\u062a\u062d\u0642\u0642", before: "", after: "\u0645\u0648\u062b\u0651\u0642" });
       return json({ ok: true, matched: 1, user: hit.user });
     }
@@ -3481,7 +3691,7 @@ var index_default = {
       accA.salt = randHex(16);
       accA.hash = await hashPass(newA, accA.salt);
       accA.pass_changed = (new Date()).toISOString();
-      await env.SCOUT_KV.put("accounts", JSON.stringify(accsA));
+      await kvPut(env, "accounts", accsA);
       const reqsA = await kvJson(env, "pass_requests", []);
       let closedA = 0;
       reqsA.forEach((r) => { if (r.user === accA.user && !r.done) { r.done = true; r.done_at = (new Date()).toISOString(); closedA++; } });
@@ -3579,7 +3789,7 @@ var index_default = {
         accP.active = opP === "approve";
         accP.decided_by = sessP.name || sessP.user || "";
         accP.decided_at = (new Date()).toISOString();
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accsP));
+        await kvPut(env, "accounts", accsP);
         try { await accSetOverride(env, accP.user, accP.status); } catch (e) {}
         await logEdit(env, { who: sessP.name || sessP.user || "", what: opP === "approve" ? "موافقة على حساب" : "رفض حساب", target: accP.user, field: "الحالة", before: "pending", after: accP.status });
         return json({ ok: true, id: accP.id, status: accP.status });
@@ -3591,7 +3801,7 @@ var index_default = {
         accV.phone_verified = true;
         accV.verified_at = (new Date()).toISOString();
         accV.verified_by = sessP.name || sessP.user || "";
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accsP));
+        await kvPut(env, "accounts", accsP);
         return json({ ok: true, phone_verified: true });
       }
       if (opP === "passdone") {
@@ -3711,7 +3921,7 @@ var index_default = {
         source: "signup"
       };
       accounts.push(acc);
-      await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+      await kvPut(env, "accounts", accounts);
       await logEdit(env, { who: name, what: "\u0637\u0644\u0628 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F", target: user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "", after: acc.status });
       return json({ ok: true, user, pass, status: acc.status, pending: !autoActive, approver: appr.name, approver_scope: appr.scope, verify: { code: vcode, number: waNum, link: "https://wa.me/" + waNum + "?text=" + encodeURIComponent(vcode) } });
     }
@@ -3882,12 +4092,12 @@ var index_default = {
     if (p === "/login") {
       // الجلسة العامة (قراءة فقط) مش بتتحسب: لازم الزائر يشوف شاشة الدخول نفسها
       if (ok && sess && sess.kind !== "public") return Response.redirect(u.origin + "/", 302);
-      return new Response(LOGIN_HTML, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      return new Response(await loginHtmlFor(env), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     // المسارات المفتوحة (زي صفحة كلمة السر المؤقتة) بتعدي من غير جلسة، والباقي زي ما هو
     if (!ok && PUBLIC_API.indexOf(p) < 0) {
       if (p.startsWith("/api/")) return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644" }, 401);
-      return new Response(LOGIN_HTML, { status: 401, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      return new Response(await loginHtmlFor(env), { status: 401, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
     if (p === "/data/real.json" || p.startsWith("/data/")) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
     // ===== بوابة واحدة لكل المسارات: الصلاحية بتتقرر قبل تنفيذ أي مسار (قراءة أو كتابة) =====
@@ -3982,7 +4192,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         accRU.hash = await hashPass(nextRU, accRU.salt);
         accRU.pass_changed = (/* @__PURE__ */ new Date()).toISOString();
         accRU.pass_via = "temp";
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accsRU));
+        await kvPut(env, "accounts", accsRU);
         await env.SCOUT_KV.delete(keyRU);
         await env.SCOUT_KV.delete("auth:reset:acc:" + accRU.id);
         const reqsRU = await kvJson(env, "pass_requests", []);
@@ -3991,7 +4201,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         if (closedRU) await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsRU));
         const tokRU = req.headers.get("x-scout-session") || readCookie(req, "scout_sid");
         const sessAll = await kvJson(env, "sessions", {});
-        if (tokRU && sessAll[tokRU]) { sessAll[tokRU].temp = 0; sessAll[tokRU].codeKey = ""; await env.SCOUT_KV.put("sessions", JSON.stringify(sessAll)); }
+        if (tokRU && sessAll[tokRU]) { sessAll[tokRU].temp = 0; sessAll[tokRU].codeKey = ""; await kvPut(env, "sessions", sessAll); }
         await logEdit(env, { who: accRU.name || accRU.user, what: "دخول بكلمة سر مؤقتة", target: accRU.user, field: "كلمة السر", before: "", after: "اتغيرت", note: "كلمة السر المؤقتة اتستخدمت مرة واحدة واتشالت" });
         return json({ ok: true, done: true, next: "/" });
       }
@@ -4193,7 +4403,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         acc.sector = String(b.sector || "").slice(0, 40);
         acc.stage = String(b.stage || "").slice(0, 40);
         acc.memberKey = String(b.memberKey || "").slice(0, 120);        accounts.push(acc);
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await kvPut(env, "accounts", accounts);
         await accSetOverride(env, user, "active");
         await logEdit(env, { who: sess.name, what: "\u0625\u0646\u0634\u0627\u0621 \u062D\u0633\u0627\u0628", target: user, field: "\u0627\u0644\u062F\u0648\u0631", before: "", after: roleId });
         return json({ ok: true, account: { id: acc.id, user, name, roleId } });
@@ -4204,7 +4414,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
       if (op === "del") {
         const delUser = accounts[i2].user;
         accounts.splice(i2, 1);
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await kvPut(env, "accounts", accounts);
         await accSetOverride(env, delUser, "deleted");
         await logEdit(env, { who: sess.name, what: "\u062D\u0630\u0641 \u062D\u0633\u0627\u0628", target: accounts[i2] ? accounts[i2].user : id, field: "", before: id, after: "" });
         return json({ ok: true });
@@ -4217,7 +4427,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
       if (op === "scope") {
         accounts[i2].sector = String(b.sector || "").slice(0, 40);
         accounts[i2].stage = String(b.stage || "").slice(0, 40);
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await kvPut(env, "accounts", accounts);
         await logEdit(env, { who: sess.name, what: "تحديد نطاق حساب", target: accounts[i2].user, field: "القطاع", before: "", after: accounts[i2].sector + (accounts[i2].stage ? " / " + accounts[i2].stage : "") });
         return json({ ok: true, sector: accounts[i2].sector, stage: accounts[i2].stage });
       }
@@ -4230,20 +4440,20 @@ if (p === "/api/master-pass" && req.method === "POST") {
         });
         const beforeP = JSON.stringify(accounts[i2].perms || {});
         accounts[i2].perms = clean;
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await kvPut(env, "accounts", accounts);
         await logEdit(env, { who: sess.name, what: "تعديل صلاحيات حساب", target: accounts[i2].user, field: "الصلاحيات", before: beforeP, after: JSON.stringify(clean) });
         return json({ ok: true, perms: clean });
       }
       if (op === "role") {
         accounts[i2].roleId = String(b.roleId || "").slice(0, 40);
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await kvPut(env, "accounts", accounts);
         await logEdit(env, { who: sess.name, what: "\u062A\u063A\u064A\u064A\u0631 \u062F\u0648\u0631 \u062D\u0633\u0627\u0628", target: accounts[i2].user, field: "\u0627\u0644\u062F\u0648\u0631", before: "", after: accounts[i2].roleId });
         return json({ ok: true });
       }
       if (op === "approve") {
         accounts[i2].active = true;
         accounts[i2].status = "active";
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await kvPut(env, "accounts", accounts);
         await accSetOverride(env, accounts[i2].user, "active");
         await logEdit(env, { who: sess.name, what: "\u062A\u0641\u0639\u064A\u0644 \u062D\u0633\u0627\u0628", target: accounts[i2].user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "pending", after: "active" });
         return json({ ok: true });
@@ -4251,7 +4461,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
       if (op === "pending") {
         accounts[i2].active = false;
         accounts[i2].status = "pending";
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await kvPut(env, "accounts", accounts);
         await accSetOverride(env, accounts[i2].user, "pending");
         await logEdit(env, { who: sess.name, what: "\u0625\u0631\u062C\u0627\u0639 \u062D\u0633\u0627\u0628 \u0644\u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629 (\u062A\u0635\u062D\u064A\u062D \u062E\u0637\u0623 \u0641\u062D\u0635: \u0627\u0644\u062D\u0633\u0627\u0628 \u0627\u062A\u0641\u0639\u0651\u0644 \u0628\u0627\u0644\u063A\u0644\u0637 \u0648\u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0625\u0631\u062C\u0627\u0639\u0647 \u0644\u062D\u0627\u0644\u062A\u0647 \u0627\u0644\u0623\u0635\u0644\u064A\u0629)", target: accounts[i2].user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "active", after: "pending" });
         return json({ ok: true });
@@ -4259,14 +4469,14 @@ if (p === "/api/master-pass" && req.method === "POST") {
       if (op === "reject") {
         const u2 = accounts[i2].user;
         accounts.splice(i2, 1);
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await kvPut(env, "accounts", accounts);
         await accSetOverride(env, u2, "deleted");
         await logEdit(env, { who: sess.name, what: "\u0631\u0641\u0636 \u062D\u0633\u0627\u0628", target: u2, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "pending", after: "\u0645\u062D\u0630\u0648\u0641" });
         return json({ ok: true });
       }
       if (op === "active") {
         accounts[i2].active = b.active !== false;
-        await env.SCOUT_KV.put("accounts", JSON.stringify(accounts));
+        await kvPut(env, "accounts", accounts);
         await accSetOverride(env, accounts[i2].user, b.active !== false ? "active" : "off");
         await logEdit(env, { who: sess.name, what: b.active !== false ? "\u062A\u0641\u0639\u064A\u0644 \u062D\u0633\u0627\u0628" : "\u0625\u064A\u0642\u0627\u0641 \u062D\u0633\u0627\u0628", target: accounts[i2].user, field: "", before: "", after: "" });
         return json({ ok: true });
@@ -5780,7 +5990,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
             });
             settings.exceptions = ex;
             settings.roles = rl;
-            await env.SCOUT_KV.put("settings", JSON.stringify(settings));
+            await kvPut(env, "settings", settings);
           }
           let posRows = 0;
           let linked = 0;
@@ -6035,7 +6245,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           for (const _k of Object.keys(_p)) await logEdit(env, { who: sess.name, what: b.op === "subPrice" ? "\u062A\u063A\u064A\u064A\u0631 \u0633\u0639\u0631 \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643" : "\u062A\u063A\u064A\u064A\u0631 \u0625\u0639\u062F\u0627\u062F", target: _k, field: _k, before: _oldSt[_k] == null ? "" : JSON.stringify(_oldSt[_k]), after: JSON.stringify(_p[_k]) });
         } catch (e) {
         }
-        await env.SCOUT_KV.put("settings", JSON.stringify(st));
+        await kvPut(env, "settings", st);
         return json({ ok: true, settings: st });
       }
       if (p === "/api/att") {

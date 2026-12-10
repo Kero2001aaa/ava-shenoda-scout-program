@@ -200,6 +200,9 @@ function envFor() {
     ASSETS: { fetch: assetFetch },
     DB,
     SCOUT_PASS: process.env.SCOUT_PASS || '',
+    /* وضع الجداول: كان ناقص هنا، فالمتغير على Render ما كانش بيوصل للكود
+       وخيار القراءة من الجداول ما كانش بيشتغل أصلاً. */
+    DATA_MODE: process.env.DATA_MODE || '',
   };
 }
 
