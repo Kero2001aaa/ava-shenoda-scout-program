@@ -5098,7 +5098,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
         : '<div class="card"><div class="cardhead"><b>\u0627\u0644\u0645\u0628\u0644\u063a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</b></div><div class="hint">\u0644\u0627 \u064a\u0648\u062c\u062f \u0645\u0628\u0627\u0644\u063a \u0645\u0637\u0644\u0648\u0628\u0629</div></div>';
 
       root.innerHTML =
-        '<div class="card"><div class="cardhead"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
+        '<div class="card"><div class="cardhead nm-head"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
         (m.num ? '<div class="kv"><span>\u0631\u0642\u0645 \u0627\u0644\u0639\u0636\u0648\u064a\u0629</span><b dir="ltr">' + esc(m.num) + '</b></div>' : '') +
         (moneySee() ? reqBlock : '<div class="card"><div class="cardhead"><b>المبلغ المطلوب</b></div><div class="hint">الأرقام المالية مش متاحة لصلاحيتك.</div></div>') +
         (Number(m.paid) > 0 ? '<div class="kv"><span>\u0627\u0644\u0645\u062f\u0641\u0648\u0639 (\u0627\u0644\u0645\u0633\u062c\u0651\u0644 \u0641\u064a \u0627\u0644\u0643\u0634\u0641)</span><b>' + money(m.paid) + '</b></div>' : '') +

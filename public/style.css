@@ -66,6 +66,10 @@ input:focus,select:focus{outline:2px solid var(--brand2);outline-offset:-1px;bor
 .card{background:var(--card);border-radius:var(--r);box-shadow:var(--sh);padding:14px;margin-bottom:12px}
 .card.tight{padding:10px 12px}
 .card.flat{box-shadow:none;border:1px solid var(--line)}
+/* رأس كارت الفرد: الاسم في سطر لوحده، والقطاع والمرحلة تحته. الاسم الطويل بيتقصّر بنقط، والخط مش بيصغر */
+.cardhead.nm-head{display:block}
+.cardhead.nm-head b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cardhead.nm-head .hint{display:block;margin-top:2px}
 h2{font-size:15px;margin:0 0 2px}
 h3{font-size:15px;margin:0 0 6px}
 p{margin:0}
