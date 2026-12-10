@@ -520,9 +520,9 @@ var CAMP_REG = /* @__PURE__ */ __name((m) => `(SELECT COUNT(*) FROM rel_camp_reg
 var REQ_EXPR = /* @__PURE__ */ __name((m) => `(${m}.req + ${CAMP_REQ(m)})`, "REQ_EXPR");
 var MONEY_LEFT = /* @__PURE__ */ __name((m) => `MAX(${REQ_EXPR(m)} - ${MONEY_EXPR(m)}, 0)`, "MONEY_LEFT");
 var nextReceipt = /* @__PURE__ */ __name(async (env) => {
-  const c = await env.SCOUT_KV.get("seq");
+  const c = await kvRawGet(env, "seq");
   const seq = (parseInt(c || "0", 10) || 0) + 1;
-  await env.SCOUT_KV.put("seq", String(seq));
+  await kvRawPut(env, "seq", String(seq));
   return { seq, receipt: "AVS-2026-" + String(seq).padStart(6, "0") };
 }, "nextReceipt");
 var resolveMember = /* @__PURE__ */ __name(async (env, key, name) => {
@@ -579,7 +579,7 @@ var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
     const bk = books.find((x2) => x2.id === (o.book || "camp2027"));
     if (bk) {
       bk.entries.push({ id: Number(rawId), dir: "in", amount, note, who: actor, ts, receipt });
-      await env.SCOUT_KV.put("cash", JSON.stringify(books));
+      await kvRawPut(env, "cash", JSON.stringify(books));
     }
   } catch (e) {
   }
@@ -613,7 +613,7 @@ var voidPayment = /* @__PURE__ */ __name(async (env, receipt, actor) => {
     const bk = books.find((x2) => x2.id === "camp2027");
     if (bk) {
       bk.entries.push({ id: Date.now(), dir: "out", amount: p0.amount, note: "\u0639\u0643\u0633 \u062F\u0641\u0639\u0629 " + receipt, who, ts, receipt });
-      await env.SCOUT_KV.put("cash", JSON.stringify(books));
+      await kvRawPut(env, "cash", JSON.stringify(books));
     }
   } catch (e) {
   }
@@ -639,7 +639,7 @@ var purgeVoid = /* @__PURE__ */ __name(async (env, receipt0, actor) => {
     books.forEach((bk) => {
       bk.entries = (bk.entries || []).filter((e) => e.receipt !== receipt);
     });
-    await env.SCOUT_KV.put("cash", JSON.stringify(books));
+    await kvRawPut(env, "cash", JSON.stringify(books));
   } catch (e) {
   }
   const who = String(actor || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
@@ -666,6 +666,8 @@ var kvJson = /* @__PURE__ */ __name(async (env, k, dflt2) => {
     if (k === "freezes") return await metaGet(env, "freezes", dflt2);
     if (k === "approvers") return await metaGet(env, "approvers", dflt2);
     if (k === "seq") return await metaGet(env, "seq", dflt2);
+    if (k === "pass_requests") return await passLoadTbl(env);
+    if (k === "fees_v1") return await feesLoadTbl(env);
   }
   try {
     const v = await env.SCOUT_KV.get(k);
@@ -804,6 +806,177 @@ async function settingsSaveTbl(env, st) {
   }
   return true;
 }
+
+/* ===== item 2: الشارات / الفعاليات / الاشتراكات / الرسوم / طلبات الاسترجاع / قوالب الطباعة =====
+   نفس فكرة جسر الجداول: القراءة والكتابة الاتنين من الجداول، والشكل اللي بيرجع للكود
+   هو نفسه شكل المستند القديم بالظبط، فكل الشاشات بتكمل زي ما هي. */
+async function tq(env, sql, binds) {
+  const r = await env.DB.prepare(sql).bind(...(binds || [])).all();
+  return r.results || [];
+}
+async function tqRun(env, stmts) {
+  if (!stmts.length) return true;
+  await env.DB.batch(stmts);
+  return true;
+}
+var BIGINT_ARR = /* @__PURE__ */ __name((ids) => "{" + ids.map((n) => String(Number(n) || 0)).join(",") + "}", "BIGINT_ARR");
+var TEXT_ARR = /* @__PURE__ */ __name((ids) => "{" + ids.map((x) => '"' + String(x).replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"').join(",") + "}", "TEXT_ARR");
+
+async function badgesLoadTbl(env) {
+  return (await tq(env, "SELECT data FROM rel_badge ORDER BY id")).map((r) => r.data).filter(Boolean);
+}
+async function badgesSaveTbl(env, list) {
+  const rows = (Array.isArray(list) ? list : []).filter((x) => x && x.id != null);
+  const stmts = [env.DB.prepare("DELETE FROM rel_badge")];
+  for (const r of rows) {
+    stmts.push(env.DB.prepare("INSERT INTO rel_badge (id, member_key, member_name, sector, badge, cat_id, ts, data) VALUES (?,?,?,?,?,?,?,?::jsonb)")
+      .bind(Number(r.id) || 0, String(r.key || ""), String(r.member || ""), String(r.sector || ""), String(r.name || ""), Number(r.cat || 0), r.date || r.ts || null, JSON.stringify(r)));
+  }
+  return tqRun(env, stmts);
+}
+async function badgeCatLoadTbl(env) {
+  return (await tq(env, "SELECT data FROM lk_badge_cat ORDER BY id")).map((r) => r.data).filter(Boolean);
+}
+async function badgeCatSaveTbl(env, list) {
+  const rows = (Array.isArray(list) ? list : []).filter((x) => x && x.id != null);
+  const stmts = [env.DB.prepare("DELETE FROM lk_badge_cat")];
+  for (const r of rows) {
+    stmts.push(env.DB.prepare("INSERT INTO lk_badge_cat (id, name, stage, note, by_who, ts, data) VALUES (?,?,?,?,?,?,?::jsonb)")
+      .bind(Number(r.id) || 0, String(r.name || ""), String(r.stage || ""), String(r.note || ""), String(r.by || ""), r.ts || null, JSON.stringify(r)));
+  }
+  return tqRun(env, stmts);
+}
+async function eventsLoadTbl(env) {
+  return (await tq(env, "SELECT data FROM lk_event ORDER BY ord NULLS LAST, id")).map((r) => r.data).filter(Boolean);
+}
+async function eventsSaveTbl(env, list) {
+  const rows = (Array.isArray(list) ? list : []).filter((x) => x && x.id != null);
+  const stmts = [env.DB.prepare("DELETE FROM lk_event")];
+  let i = 0;
+  for (const r of rows) {
+    stmts.push(env.DB.prepare("INSERT INTO lk_event (id, name, kind, closed, ord, data) VALUES (?,?,?,?,?,?::jsonb)")
+      .bind(String(r.id), String(r.name || ""), String(r.kind || ""), !!r.closed, i++, JSON.stringify(r)));
+  }
+  return tqRun(env, stmts);
+}
+async function subsLoadTbl(env) {
+  const out = {};
+  for (const r of await tq(env, "SELECT key, on_, name, ts FROM rel_sub")) {
+    if (!r.on_) continue;
+    out[String(r.key)] = { on: true, ts: r.ts ? new Date(r.ts).toISOString() : "", name: String(r.name || "") };
+  }
+  return out;
+}
+async function subsSaveTbl(env, obj) {
+  const stmts = [env.DB.prepare("DELETE FROM rel_sub")];
+  for (const k of Object.keys(obj && typeof obj === "object" ? obj : {})) {
+    const v = obj[k] || {};
+    if (!v.on) continue;
+    stmts.push(env.DB.prepare("INSERT INTO rel_sub (key, on_, name, ts) VALUES (?,?,?,?)")
+      .bind(String(k).slice(0, 200), true, String(v.name || "").slice(0, 80), v.ts || null));
+  }
+  return tqRun(env, stmts);
+}
+async function feesLoadTbl(env) {
+  const cats = (await tq(env, "SELECT id, name, active, sort, created_at FROM lk_fee_cat ORDER BY sort NULLS LAST, id"))
+    .map((r) => ({ id: Number(r.id), name: String(r.name || ""), active: r.active !== false, sort: Number(r.sort || 0), created_at: r.created_at ? new Date(r.created_at).toISOString() : "" }));
+  const prices = (await tq(env, "SELECT cat_id, year_label, price FROM lk_fee_price ORDER BY year_label, cat_id"))
+    .map((r) => ({ cat_id: Number(r.cat_id || 0), year: String(r.year_label || ""), price: Number(r.price || 0) }));
+  const pays = (await tq(env, "SELECT data FROM rel_fee_pay ORDER BY id")).map((r) => r.data).filter(Boolean);
+  return { cats, prices, pays };
+}
+async function feesSaveTbl(env, f) {
+  const cats = (Array.isArray(f && f.cats) ? f.cats : []).filter((c) => c && c.id != null);
+  const prices = (Array.isArray(f && f.prices) ? f.prices : []).filter((x) => x && x.cat_id != null && x.year);
+  const pays = (Array.isArray(f && f.pays) ? f.pays : []).filter((x) => x && x.id != null);
+  const stmts = [env.DB.prepare("DELETE FROM lk_fee_cat"), env.DB.prepare("DELETE FROM lk_fee_price"), env.DB.prepare("DELETE FROM rel_fee_pay")];
+  for (const c of cats) {
+    stmts.push(env.DB.prepare("INSERT INTO lk_fee_cat (id, name, sort, active, created_at) VALUES (?,?,?,?,?)")
+      .bind(Number(c.id) || 0, String(c.name || ""), Number(c.sort || 0), c.active !== false, c.created_at || null));
+  }
+  for (const x of prices) {
+    stmts.push(env.DB.prepare("INSERT INTO lk_fee_price (cat_id, year_label, price) VALUES (?,?,?)")
+      .bind(Number(x.cat_id) || 0, String(x.year), Number(x.price || 0)));
+  }
+  for (const y of pays) {
+    stmts.push(env.DB.prepare("INSERT INTO rel_fee_pay (id, member_key, member_id, cat_id, year_label, amount, ts, who, voided, note, data) VALUES (?,?,?,?,?,?,?,?,?,?,?::jsonb)")
+      .bind(Number(y.id) || 0, String(y.key || ""), Number(y.member_id || 0), Number(y.cat_id || 0), String(y.year || ""), Number(y.amount || 0), y.ts || null, String(y.who || ""), !!y.voided, String(y.note || ""), JSON.stringify(y)));
+  }
+  return tqRun(env, stmts);
+}
+async function passLoadTbl(env) {
+  return (await tq(env, "SELECT id, username, name, sector, stage, ts, done, confirmed, matched, checked, by_nid, checked_at, decided_by, decided_at FROM pass_requests ORDER BY ts NULLS LAST, id"))
+    .map((r) => ({
+      id: String(r.id), user: String(r.username || ""), name: r.name || "", sector: r.sector || "", stage: r.stage || "",
+      ts: r.ts ? new Date(r.ts).toISOString() : "", done: !!r.done,
+      confirmed: r.confirmed == null ? null : !!r.confirmed, matched: r.matched == null ? 0 : Number(r.matched),
+      checked: Array.isArray(r.checked) ? r.checked : [], by_nid: !!r.by_nid,
+      checked_at: r.checked_at ? new Date(r.checked_at).toISOString() : "",
+      decided_by: r.decided_by || "", decided_at: r.decided_at ? new Date(r.decided_at).toISOString() : ""
+    }));
+}
+async function passSaveTbl(env, list) {
+  const rows = (Array.isArray(list) ? list : []).filter((x) => x && x.id);
+  const stmts = [env.DB.prepare("DELETE FROM pass_requests")];
+  for (const r of rows) {
+    stmts.push(env.DB.prepare("INSERT INTO pass_requests (id, username, name, sector, stage, ts, done, confirmed, matched, checked, by_nid, checked_at, decided_by, decided_at) VALUES (?,?,?,?,?,?,?,?,?,?::jsonb,?,?,?,?)")
+      .bind(String(r.id), String(r.user || ""), String(r.name || ""), String(r.sector || ""), String(r.stage || ""), r.ts || null,
+        !!r.done, r.confirmed == null ? null : !!r.confirmed, r.matched == null ? null : Number(r.matched),
+        JSON.stringify(Array.isArray(r.checked) ? r.checked : []), !!r.by_nid, r.checked_at || null, String(r.decided_by || ""), r.decided_at || null));
+  }
+  return tqRun(env, stmts);
+}
+async function docTplGet(env, key) {
+  const r = await env.DB.prepare("SELECT body FROM doc_tpl WHERE key = ?").bind(String(key)).first();
+  return r && r.body != null ? String(r.body) : null;
+}
+async function docTplPut(env, key, body) {
+  await env.DB.prepare("INSERT INTO doc_tpl (key, body, updated_at) VALUES (?,?,now()) ON CONFLICT (key) DO UPDATE SET body = EXCLUDED.body, updated_at = now()")
+    .bind(String(key), body == null ? "" : String(body)).run();
+  return true;
+}
+/* نفس واجهة kv القديمة (نص JSON أو null) بس على الجداول في وضع الجداول */
+async function kvRawGet(env, k) {
+  if (tablesMode(env)) {
+    try {
+      if (k === "badges") return JSON.stringify(await badgesLoadTbl(env));
+      if (k === "badge_cat_v1") return JSON.stringify(await badgeCatLoadTbl(env));
+      if (k === "events") return JSON.stringify(await eventsLoadTbl(env));
+      if (k === "subs") return JSON.stringify(await subsLoadTbl(env));
+      if (k === "pass_requests") return JSON.stringify(await passLoadTbl(env));
+      if (k === "fees_v1") return JSON.stringify(await feesLoadTbl(env));
+      if (k === "freezes") return JSON.stringify(await metaGet(env, "freezes", []));
+      if (k === "tpl_meta" || k.indexOf("tpl:") === 0) return await docTplGet(env, k);
+      if (k === "structure" || k === "acts" || k === "camp" || k === "years" || k === "cash" || k === "store_items" || k === "store_moves" || k === "accounts" || k === "approvers" || k === "seq" || k === "year_moves" || k === "rules_v1" || k === "settings" || k === "sessions") {
+        const v0 = await kvJson(env, k, null);
+        return v0 == null ? null : JSON.stringify(v0);
+      }
+    } catch (e) {
+      return null;
+    }
+  }
+  return env.SCOUT_KV.get(k);
+}
+async function kvRawPut(env, k, val, opts) {
+  if (tablesMode(env)) {
+    const j = (d) => {
+      try { return JSON.parse(d); } catch (e) { return null; }
+    };
+    if (k === "badges") return badgesSaveTbl(env, j(val) || []);
+    if (k === "badge_cat_v1") return badgeCatSaveTbl(env, j(val) || []);
+    if (k === "events") return eventsSaveTbl(env, j(val) || []);
+    if (k === "subs") return subsSaveTbl(env, j(val) || {});
+    if (k === "pass_requests") return passSaveTbl(env, j(val) || []);
+    if (k === "fees_v1") return feesSaveTbl(env, j(val) || {});
+    if (k === "freezes") return metaSet(env, "freezes", j(val) || []);
+    if (k === "tpl_meta" || k.indexOf("tpl:") === 0) return docTplPut(env, k, val);
+    if (k === "structure" || k === "acts" || k === "camp" || k === "years" || k === "cash" || k === "store_items" || k === "store_moves" || k === "accounts" || k === "approvers" || k === "seq" || k === "year_moves" || k === "rules_v1" || k === "settings" || k === "sessions") {
+      return kvPut(env, k, j(val));
+    }
+  }
+  return env.SCOUT_KV.put(k, val, opts);
+}
+
 async function kvPut(env, k, obj) {
   if (tablesMode(env)) {
     if (k === "accounts") return accSaveTbl(env, obj);
@@ -818,6 +991,8 @@ async function kvPut(env, k, obj) {
     if (k === "structure") return structSave(env, obj);
     if (k === "rules_v1") return rulesBridgeSave(env, obj);
     if (k === "year_moves" || k === "freezes" || k === "approvers" || k === "seq") return metaSet(env, k, obj);
+    if (k === "pass_requests") return passSaveTbl(env, obj);
+    if (k === "fees_v1") return feesSaveTbl(env, obj);
   }
   await env.SCOUT_KV.put(k, JSON.stringify(obj));
   return true;
@@ -1123,7 +1298,7 @@ var FEES_KEY = "fees_v1";
 var feesLoad = /* @__PURE__ */ __name(async (env) => {
   let f = null;
   try {
-    const raw = await env.SCOUT_KV.get(FEES_KEY);
+    const raw = tablesMode(env) ? JSON.stringify(await feesLoadTbl(env)) : await env.SCOUT_KV.get(FEES_KEY);
     f = raw ? JSON.parse(raw) : null;
   } catch (e) {
     f = null;
@@ -1135,6 +1310,7 @@ var feesLoad = /* @__PURE__ */ __name(async (env) => {
   return f;
 }, "feesLoad");
 var feesSave = /* @__PURE__ */ __name(async (env, f) => {
+  if (tablesMode(env)) return feesSaveTbl(env, f);
   await env.SCOUT_KV.put(FEES_KEY, JSON.stringify(f));
 }, "feesSave");
 var feesRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
@@ -1173,7 +1349,7 @@ var feesRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
       price: priceOf(c.id, qYear),
       members: counts[Number(c.id)] || 0
     }));
-    const out = { year: qYear, years, cats, no_cat: noCat, no_price: noPrice, members: members.length, price_set: f.prices.length > 0, src: "kv-fees" };
+    const out = { year: qYear, years, cats, no_cat: noCat, no_price: noPrice, members: members.length, price_set: f.prices.length > 0, src: tablesMode(env) ? "tables" : "kv-fees" };
     if (u.searchParams.get("summary") === "1") {
       const latest = years.length ? years[years.length - 1] : "";
       let feeMembers = 0, feeTotal = 0;
@@ -1447,7 +1623,7 @@ var stageKnown = /* @__PURE__ */ __name((stg) => {
 var MEMBER_STATUS = ["نشط", "مجمد", "محذوف"];
 async function freezeHitFor(env, key) {
   try {
-    const raw = await env.SCOUT_KV.get("freezes");
+    const raw = await kvRawGet(env, "freezes");
     const list = raw ? JSON.parse(raw) : [];
     const sec = String(key || "").split("|")[0];
     return list.find((f) => f.kind === "person" && f.target === key || (f.kind === "sector" || f.kind === "sheet") && f.target === sec || f.kind === "global") || null;
@@ -2959,7 +3135,7 @@ async function docRoute(p, req, env, sess, u) {
     }
     let legacyCash = 0;
     try {
-      const rawC3 = await env.SCOUT_KV.get("cash");
+      const rawC3 = await kvRawGet(env, "cash");
       const books3 = rawC3 ? JSON.parse(rawC3) : [];
       (books3 || []).forEach((b) => (b.entries || []).forEach((e) => { if (!e.receipt) legacyCash++; }));
     } catch (e) {
@@ -3264,7 +3440,7 @@ async function docRoute(p, req, env, sess, u) {
     // والمحتوى في حقل تاني، فأي تقرير أو تصدير كان هيقرا صفر مناصب على مجموعة فيها مناصب.
     let stS = null;
     try {
-      const rawSt = await env.SCOUT_KV.get("structure");
+      const rawSt = await kvRawGet(env, "structure");
       stS = rawSt ? JSON.parse(rawSt) : null;
     } catch (e) { stS = null; }
     if (!stS && doc.kv && doc.kv.structure) stS = doc.kv.structure;
@@ -4304,7 +4480,7 @@ var index_default = {
       if (iF >= 0) Object.assign(reqsF[iF], recF);
       else reqsF.push(Object.assign({ id: "p" + nowF, user: accF.user, name: accF.name || "", sector: accF.sector || "", stage: accF.stage || "", ts: atF, done: false }, recF));
       if (reqsF.length > 500) reqsF.splice(0, reqsF.length - 500);
-      await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsF));
+      await kvRawPut(env, "pass_requests", JSON.stringify(reqsF));
       if (iF < 0 || wasF !== okF) {
         await logEdit(env, { who: accF.name || accF.user, what: "طلب استرجاع كلمة سر", target: accF.user, field: "الحالة", before: "", after: okF ? "متأكد من البيانات" : "محتاج مراجعة الشخص" });
       }
@@ -4362,7 +4538,7 @@ var index_default = {
       const reqsA = await kvJson(env, "pass_requests", []);
       let closedA = 0;
       reqsA.forEach((r) => { if (r.user === accA.user && !r.done) { r.done = true; r.done_at = (new Date()).toISOString(); closedA++; } });
-      if (closedA) await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsA));
+      if (closedA) await kvRawPut(env, "pass_requests", JSON.stringify(reqsA));
       await logEdit(env, { who: accA.name || accA.user, what: "تغيير كلمة السر", target: accA.user, field: "كلمة السر", before: "", after: "اتغيرت" });
       return json({ ok: true });
     }
@@ -4398,7 +4574,7 @@ var index_default = {
         const before = iA >= 0 ? scopeText(listV[iA]) : "";
         const row = { id: iA >= 0 ? listV[iA].id : "a" + Date.now(), account_id: accId, user: accA.user || "", name: accA.name || accA.user || "", sectors: allV ? [] : secs, stages: allV ? [] : stgs, all: allV, note: String(bV.note || "").slice(0, 120) };
         if (iA >= 0) listV[iA] = row; else listV.push(row);
-        await env.SCOUT_KV.put("approvers", JSON.stringify(listV));
+        await kvRawPut(env, "approvers", JSON.stringify(listV));
         await logEdit(env, { who: sessV.name || sessV.user || "", what: "مسؤول موافقات", target: row.name, field: "النطاق", before, after: scopeText(row) });
         return json({ ok: true, approvers: listV });
       }
@@ -4406,7 +4582,7 @@ var index_default = {
         const iV = listV.findIndex((x) => x.id === String(bV.id || ""));
         if (iV < 0) return bad("المسؤول مش موجود", 404);
         listV.splice(iV, 1);
-        await env.SCOUT_KV.put("approvers", JSON.stringify(listV));
+        await kvRawPut(env, "approvers", JSON.stringify(listV));
         return json({ ok: true, approvers: listV });
       }
       return bad("عملية غير معروفة", 400);
@@ -4478,7 +4654,7 @@ var index_default = {
         if (!masterP && !mineP.some((x) => coversScope(x, tP.sector, tP.stage))) return json({ error: "ممنوع" }, 403);
         tP.done = true;
         tP.done_at = (new Date()).toISOString();
-        await env.SCOUT_KV.put("pass_requests", JSON.stringify(allP));
+        await kvRawPut(env, "pass_requests", JSON.stringify(allP));
         return json({ ok: true });
       }
       return bad("عملية غير معروفة", 400);
@@ -4612,7 +4788,7 @@ var index_default = {
       const stLoad = /* @__PURE__ */ __name(async () => {
         let st = { positions: [], titles: [], source: "", updated: "", by: "" };
         try {
-          const r0 = await env.SCOUT_KV.get("structure");
+          const r0 = await kvRawGet(env, "structure");
           const o0 = r0 ? JSON.parse(r0) : {};
           st.positions = Array.isArray(o0.positions) ? o0.positions : [];
           st.titles = Array.isArray(o0.titles) ? o0.titles : [];
@@ -4643,7 +4819,7 @@ var index_default = {
       const save = async () => {
         st.updated = (/* @__PURE__ */ new Date()).toISOString();
         st.by = whoP2;
-        await env.SCOUT_KV.put("structure", JSON.stringify(st));
+        await kvRawPut(env, "structure", JSON.stringify(st));
       };
       if (opP2 === "add") {
         const label = String(bP2.label || "").trim().slice(0, 80);
@@ -4865,7 +5041,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const reqsRU = await kvJson(env, "pass_requests", []);
         let closedRU = 0;
         reqsRU.forEach((r) => { if (r.user === accRU.user && !r.done) { r.done = true; r.done_at = (/* @__PURE__ */ new Date()).toISOString(); r.done_by = "كلمة سر مؤقتة"; closedRU++; } });
-        if (closedRU) await env.SCOUT_KV.put("pass_requests", JSON.stringify(reqsRU));
+        if (closedRU) await kvRawPut(env, "pass_requests", JSON.stringify(reqsRU));
         const tokRU = req.headers.get("x-scout-session") || readCookie(req, "scout_sid");
         const sessAll = await kvJson(env, "sessions", {});
         if (tokRU && sessAll[tokRU]) { sessAll[tokRU].temp = 0; sessAll[tokRU].codeKey = ""; await kvPut(env, "sessions", sessAll); }
@@ -4931,7 +5107,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         // عدد المسجلين من مصدر واحد: تسجيلات المعسكر في مخزن الأنشطة (نفس اللي شاشة المعسكر بتقراه).
         let actsRegs = null;
         try {
-          const rawActs = await env.SCOUT_KV.get("acts");
+          const rawActs = await kvRawGet(env, "acts");
           const actsArr = rawActs ? JSON.parse(rawActs) : null;
           if (Array.isArray(actsArr)) {
             actsRegs = {};
@@ -5720,7 +5896,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           }
           let bookName = {};
           try {
-            const rawC2 = await env.SCOUT_KV.get("cash");
+            const rawC2 = await kvRawGet(env, "cash");
             const books2 = rawC2 ? JSON.parse(rawC2) : [];
             (books2 || []).forEach((b) => { bookName[String(b.id)] = String(b.name || b.id); });
           } catch (e) {
@@ -5794,7 +5970,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           docQ.payments.splice(idxQ, 1);
           let cashRemoved = 0;
           try {
-            const rawC = await env.SCOUT_KV.get("cash");
+            const rawC = await kvRawGet(env, "cash");
             const booksC = rawC ? JSON.parse(rawC) : [];
             let changed = false;
             (booksC || []).forEach(function (bk2) {
@@ -5803,7 +5979,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
               cashRemoved += bfr - bk2.entries.length;
               if (bfr !== bk2.entries.length) changed = true;
             });
-            if (changed) await env.SCOUT_KV.put("cash", JSON.stringify(booksC));
+            if (changed) await kvRawPut(env, "cash", JSON.stringify(booksC));
           } catch (e) {
           }
           docLog(docQ, { at: (/* @__PURE__ */ new Date()).toISOString(), actor: String(sess.name || "\u0623\u062F\u0645\u0646"), kind: "paypurge", memberId: payQ.memberId, member: payQ.name, field: "\u062D\u0631\u0643\u0629 \u062F\u0641\u0639", before: String(payQ.receipt) + " " + String(payQ.amount), after: "", note: "\u0645\u0633\u062D \u062D\u0631\u0643\u0629 \u062F\u0641\u0639 \u062A\u062C\u0631\u064A\u0628\u064A\u0629 \u2014 \u062A\u0635\u062D\u064A\u062D \u0641\u062D\u0635" });
@@ -5839,7 +6015,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
             pV.refundReceipt = refundReceipt; pV.refundAt = tsV; pV.refundAmount = Number(pV.amount || 0);
             let reversed = 0;
             try {
-              const rawV = await env.SCOUT_KV.get("cash");
+              const rawV = await kvRawGet(env, "cash");
               const booksV = rawV ? JSON.parse(rawV) : [];
               let doneV = false;
               (booksV || []).forEach(function (bk3) {
@@ -5849,7 +6025,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
                 bk3.entries.push({ id: Date.now(), dir: "out", amount: Number(e3.amount || 0), note: "عكس دفعة " + pV.receipt, who: actor, ts: tsV, receipt: pV.receipt, memberId: pV.memberId, reversal: true });
                 reversed = Number(e3.amount || 0); doneV = true;
               });
-              if (reversed) await env.SCOUT_KV.put("cash", JSON.stringify(booksV));
+              if (reversed) await kvRawPut(env, "cash", JSON.stringify(booksV));
             } catch (e) {
             }
             docLog(docV, { at: tsV, actor: actor, kind: "refund", memberId: pV.memberId, member: pV.name, field: "\u0625\u064a\u0635\u0627\u0644 \u0627\u0633\u062a\u0631\u062f\u0627\u062f", before: pV.receipt, after: refundReceipt, receipt: refundReceipt, amount: Number(pV.amount || 0), note: "\u0627\u0633\u062a\u0631\u062f\u0627\u062f \u062f\u0641\u0639\u0629 " + pV.receipt + " \u2014 " + Number(pV.amount || 0) + " \u062c.\u0645" + (clearedSlot ? " \u00b7 \u0641\u0636\u064a \u062e\u0627\u0646\u0629 \u0627\u0644\u0642\u0633\u0637 " + clearedSlot : "") });
@@ -5878,7 +6054,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           if (mP) {
             if (sc && mP.sector !== sc) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062F \u062F\u0647 \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643", 403);
             if (b.campId) {
-              const rawA = await env.SCOUT_KV.get("acts");
+              const rawA = await kvRawGet(env, "acts");
               const actA = (rawA ? JSON.parse(rawA) : []).find(function (x) { return x.id === String(b.campId); });
               if (!actA || (actA.regs || []).indexOf(mP.k) < 0) return bad("الفرد مش مسجل في المعسكر ده", 400);
               const nowC = new Date();
@@ -5888,13 +6064,13 @@ if (p === "/api/master-pass" && req.method === "POST") {
               await docSave(env, docP);
               let cashC = 0;
               try {
-                const rawK = await env.SCOUT_KV.get("cash");
+                const rawK = await kvRawGet(env, "cash");
                 let bks = rawK ? JSON.parse(rawK) : [];
                 let bkK = bks.find(function (x) { return String(x.id) === "camp2027"; }) || bks.find(function (x) { return String(x.kind) === "معسكر"; });
                 if (!bkK) { bkK = { id: "camp2027", name: "خزنة المعسكر", kind: "معسكر", entries: [] }; bks.push(bkK); }
                 bkK.entries = bkK.entries || [];
                 bkK.entries.push({ id: Date.now(), dir: "in", amount: amount, note: "دفعة معسكر " + mP.name + " — إيصال " + receiptC, who: actor, ts: nowC.toISOString(), receipt: receiptC, memberId: mP.id, campId: actA.id });
-                await env.SCOUT_KV.put("cash", JSON.stringify(bks));
+                await kvRawPut(env, "cash", JSON.stringify(bks));
                 cashC = 1;
               } catch (e) {}
               return json({ ok: true, receipt: receiptC, camp: actA.id, memberId: mP.id, member: docMemberOut(mP, docP), cash: cashC, src: "kv-doc" });
@@ -5920,14 +6096,14 @@ if (p === "/api/master-pass" && req.method === "POST") {
             try { await docSave(env, docP); } catch (e) { return bad("الدفعة ما اتسجلتش — مخزن البيانات مش متاح دلوقتي. جرّب تاني.", 503); }
             let cashAdded = 0;
             try {
-              const rawC = await env.SCOUT_KV.get("cash");
+              const rawC = await kvRawGet(env, "cash");
               let booksC = rawC ? JSON.parse(rawC) : [];
               if (!Array.isArray(booksC)) booksC = [];
               let bkC = booksC.find(function (x) { return String(x.id) === "sub"; }) || booksC.find(function (x) { return String(x.kind) === "\u0633\u0646\u0648\u064A"; });
               if (!bkC) { bkC = { id: "sub", name: "\u062E\u0632\u0646\u0629 \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A", kind: "\u0633\u0646\u0648\u064A", entries: [] }; booksC.push(bkC); }
               bkC.entries = bkC.entries || [];
               bkC.entries.push({ id: Date.now(), dir: "in", amount: amount, note: "\u062F\u0641\u0639\u0629 " + mP.name + " \u2014 \u0625\u064A\u0635\u0627\u0644 " + receiptP, who: actor, ts: nowP.toISOString(), receipt: receiptP, memberId: mP.id });
-              await env.SCOUT_KV.put("cash", JSON.stringify(booksC));
+              await kvRawPut(env, "cash", JSON.stringify(booksC));
               cashAdded = 1;
             } catch (e) {
             }
@@ -6029,7 +6205,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return json({ rows: rowsOut, total: list.length, all: all.length, whos, results });
       }
       if (p === "/api/subs") {
-        const raw = await env.SCOUT_KV.get("subs");
+        const raw = await kvRawGet(env, "subs");
         return json({ subs: raw ? JSON.parse(raw) : {} });
       }
       if (p === "/api/sub" && req.method === "POST") {
@@ -6039,18 +6215,18 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const name = String(b.name || "").slice(0, 80);
         if (!key) return bad("\u0645\u0641\u062A\u0627\u062D \u0646\u0627\u0642\u0635");
         try {
-          const fzRaw0 = await env.SCOUT_KV.get("freezes");
+          const fzRaw0 = await kvRawGet(env, "freezes");
           const fz0 = fzRaw0 ? JSON.parse(fzRaw0) : [];
           const sec0 = key.split("|")[0];
           const hit0 = fz0.find((f) => f.kind === "person" && f.target === key || (f.kind === "sector" || f.kind === "sheet") && f.target === sec0 || f.kind === "global");
           if (hit0) return bad("\u0627\u0644\u0633\u062C\u0644 \u0645\u062A\u062C\u0645\u0651\u062F (" + String(hit0.label || "") + ") \u2014 \u0644\u0627\u0632\u0645 \u062D\u062F \u0628\u0635\u0644\u0627\u062D\u064A\u0629 \u064A\u0641\u0643 \u0627\u0644\u062A\u062C\u0645\u064A\u062F \u0627\u0644\u0623\u0648\u0644", 403);
         } catch (e) {
         }
-        const raw = await env.SCOUT_KV.get("subs");
+        const raw = await kvRawGet(env, "subs");
         const subs = raw ? JSON.parse(raw) : {};
         if (on) subs[key] = { on: true, ts: (/* @__PURE__ */ new Date()).toISOString(), name };
         else delete subs[key];
-        await env.SCOUT_KV.put("subs", JSON.stringify(subs));
+        await kvRawPut(env, "subs", JSON.stringify(subs));
         const rawL = await env.SCOUT_KV.get("ledger");
         const ledger = rawL ? JSON.parse(rawL) : [];
         ledger.push({ key, amount: 0, way: on ? "\u0627\u0634\u062A\u0631\u0627\u0643 \u0633\u0646\u0648\u064A: \u0627\u062A\u0633\u062F\u062F" : "\u0627\u0634\u062A\u0631\u0627\u0643 \u0633\u0646\u0648\u064A: \u0627\u062A\u0644\u063A\u0649", actor: "\u0623\u062F\u0645\u0646", name, ts: (/* @__PURE__ */ new Date()).toISOString(), receipt: "\u0627\u0634\u062A\u0631\u0627\u0643" });
@@ -6134,7 +6310,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
       }
       if (p === "/api/year") {
         if (req.method === "GET") {
-          const raw2 = await env.SCOUT_KV.get("year_moves");
+          const raw2 = await kvRawGet(env, "year_moves");
           return json({ moves: raw2 ? JSON.parse(raw2) : [] });
         }
         const b = await req.json().catch(() => ({}));
@@ -6170,17 +6346,17 @@ if (p === "/api/master-pass" && req.method === "POST") {
           moved.push({ k, from: String(m.ps || ""), to: targetPs });
           m.ps = targetPs;
         });
-        const raw = await env.SCOUT_KV.get("year_moves");
+        const raw = await kvRawGet(env, "year_moves");
         const moves = raw ? JSON.parse(raw) : [];
         if (!moved.length) return json({ ok: true, count: 0, moved: [], skipped, moves, message: "\u0645\u0641\u064A\u0634 \u062D\u062F \u0627\u062A\u063A\u064A\u0631 \u2014 \u0643\u0644 \u0627\u0644\u0645\u062E\u062A\u0627\u0631\u064A\u0646 \u0648\u0627\u0635\u0644\u064A\u0646 \u0644\u0644\u0647\u062F\u0641 \u062F\u0647" });
         await docSave(env, docY);
         moves.push({ id: Date.now(), op, keys: moved.map((x) => x.k), to, ts: (/* @__PURE__ */ new Date()).toISOString(), by: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40) });
-        await env.SCOUT_KV.put("year_moves", JSON.stringify(moves));
+        await kvRawPut(env, "year_moves", JSON.stringify(moves));
         await logEdit(env, { who: sess.name, what: "\u062D\u0631\u0643\u0629 \u0646\u0647\u0627\u064A\u0629 \u0633\u0646\u0629: " + op, target: n2(moved.length) + " \u0641\u0631\u062F", field: "\u0627\u0644\u0645\u0631\u062D\u0644\u0629/\u0627\u0644\u0642\u0637\u0627\u0639", before: moved.map((x) => x.from).filter((v, i, a) => a.indexOf(v) === i).join("\u060C ").slice(0, 120), after: to });
         return json({ ok: true, count: moved.length, moved, skipped, moves });
       }
       if (p === "/api/freeze") {
-        const raw = await env.SCOUT_KV.get("freezes");
+        const raw = await kvRawGet(env, "freezes");
         const list = raw ? JSON.parse(raw) : [];
         if (req.method === "GET") return json({ freezes: list });
         const b = await req.json().catch(() => ({}));
@@ -6210,7 +6386,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
             list.push({ id: Date.now() + added, kind, target, label: String(t && t.label || target).slice(0, 100), note, who, ts, batch, filter });
             added++;
           });
-          await env.SCOUT_KV.put("freezes", JSON.stringify(list));
+          await kvRawPut(env, "freezes", JSON.stringify(list));
           await logEdit(env, { who, what: "\u062A\u062B\u0628\u064A\u062A \u0634\u0631\u064A\u062D\u0629", target: filter || "\u0643\u0644 \u0627\u0644\u0623\u0639\u0636\u0627\u0621", field: "\u0639\u062F\u062F \u0627\u0644\u0623\u0641\u0631\u0627\u062F", before: "", after: added + " \u0641\u0631\u062F" });
           return json({ ok: true, added, batch, freezes: list });
         } else if (b.op === "unbatch") {
@@ -6220,11 +6396,11 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const removed = list.length - kept.length;
           list.length = 0;
           kept.forEach((f) => list.push(f));
-          await env.SCOUT_KV.put("freezes", JSON.stringify(list));
+          await kvRawPut(env, "freezes", JSON.stringify(list));
           await logEdit(env, { who: sess.name, what: "\u0641\u0643 \u062F\u0641\u0639\u0629 \u062A\u062C\u0645\u064A\u062F", target: batch, field: "\u0639\u062F\u062F \u0627\u0644\u0623\u0641\u0631\u0627\u062F", before: removed + " \u0645\u062A\u062C\u0645\u0651\u062F", after: "\u0645\u0641\u062A\u0648\u062D" });
           return json({ ok: true, removed, freezes: list });
         } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
-        await env.SCOUT_KV.put("freezes", JSON.stringify(list));
+        await kvRawPut(env, "freezes", JSON.stringify(list));
         await logEdit(env, { who: sess.name, what: b.op === "remove" ? "\u0641\u0643 \u062A\u062C\u0645\u064A\u062F" : "\u062A\u062C\u0645\u064A\u062F", target: b.label || b.target || "", field: b.kind || "", before: b.op === "remove" ? "\u0645\u062A\u062C\u0645\u0651\u062F" : "\u0645\u0641\u062A\u0648\u062D", after: b.op === "remove" ? "\u0645\u0641\u062A\u0648\u062D" : "\u0645\u062A\u062C\u0645\u0651\u062F" });
         return json({ ok: true, freezes: list });
       }
@@ -6399,7 +6575,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
       }
       if (p === "/api/tpl") {
         const gt = /* @__PURE__ */ __name(async (k) => {
-          const v = await env.SCOUT_KV.get(k);
+          const v = await kvRawGet(env, k);
           try {
             return v ? JSON.parse(v) : null;
           } catch (e) {
@@ -6458,9 +6634,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
             return bad("\u0645\u0634 \u0642\u0627\u062F\u0631 \u0623\u0642\u0631\u0627 \u0627\u0644\u0645\u0644\u0641 \u2014 \u0627\u062A\u0623\u0643\u062F \u0625\u0646\u0647 Word/Excel \u0633\u0644\u064A\u0645");
           }
           if (!fields.length) return bad("\u0645\u0641\u064A\u0634 \u062D\u0642\u0648\u0644 {{...}} \u0641\u064A \u0627\u0644\u0642\u0627\u0644\u0628 \u2014 \u062D\u0637 \u062D\u0642\u0648\u0644 \u0632\u064A {{\u0627\u0644\u0627\u0633\u0645}} \u062C\u0648\u0647 \u0627\u0644\u0645\u0644\u0641");
-          await env.SCOUT_KV.put("tpl:" + id, b64);
+          await kvRawPut(env, "tpl:" + id, b64);
           meta.push({ id, name, kind: ext, size: Math.round(b64.length * 0.75), fields, who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), ts: (/* @__PURE__ */ new Date()).toISOString() });
-          await env.SCOUT_KV.put("tpl_meta", JSON.stringify(meta));
+          await kvRawPut(env, "tpl_meta", JSON.stringify(meta));
           await logEdit(env, { who: sess.name, what: "\u0631\u0641\u0639 \u0642\u0627\u0644\u0628", target: name, field: "\u062D\u0642\u0648\u0644", before: "", after: fields.length + " \u062D\u0642\u0644" });
           return json({ ok: true, template: meta[meta.length - 1] });
         }
@@ -6469,7 +6645,8 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const i2 = meta.findIndex((t) => t.id === id);
           if (i2 < 0) return bad("\u0627\u0644\u0642\u0627\u0644\u0628 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
           meta.splice(i2, 1);
-          await env.SCOUT_KV.put("tpl_meta", JSON.stringify(meta));
+          await kvRawPut(env, "tpl_meta", JSON.stringify(meta));
+          if (tablesMode(env)) { try { await env.DB.prepare("DELETE FROM doc_tpl WHERE key = ?").bind("tpl:" + id).run(); } catch (e) {} }
           await logEdit(env, { who: sess.name, what: "\u062D\u0630\u0641 \u0642\u0627\u0644\u0628", target: id, field: "", before: "\u0645\u0648\u062C\u0648\u062F", after: "\u0645\u062D\u0630\u0648\u0641" });
           return json({ ok: true, templates: meta });
         }
@@ -6617,7 +6794,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
       }
       if (p === "/api/structure") {
         if (req.method === "GET") {
-          const raw = await env.SCOUT_KV.get("structure");
+          const raw = await kvRawGet(env, "structure");
           const pos = await env.DB.prepare("SELECT p.id, p.label, p.title_id, p.dept_id, p.member_id, m.name AS member_name, m.sector, t.name AS title_name, d.name AS dept_name FROM rel_position p LEFT JOIN members m ON m.id = p.member_id LEFT JOIN lk_title t ON t.id = p.title_id LEFT JOIN lk_dept d ON d.id = p.dept_id ORDER BY p.id").all();
           return json({ structure: raw ? JSON.parse(raw) : null, positions: pos.results || [], src: "d1" });
         }
@@ -6626,11 +6803,11 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const positions = Array.isArray(b.positions) ? b.positions.slice(0, 400) : [];
           const titles = Array.isArray(b.titles) ? b.titles.slice(0, 200) : [];
           const st = { positions, titles, source: String(b.source || "").slice(0, 80), updated: (/* @__PURE__ */ new Date()).toISOString(), by: sess.name };
-          await env.SCOUT_KV.put("structure", JSON.stringify(st));
+          await kvRawPut(env, "structure", JSON.stringify(st));
           let rolesN = 0;
           let rolesNew = 0;
           if (Array.isArray(b.roleAssignments) && b.roleAssignments.length) {
-            const rawS = await env.SCOUT_KV.get("settings");
+            const rawS = await kvRawGet(env, "settings");
             const settings = rawS ? JSON.parse(rawS) : {};
             const ex = Array.isArray(settings.exceptions) ? settings.exceptions : [];
             const rl = Array.isArray(settings.roles) ? settings.roles : [];
@@ -6766,7 +6943,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           } else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
         }
         const books = await readBooks();
-        await env.SCOUT_KV.put("cash", JSON.stringify(books.map((x2) => ({ id: x2.id, name: x2.name, kind: x2.kind, entries: x2.entries.map((e) => ({ id: e.id, dir: e.dir, amount: e.amount, note: e.note, who: e.who, ts: e.ts })) }))));
+        await kvRawPut(env, "cash", JSON.stringify(books.map((x2) => ({ id: x2.id, name: x2.name, kind: x2.kind, entries: x2.entries.map((e) => ({ id: e.id, dir: e.dir, amount: e.amount, note: e.note, who: e.who, ts: e.ts })) }))));
         await logEdit(env, { who, what: b.op === "del" ? "\u062D\u0630\u0641 \u062D\u0631\u0643\u0629 \u062E\u0632\u0646\u0629" : "\u062D\u0631\u0643\u0629 \u062E\u0632\u0646\u0629", target: b.id || "", field: "\u0627\u0644\u0645\u0628\u0644\u063A", before: "", after: String(b.amount == null ? "" : b.amount) });
         return json({ ok: true, books, src: "d1" });
       }
@@ -6774,7 +6951,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         // مصدر واحد للتسجيل: مخزن الأنشطة (acts). قايمة «events» بتتحفظ للتفاصيل بس،
         // وعدد المسجلين بيتقري من acts كل مرة — نفس اللي شاشة المالية (/api/campfin) بتقراه.
         const actsNow = /* @__PURE__ */ __name(async () => {
-          try { const r0 = await env.SCOUT_KV.get("acts"); const j0 = r0 ? JSON.parse(r0) : []; return Array.isArray(j0) ? j0 : []; } catch (e) { return []; }
+          try { const r0 = await kvRawGet(env, "acts"); const j0 = r0 ? JSON.parse(r0) : []; return Array.isArray(j0) ? j0 : []; } catch (e) { return []; }
         }, "actsNow");
         const overlayActs = /* @__PURE__ */ __name((lst) => {
           return Promise.resolve(actsNow()).then((actsL) => {
@@ -6788,13 +6965,13 @@ if (p === "/api/master-pass" && req.method === "POST") {
             return lst;
           });
         }, "overlayActs");
-        const raw = await env.SCOUT_KV.get("events");
+        const raw = await kvRawGet(env, "events");
         let list = raw ? JSON.parse(raw) : null;
         if (!list) {
-          const rawA = await env.SCOUT_KV.get("acts");
+          const rawA = await kvRawGet(env, "acts");
           const acts = rawA ? JSON.parse(rawA) : [];
           const camp = acts.find((a) => a.id === "camp2027") || { regs: [], closed: false };
-          const rawC = await env.SCOUT_KV.get("camp");
+          const rawC = await kvRawGet(env, "camp");
           const c = rawC ? JSON.parse(rawC) : {};
           list = [{
             id: "camp2027",
@@ -6812,7 +6989,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
             occ: c.occ || [],
             expenses: c.expenses || []
           }];
-          await env.SCOUT_KV.put("events", JSON.stringify(list));
+          await kvRawPut(env, "events", JSON.stringify(list));
         }
         if (req.method === "GET") return json({ events: await overlayActs(list) });
         const b = await req.json().catch(() => ({}));
@@ -6833,7 +7010,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
                 const csR2 = campCasesOf(a3);
                 const cR2 = csR2.find((c) => String(c.id) === String(b.caseId || "")) || null;
                 if (cR2) { a3.caseOf = a3.caseOf || {}; a3.caseOf[String(b.key)] = String(cR2.id); }
-                await env.SCOUT_KV.put("acts", JSON.stringify(actsL2));
+                await kvRawPut(env, "acts", JSON.stringify(actsL2));
                 // مع حالات: السعر بييجي من الحالة. من غير حالات: السعر الافتراضي زي الأول.
                 if (cR2) await campCharge(env, a3, String(b.key), "set", String(sess.name || "\u0623\u062F\u0645\u0646"), cR2.price);
                 else if (!csR2.length) await campCharge(env, a3, String(b.key), "add", String(sess.name || "\u0623\u062F\u0645\u0646"));
@@ -6847,7 +7024,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
               if (a4) {
                 a4.regs = (Array.isArray(a4.regs) ? a4.regs : []).filter((k) => k !== String(b.key));
                 if (a4.caseOf) delete a4.caseOf[String(b.key)];
-                await env.SCOUT_KV.put("acts", JSON.stringify(actsL3));
+                await kvRawPut(env, "acts", JSON.stringify(actsL3));
                 await campCharge(env, a4, String(b.key), "del", String(sess.name || "\u0623\u062F\u0645\u0646"));
               }
             }
@@ -6867,7 +7044,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           else if (b.op === "del") list = list.filter((x2) => x2.id !== b.id);
           else return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
         }
-        await env.SCOUT_KV.put("events", JSON.stringify(list));
+        await kvRawPut(env, "events", JSON.stringify(list));
         await logEdit(env, { who: sess.name, what: "\u062A\u0639\u062F\u064A\u0644 \u0641\u0639\u0627\u0644\u064A\u0629: " + (b.op || ""), target: b.name || b.id || "", field: b.list || "", before: "", after: "" });
         return json({ ok: true, events: await overlayActs(list) });
       }
@@ -6880,7 +7057,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           if (!st.subPrice && st.subPrice !== 0) st.subPrice = 0;
           if (!Array.isArray(st.subLog)) st.subLog = [];
         } else {
-          const raw = await env.SCOUT_KV.get("settings");
+          const raw = await kvRawGet(env, "settings");
           st = raw ? JSON.parse(raw) : { subPrice: 0, subLog: [] };
         }
         if (req.method === "GET") {
@@ -6979,11 +7156,11 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
       }
       if (p === "/api/badges") {
-        const raw = await env.SCOUT_KV.get("badges");
+        const raw = await kvRawGet(env, "badges");
         let list = [];
         try { list = raw ? JSON.parse(raw) : []; } catch (e) { list = []; }
         if (!Array.isArray(list)) list = [];
-        const rawC = await env.SCOUT_KV.get("badge_cat_v1");
+        const rawC = await kvRawGet(env, "badge_cat_v1");
         let cat = [];
         try { cat = rawC ? JSON.parse(rawC) : []; } catch (e) { cat = []; }
         if (!Array.isArray(cat)) cat = [];
@@ -7004,7 +7181,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           if (opB === "cat_add") {
             if (cat.some((c) => String(c.name) === nm)) return bad("\u0627\u0644\u0634\u0627\u0631\u0629 \u062f\u0647 \u0645\u0648\u062c\u0648\u062f\u0629 \u0628\u0627\u0644\u0641\u0639\u0644");
             cat.push({ id: Date.now(), name: nm, stage: stg, note: note, by: whoB, ts: nowB });
-            await env.SCOUT_KV.put("badge_cat_v1", JSON.stringify(cat));
+            await kvRawPut(env, "badge_cat_v1", JSON.stringify(cat));
             await logEdit(env, { who: whoB, what: "\u0625\u0636\u0627\u0641\u0629 \u0634\u0627\u0631\u0629 \u0644\u0644\u0643\u062a\u0627\u0644\u0648\u062c", target: nm, field: "\u0634\u0627\u0631\u0629", before: "", after: nm + (stg ? " \u00b7 " + stg : "") });
             return json({ ok: true, catalog: cat, src: "kv-badges" });
           }
@@ -7013,7 +7190,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           if (!cE) return bad("\u0627\u0644\u0634\u0627\u0631\u0629 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f\u0629", 404);
           const beforeE = String(cE.name) + (cE.stage ? " \u00b7 " + cE.stage : "");
           cE.name = nm; cE.stage = stg; cE.note = note;
-          await env.SCOUT_KV.put("badge_cat_v1", JSON.stringify(cat));
+          await kvRawPut(env, "badge_cat_v1", JSON.stringify(cat));
           await logEdit(env, { who: whoB, what: "\u062a\u0639\u062f\u064a\u0644 \u0634\u0627\u0631\u0629", target: nm, field: "\u0634\u0627\u0631\u0629", before: beforeE, after: nm + (stg ? " \u00b7 " + stg : "") });
           return json({ ok: true, catalog: cat, src: "kv-badges" });
         }
@@ -7024,7 +7201,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const used = list.filter((x) => Number(x.cat) === idD).length;
           if (used) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0634\u0627\u0631\u0629 \u0645\u0645\u0646\u0648\u062d\u0629 \u0644\u0640 " + used + " \u0641\u0631\u062f\u060c \u0627\u0634\u064a\u0644 \u0627\u0644\u0645\u0646\u062d \u0627\u0644\u0623\u0648\u0644");
           cat = cat.filter((c) => Number(c.id) !== idD);
-          await env.SCOUT_KV.put("badge_cat_v1", JSON.stringify(cat));
+          await kvRawPut(env, "badge_cat_v1", JSON.stringify(cat));
           await logEdit(env, { who: whoB, what: "\u062d\u0630\u0641 \u0634\u0627\u0631\u0629 \u0645\u0646 \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c", target: String(cD.name), field: "\u0634\u0627\u0631\u0629", before: String(cD.name), after: "\u0645\u062d\u0630\u0648\u0641\u0629 \u0645\u0646 \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c" });
           return json({ ok: true, catalog: cat, src: "kv-badges" });
         }
@@ -7043,7 +7220,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           if (list.some((x) => String(x.key) === kk && String(x.name) === nmB)) return bad("\u0627\u0644\u0634\u0627\u0631\u0629 \u062f\u0647 \u0645\u0645\u0646\u0648\u062d\u0629 \u0644\u0644\u0641\u0631\u062f \u062f\u0647 \u0628\u0627\u0644\u0641\u0639\u0644");
           const rowB = { id: Date.now(), key: kk, member: String(mB.name || ""), sector: String(mB.sector || ""), name: nmB, cat: catId || 0, date: String(b.date || nowB.slice(0, 10)).slice(0, 20), year: Number(b.year || (/* @__PURE__ */ new Date()).getFullYear()), by: whoB, ts: nowB };
           list.push(rowB);
-          await env.SCOUT_KV.put("badges", JSON.stringify(list));
+          await kvRawPut(env, "badges", JSON.stringify(list));
           await logEdit(env, { who: whoB, what: "\u0645\u0646\u062d \u0634\u0627\u0631\u0629", target: String(mB.name || kk), field: "\u0634\u0627\u0631\u0629", before: "", after: nmB });
           return json({ ok: true, item: rowB, badges: list, src: "kv-badges" });
         }
@@ -7053,7 +7230,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           if (!rowX) return bad("\u0627\u0644\u0645\u0646\u062d \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
           if (scB && String(rowX.key || "").split("|")[0] !== scB) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062f \u062f\u0647 \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643", 403);
           list = list.filter((x) => Number(x.id) !== idX);
-          await env.SCOUT_KV.put("badges", JSON.stringify(list));
+          await kvRawPut(env, "badges", JSON.stringify(list));
           await logEdit(env, { who: whoB, what: "\u062d\u0630\u0641 \u0634\u0627\u0631\u0629", target: String(rowX.member || rowX.key), field: "\u0634\u0627\u0631\u0629", before: String(rowX.name || ""), after: "\u0645\u062d\u0630\u0648\u0641\u0629" });
           return json({ ok: true, badges: list, src: "kv-badges" });
         }
@@ -7186,9 +7363,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const label = String(b.label || "").slice(0, 20);
           if (!label) return bad("\u0627\u0643\u062A\u0628 \u0627\u0633\u0645 \u0627\u0644\u0633\u0646\u0629");
           if (data.years.some((y) => y.label === label)) return bad("\u0627\u0644\u0633\u0646\u0629 \u0645\u0642\u0641\u0648\u0644\u0629 \u0623\u0635\u0644\u0627\u064B");
-          const badgesRaw = await env.SCOUT_KV.get("badges");
+          const badgesRaw = await kvRawGet(env, "badges");
           const badges = badgesRaw ? JSON.parse(badgesRaw) : [];
-          const subsRaw = await env.SCOUT_KV.get("subs");
+          const subsRaw = await kvRawGet(env, "subs");
           const subs = subsRaw ? JSON.parse(subsRaw) : {};
           const attRaw = await env.SCOUT_KV.get("att");
           const att = attRaw ? JSON.parse(attRaw) : [];
@@ -7506,9 +7683,9 @@ var FN = {
   write52: /* @__PURE__ */ __name(async (env, h) => {
     if (!h.write) return { pending: "\u0628\u064A\u0634\u062A\u063A\u0644 \u0628\u0640 ?write=1 \u0628\u0633 (\u0628\u064A\u0643\u062A\u0628 \u0635\u0641 \u062A\u062C\u0631\u064A\u0628\u064A \u0648\u064A\u0645\u0633\u062D\u0647)" };
     const q1 = /* @__PURE__ */ __name(async (q, ...b) => env.DB.prepare(q).bind(...b).first(), "q1");
-    const kseq = await env.SCOUT_KV.get("seq");
+    const kseq = await kvRawGet(env, "seq");
     const kled = await env.SCOUT_KV.get("ledger");
-    const kcash = await env.SCOUT_KV.get("cash");
+    const kcash = await kvRawGet(env, "cash");
     const created = { m: [] };
     let bad2 = 0;
     const notes = [];
