@@ -2025,7 +2025,7 @@ async function docRoute(p, req, env, sess, u) {
         if (bk.entries.length === before) return bad("الحركة مش موجودة", 404);
       } else return bad("عملية غير معروفة");
     }
-    await env.SCOUT_KV.put("cash", JSON.stringify(books));
+    try { await env.SCOUT_KV.put("cash", JSON.stringify(books)); } catch (e) { return bad("الحركة ما اتسجلتش — مخزن البيانات مش متاح دلوقتي. جرّب تاني.", 503); }
     await logEdit(env, { who, what: op === "del" ? "حذف حركة خزنة" : op === "addbook" ? "إضافة خزنة" : "حركة خزنة", target: String(b.id || b.name || ""), field: "cash", before: "", after: String(b.amount || "") });
     return json({ ok: true, books, src: "kv-doc" });
   }
