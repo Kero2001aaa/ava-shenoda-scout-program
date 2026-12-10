@@ -2254,7 +2254,7 @@ async function campCharge(env, a, key, op, actor, amt) {
   const doc = await docLoad(env);
   const m = doc.members.find((x) => x.k === key);
   if (!m) return;
-  let price = amt != null ? amt : a.price;
+  let price = amt != null ? amt : (a && a.price != null && Number(a.price) > 0 ? a.price : null);
   if (price == null) { try { const rc = await kvJson(env, "camp", null); price = rc ? Number(rc.price || 1800) : 1800; } catch (e) { price = 1800; } }
   m.camp_charges = Array.isArray(m.camp_charges) ? m.camp_charges : [];
   const cur = m.camp_charges.find((c) => String(c.id) === String(a.id)) || null;
@@ -3634,11 +3634,15 @@ async function tblDocSave(env, doc) {
       if (c.name && !campName[kid]) campName[kid] = String(c.name).slice(0, 60);
       if (!campByKid[kid]) {
         try {
-          await env.DB.prepare("INSERT INTO rel_camp (id, kid, name, price, days) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_camp), ?,?,?,?) ON CONFLICT (kid) DO NOTHING")
-            .bind(kid, campName[kid] || kid, 0, 0).run();
-          const rr2 = await env.DB.prepare("SELECT id, kid FROM rel_camp").all();
-          (rr2.results || []).forEach((x2) => { if (x2.kid) campByKid[String(x2.kid)] = Number(x2.id); });
-        } catch (e) { }
+          const ex2 = await env.DB.prepare("SELECT id FROM rel_camp WHERE kid = ?").bind(kid).first();
+          if (ex2 && ex2.id != null) campByKid[kid] = Number(ex2.id);
+          else {
+            await env.DB.prepare("INSERT INTO rel_camp (id, kid, name, price, days) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_camp), ?,?,?,?)")
+              .bind(kid, campName[kid] || kid, 0, 0).run();
+            const rr2 = await env.DB.prepare("SELECT id, kid FROM rel_camp").all();
+            (rr2.results || []).forEach((x2) => { if (x2.kid) campByKid[String(x2.kid)] = Number(x2.id); });
+          }
+        } catch (e) { console.error("REG_ENSURE", kid, e && e.message); }
       }
       const cid = campByKid[kid];
       if (!cid) continue;
