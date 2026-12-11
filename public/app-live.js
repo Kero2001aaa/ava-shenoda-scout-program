@@ -5338,7 +5338,7 @@ window.BIRTH = (function () {
         '<div class="card"><div class="cardhead"><b>الحضور</b></div>' + (d.att ? '<div class="kv"><span>حضر</span><b>' + n(d.att.present) + ' من ' + n(d.att.total) + '</b></div>' : '<div class="hint">مفيش سجل حضور</div>') + '</div>' +
         '<div class="card"><div class="cardhead"><b>آخر التعديلات</b></div>' + auditRows + '</div>';
 
-      const cardKey = key || '';
+      const cardKey = key || (m && m.k) || '';   /* الكارت لما بيتفتح بالـid لازم يجيب المنصب كمان */
       if (cardKey) {
         fetch('/api/positions', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (pd) {
           const mine = ((pd && pd.positions) || []).filter(function (x) { return String(x.member_key) === String(cardKey); })[0];
