@@ -38,18 +38,6 @@ Voiding a payment left the money in the cash box. Fixed three ways: `cashLoad` n
 
 Proof on the scratch db: cash total 4200.00 -> pay 400 -> 4600.00 -> cancel -> 4200.00. Both cash lines of that payment carry `payment_id = 102`, and the payment row is marked voided.
 
-## Stage 5 starting notes (camp)
-
-Endpoints and ops already mapped from the source:
-
-- `/api/camp`: `add`, `remove`, `set`, `score`, `push` for the camp itself, plus the case ops `addcase`, `editcase`, `delcase`, `setcase`, `setprice`. `setcase`/`setprice`/`addcase` only work when `kind === "معسكر"`; `setcase` refuses a member who is not registered (`الفرد ده مش مسجل في المعسكر`); `setprice` refuses a negative price.
-- `/api/campfin`: camp summary (registered count, expected total, linked payments, paid sum).
-- `/api/camptiers?id=camp2027`: per-tier expected money; needs the `paid` permission.
-- Camp payment goes through `/api/pay2` with `campId`: it refuses a member who is not registered in that camp, writes a `R#` receipt and a line in the camp cash book.
-- `/api/years` op `camp_year` binds the camp to a year; `/api/subs` + `/api/sub` are the yearly subscription side (separate from camp money).
-
-Stage 5 checks to run: register a member, register the same member twice, register an unknown member, set a price, set a case on an unregistered member, pay the camp fee for a registered member, pay for an unregistered one, read `/api/campfin` and `/api/camptiers` before and after, and refuse all of it for a view-only role.
-
 ## How to run the harnesses
 
 ```
