@@ -5322,7 +5322,8 @@ window.BIRTH = (function () {
         '</div>';
       /* المنصب بييجي جوه رد /api/card (D-004) — بيترسم مع باقي البيانات من أول مرة، مفيش حقن بعد الرسم */
       const posD = d.position || null;
-      const posName = posD ? (String(posD.label || '').trim() || [posD.title, posD.dept].filter(Boolean).join(' ') || 'بدون اسم') : 'مفيش منصب';
+      /* الاسم بييجي من البيانات زي ما هو مكتوب — مفيش تركيب ولا تخمين؛ لو فاضي بيقول «بدون اسم» */
+      const posName = posD ? (String(posD.label || '').trim() || 'بدون اسم') : 'مفيش منصب';
       const posRow = '<div class="kv"><span>المنصب</span><b>' + esc(posName) + '</b></div>';
       root.innerHTML =
         '<div class="card"><div class="cardhead nm-head"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
