@@ -3601,6 +3601,17 @@ async function docRoute(p, req, env, sess, u) {
       field: "دفعة أكبر من الباقي", before: leftP, after: amount, receipt, note: "سبب الزيادة: " + overP });
     doc.payments.push(pay);
     await docSave(env, doc);
+    /* الثابت: الدفعة وقيدها في نفس المعاملة. مسار المستند بيكتب الدفعة في الجداول، فلازم يكتب قيد الخزنة كمان
+       ويربطه بالدفعة. لو القيد فشل، الدفعة بتترجّع (الـbatch بيعمل ROLLBACK) والطلب بيرجّع خطأ بدل ما يسيب دفعة بلا قيد. */
+    try {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO rel_cash(id, book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT (SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE receipt = ?")
+          .bind("sub", now.toISOString().slice(0, 10), "in", amount, "قسط " + String(slot) + " — " + String(m.name || ""), String(now.getTime()), String(sess.name || "أدمن"), receipt)
+      ]);
+    } catch (eLed) {
+      try { doc.payments.pop(); await docSave(env, doc); } catch (e2) {}
+      return json({ error: "الدفعة اتلغت — قيد الخزنة ماتكتبش: " + String(eLed && eLed.message || eLed) }, 500);
+    }
     return json({ ok: true, member: docMemberOut(m, doc), receipt, slot, memberId: id, src: "kv-doc" });
   }
   return null;
