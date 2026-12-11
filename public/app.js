@@ -69,6 +69,31 @@ function memsOf(pid) { return DB.memberships.filter((m) => m.person === pid); }
 function personFrozen(pid) { return DB.freezes.find((f) => f.on && (f.scopeType === 'global' || (f.scopeType === 'person' && f.scopeId === pid) || (f.scopeType === 'sector' && f.scopeId === person(pid).sector))); }
 
 // ---------- التنقل ----------
+/* ===== التنقل: أربع أماكن بس، واللي مش من حق الدور مش بيتولد أصلاً =====
+   الشريط: الرئيسية · الأفراد (لو عنده صلاحية الأفراد) · الأقسام · حسابي.
+   مفيش تاب بيتحكم بصلاحية ويظهر ويختفي حسب الدور. */
+function navPerms() {
+  if (window.ME_PERMS) return window.ME_PERMS;
+  try { if (window.PS && PS.serverMe && PS.serverMe.perms) return PS.serverMe.perms; } catch (e) {}
+  try { if (typeof window.mePerms === 'function') { const m = window.mePerms(); if (m && m.perms) return m.perms; } } catch (e) {}
+  return null;
+}
+function canNav(key) {
+  const p = navPerms();
+  if (!p) return false;
+  const v = p[key];
+  return !!v && v !== 'none';
+}
+window.canNav = canNav;
+window.navPerms = navPerms;
+function navItems() {
+  const out = [{ id: 'home', name: 'الرئيسية', ic: '🏠' }];
+  if (canNav('view')) out.push({ id: 'members', name: 'الأفراد', ic: '👥' });
+  out.push({ id: 'more', name: 'الأقسام', ic: '☰' });
+  out.push({ id: 'account', name: 'حسابي', ic: '👤', href: '/account' });
+  return out;
+}
+window.navItems = navItems;
 const TABS = [
   { id: 'home', name: 'المجموعة', ic: '🏠' },
   { id: 'members', name: 'الأعضاء', ic: '👥' },
@@ -77,18 +102,45 @@ const TABS = [
   { id: 'more', name: 'المزيد', ic: '☰' },
 ];
 const MORE = [
-  { id: 'sheets', name: 'الشيتات', ic: '📊', desc: 'شيت القطاع بأعمدته وأعمدة مخفية حسب صلاحيتك' },
-  { id: 'events', name: 'الفعاليات', ic: '🏕', desc: 'المعسكرات والمؤتمرات بتبويباتها' },
-  { id: 'titles', name: 'المسميات', ic: '🏷', desc: 'سلم المسميات وترتيبه' },
-  { id: 'freeze', name: 'التجميد والطلبات', ic: '🧊', desc: 'تجميد السجلات وطلبات التعديل' },
-  { id: 'year', name: 'نهاية السنة', ic: '🎓', desc: 'المرحلة والاجتياز والمنديل' },
-  { id: 'rules', name: 'القواعد', ic: '⚙️', desc: 'حدود ومنطق البرنامج — تتعدل من غير كود' },
+  { id: 'sheets', name: 'الشيتات', ic: '📊', perm: 'view', desc: 'شيت القطاع بأعمدته وأعمدة مخفية حسب صلاحيتك' },
+  { id: 'money', name: 'المالية', ic: '💰', perm: 'money', desc: 'الاشتراك السنوي · المعسكر · الفعاليات · الخزنة' },
+  { id: 'events', name: 'الفعاليات', ic: '🏕', perm: 'money', desc: 'المعسكرات والمؤتمرات بتبويباتها' },
+  { id: 'titles', name: 'المسميات', ic: '🏷', perm: 'struct', desc: 'سلم المسميات وترتيبه' },
+  { id: 'freeze', name: 'التجميد والطلبات', ic: '🧊', perm: 'view', desc: 'تجميد السجلات وطلبات التعديل' },
+  { id: 'year', name: 'نهاية السنة', ic: '🎓', perm: 'view', desc: 'المرحلة والاجتياز والمنديل' },
+  { id: 'rules', name: 'القواعد', ic: '⚙️', perm: 'view', desc: 'حدود ومنطق البرنامج — تتعدل من غير كود' },
 ];
+function moreItems() { return MORE.filter((m) => !m.perm || canNav(m.perm)); }
+window.moreItems = moreItems;
+
+/* الصلاحيات من السيرفر نفسه: من غيرها التنقل بيبقى ناقص، فبنقراها مرة عند الفتح
+   وبنعيد رسم التنقل والشاشة اللي انت فيها أول ما توصل. */
+(function bootPerms() {
+  let tries = 0;
+  const apply = function (m) {
+    if (!m || !m.perms) return false;
+    window.ME = m;
+    window.ME_PERMS = m.perms;
+    try { if (typeof renderTabs === 'function') renderTabs(); } catch (e) {}
+    try { if (typeof CUR !== 'undefined' && CUR && typeof go === 'function') go(CUR); } catch (e) {}
+    return true;
+  };
+  const load = function () {
+    fetch('/api/me', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (m) {
+      if (!apply(m) && tries++ < 12) setTimeout(load, 400);
+    }).catch(function () { if (tries++ < 12) setTimeout(load, 400); });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', load);
+  else load();
+})();
 
 function renderTabs() {
-  $('#tabsbar').innerHTML = TABS.map((t) =>
-    `<button class="tab ${t.id === CUR ? 'on' : ''}" data-go="${t.id}">${esc(t.name)}</button>`).join('');
-  $$('#tabsbar .tab').forEach((b) => (b.onclick = () => go(b.dataset.go)));
+  $('#tabsbar').innerHTML = navItems().map((t) =>
+    `<button class="tab ${t.id === CUR ? 'on' : ''}" data-go="${t.id}"${t.href ? ' data-href="' + t.href + '"' : ''}>${esc(t.name)}</button>`).join('');
+  $$('#tabsbar .tab').forEach((b) => (b.onclick = () => {
+    if (b.dataset.href) { location.href = b.dataset.href; return; }
+    go(b.dataset.go);
+  }));
 }
 
 const EXTRA_SCREENS = { struct: { name: 'استيراد الهيكل', desc: 'مناصب وأدوار من ملف Excel' } };

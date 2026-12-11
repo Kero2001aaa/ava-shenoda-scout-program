@@ -693,7 +693,7 @@ SCREENS.more = function (root) {
     <div class="hint" style="margin-top:6px">${esc(person(VIEW.person).name)} — ${esc(admin(VIEW.admin).name)}. كل شاشة بتتغير حسب الصلاحية.</div>
   </div>
   <div class="card tight" style="padding:0">
-    ${MORE.map((m) => `<button class="pitem" data-more="${m.id}" style="width:100%;text-align:start">
+    ${(typeof moreItems === 'function' ? moreItems() : MORE).map((m) => `<button class="pitem" data-more="${m.id}" style="width:100%;text-align:start">
       <span class="av sm">${m.ic}</span>
       <span class="grow"><b style="font-size:13.5px">${esc(m.name)}</b><span class="hint" style="display:block">${esc(m.desc)}</span></span>
       <span class="muted">‹</span>

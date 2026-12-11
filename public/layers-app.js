@@ -906,21 +906,5 @@
   };
 })();
 
-/* ===== C20/C21: مدخل مالية الفعاليات في القائمة (متحكوم بصلاحية الفلوس) ===== */
-(function () {
-  const add = function () {
-    const bar = document.getElementById('tabsbar');
-    if (!bar || document.getElementById('evFinNav')) return;
-    const b = document.createElement('button');
-    b.className = 'tab' + (String(location.hash || '').indexOf('events_fin') >= 0 ? ' on' : '');
-    b.id = 'evFinNav';
-    b.setAttribute('data-go', 'events_fin');
-    b.textContent = 'مالية الفعاليات';
-    b.onclick = function () { if (typeof window.go === 'function') window.go('events_fin'); };
-    const ev = bar.querySelector('[data-go="events"]');
-    if (ev && ev.nextSibling) bar.insertBefore(b, ev.nextSibling); else bar.appendChild(b);
-  };
-  setInterval(add, 700);
-  document.addEventListener('DOMContentLoaded', add);
-  window.addEventListener('hashchange', add);
-})();
+/* ===== مالية الفعاليات بقت جوه قسم الفعاليات، مش تاب في الشريط العلوي =====
+   الشاشة نفسها (#/events_fin) لسه موجودة، بس مدخلها من جوه الفعاليات. */

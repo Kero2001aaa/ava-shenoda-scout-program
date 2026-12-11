@@ -3569,7 +3569,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   window.mePerms = me;
   const canAccts = function () { try { return !!(PS.serverMe && (PS.serverMe.kind === 'master' || (PS.serverMe.perms || {}).accounts === 'edit')); } catch (e) { return false; } };
   const ACCT = (window.ACCT = window.ACCT || { list: [] });
-  api('/api/me').then(function (m) { if (m && m.kind) PS.serverMe = m; }).catch(function () {});
+  api('/api/me').then(function (m) { if (m && m.kind) PS.serverMe = m; try { if (typeof renderTabs === 'function') renderTabs(); } catch (e) {} }).catch(function () {});
 
   // لو الدور مش مسموح له بالفلوس: نشيل أي رقم فلوس من الرئيسية بعد الرسم
   (function () {
