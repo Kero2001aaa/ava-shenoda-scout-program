@@ -3242,7 +3242,7 @@ async function docRoute(p, req, env, sess, u) {
     if (!paid) { delete out.money; out.pays = []; out.paySum = 0; }
     return json(out);
   }
-  if (p === "/api/campfin") {
+  if (p === "/api/campfin" && !tablesMode(env)) {
     const doc = await docLoad(env);
     let actsL = [];
     try { const ra = await kvJson(env, "acts", []); actsL = Array.isArray(ra) ? ra : []; } catch (e) {}
@@ -5141,26 +5141,23 @@ if (p === "/api/master-pass" && req.method === "POST") {
 
       // ===== Layer 14: مثلث المعسكر (تسجيل ↔ سعر ↔ دفعات) =====
       if (p === "/api/campfin") {
-        // عدد المسجلين من مصدر واحد: تسجيلات المعسكر في مخزن الأنشطة (نفس اللي شاشة المعسكر بتقراه).
-        let actsRegs = null;
-        try {
-          const rawActs = await kvRawGet(env, "acts");
-          const actsArr = rawActs ? JSON.parse(rawActs) : null;
-          if (Array.isArray(actsArr)) {
-            actsRegs = {};
-            actsArr.forEach((a) => { if (a && a.id) actsRegs[String(a.id)] = Array.isArray(a.regs) ? a.regs.length : 0; });
-          }
-        } catch (e) { actsRegs = null; }
-        const rows = await env.DB.prepare(`SELECT c.id, c.name, c.price, c.days, c.year_id, (SELECT COUNT(*) FROM rel_camp_reg r WHERE r.camp_id = c.id) AS regs, (SELECT COALESCE(SUM(p.amount),0) FROM rel_payment p WHERE p.camp_id = c.id AND p.voided = 0) AS paid_direct, (SELECT COALESCE(SUM(p2.amount),0) FROM rel_payment p2 JOIN rel_camp_reg rr ON rr.member_id = p2.member_id AND rr.camp_id = c.id WHERE p2.voided = 0) AS paid_reg FROM rel_camp c ORDER BY c.id`).all();
-        const camps = (rows.results || []).map((r) => {
-          const expected = Number(r.regs || 0) * Number(r.price || 0);
+        // في وضع الجداول كل الأرقام من الجداول نفسها اللي شاشة المعسكر بتكتب فيها:
+        // التسجيلات من rel_camp_reg، والدفعات المربوطة بالمعسكر من rel_payment.camp_id،
+        // والمبلغ المسجّل على كل فرد من rel_camp_reg.amount.
+        const rows = await env.DB.prepare(`SELECT c.id, c.kid, c.name, c.price, c.days, c.year_id, (SELECT COUNT(*) FROM rel_camp_reg r WHERE r.camp_id = c.id) AS regs, (SELECT COALESCE(SUM(p.amount),0) FROM rel_payment p WHERE (p.camp_id = c.id OR p.camp_key = c.kid) AND COALESCE(p.voided,'0') NOT IN ('1','true','t')) AS paid_direct, (SELECT COALESCE(SUM(p2.amount),0) FROM rel_payment p2 JOIN rel_camp_reg rr ON rr.member_id = p2.member_id AND rr.camp_id = c.id WHERE (p2.camp_id = c.id OR p2.camp_key = c.kid) AND COALESCE(p2.voided,'0') NOT IN ('1','true','t')) AS paid_reg FROM rel_camp c ORDER BY c.id`).all();
+        const camps = [];
+        for (const r of (rows.results || [])) {
+          const regsN = Number(r.regs || 0);
           const paid = Number(r.paid_reg || 0);
-          const regsN = actsRegs && actsRegs[String(r.id)] != null ? actsRegs[String(r.id)] : Number(r.regs || 0);
-          return { id: r.id, name: r.name, price: Number(r.price || 0), days: Number(r.days || 0), year_id: r.year_id, regs: regsN, expected: regsN * Number(r.price || 0), paid, left: Math.max(regsN * Number(r.price || 0) - paid, 0), paid_direct: Number(r.paid_direct || 0) };
-        });
+          const mrows = await env.DB.prepare(`SELECT m.id, m.k AS key, m.name, m.sector, r.amount, COALESCE((SELECT SUM(p.amount) FROM rel_payment p WHERE p.member_id = m.id AND (p.camp_id = r.camp_id OR p.camp_key = ?) AND COALESCE(p.voided,'0') NOT IN ('1','true','t')),0) AS paid FROM rel_camp_reg r JOIN members m ON m.id = r.member_id WHERE r.camp_id = ? ORDER BY m.name`).bind(r.kid || "", r.id).all();
+          const members = (mrows.results || []).map((m) => ({ key: m.key || ("m" + m.id), id: m.id, name: m.name, sector: m.sector || "", price: Number(m.amount || 0), paid: Number(m.paid || 0), left: Math.max(Number(m.amount || 0) - Number(m.paid || 0), 0) }));
+          const prows = await env.DB.prepare(`SELECT p.receipt, p.amount, p.ts, m.k AS key, m.name FROM rel_payment p LEFT JOIN members m ON m.id = p.member_id WHERE (p.camp_id = ? OR p.camp_key = ?) AND COALESCE(p.voided,'0') NOT IN ('1','true','t') ORDER BY p.id DESC`).bind(r.id, r.kid || "").all();
+          const payments = (prows.results || []).map((x) => ({ receipt: x.receipt || "", key: x.key || "", name: x.name || "", amount: Number(x.amount || 0), ts: x.ts || "" }));
+          camps.push({ id: r.kid || String(r.id), name: r.name, price: Number(r.price || 0), days: Number(r.days || 0), year_id: r.year_id, regs: regsN, expected: regsN * Number(r.price || 0), paid, left: Math.max(regsN * Number(r.price || 0) - paid, 0), paid_direct: Number(r.paid_direct || 0), members, payments });
+        }
         const totals = camps.reduce((a, c) => ({ regs: a.regs + c.regs, expected: a.expected + c.expected, paid: a.paid + c.paid, left: a.left + c.left }), { regs: 0, expected: 0, paid: 0, left: 0 });
-        const orphans = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM rel_payment WHERE voided = 0 AND camp_id IS NULL").first();
-        return json({ camps, totals, general_payments: { n: orphans ? orphans.n : 0, total: orphans ? orphans.total : 0 } });
+        const orphans = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM rel_payment WHERE COALESCE(voided,'0') NOT IN ('1','true','t') AND camp_id IS NULL").first();
+        return json({ camps, totals, general_payments: { n: orphans ? orphans.n : 0, total: orphans ? orphans.total : 0 }, src: "tables" });
       }
 
       // ===== Layer 15: معالج انتقال السنة (معاينة الأول، والتطبيق بأمر صريح) =====
