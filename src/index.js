@@ -2345,11 +2345,11 @@ async function tableDoc(env) {
     });
   } catch (e) {}
   try {
-    const rp = await env.DB.prepare("SELECT id, member_id, amount, voided, ts, receipt, kind, camp_id, camp_key FROM rel_payment").all();
+    const rp = await env.DB.prepare("SELECT id, member_id, amount, voided, ts, receipt, kind, camp_id FROM rel_payment").all();
     out.payments = (rp.results || []).map((p) => ({
       id: Number(p.id), memberId: Number(p.member_id), amount: Number(p.amount || 0),
       voided: p.voided === true || String(p.voided == null ? "" : p.voided) === "1" || String(p.voided) === "true",
-      ts: p.ts, receipt: p.receipt, kind: p.kind, camp_id: p.camp_id, campId: p.camp_key || (p.camp_id == null ? "" : String(p.camp_id))
+      ts: p.ts, receipt: p.receipt, kind: p.kind, camp_id: p.camp_id
     }));
   } catch (e) {}
   try {
@@ -3671,10 +3671,10 @@ async function tblDocLoad(env) {
     doc.members.forEach((m) => { if (m.id > maxId) maxId = m.id; });
   } catch (e) {}
   try {
-    const rp = await env.DB.prepare("SELECT id, member_id, camp_id, camp_key, amount, kind, receipt, sector, raw_key, actor, ts, voided, voided_by, voided_ts FROM rel_payment").all();
+    const rp = await env.DB.prepare("SELECT id, member_id, camp_id, amount, kind, receipt, sector, raw_key, actor, ts, voided, voided_by, voided_ts FROM rel_payment").all();
     doc.payments = (rp.results || []).map((p) => {
       const o = {
-        id: Number(p.id), memberId: Number(p.member_id), campId: p.camp_key ? String(p.camp_key) : (p.camp_id == null ? null : Number(p.camp_id)),
+        id: Number(p.id), memberId: Number(p.member_id), campId: p.camp_id == null ? null : Number(p.camp_id),
         amount: Number(p.amount || 0), way: p.kind || "", receipt: p.receipt || "", sector: p.sector || "",
         key: p.raw_key || "", actor: p.actor || "", ts: p.ts ? new Date(p.ts).toISOString() : "",
         voided: String(p.voided == null ? "0" : p.voided) === "1" || p.voided === true
@@ -3732,10 +3732,10 @@ async function tblDocSave(env, doc) {
   }
   const pays = Array.isArray(doc.payments) ? doc.payments : [];
   let curP = [];
-  try { curP = ((await env.DB.prepare("SELECT id, amount, voided, camp_id, camp_key, kind, receipt FROM rel_payment").all()).results) || []; } catch (e) { curP = []; }
+  try { curP = ((await env.DB.prepare("SELECT id, amount, voided, camp_id, kind, receipt FROM rel_payment").all()).results) || []; } catch (e) { curP = []; }
   const curPmap = {};
   curP.forEach((p) => { curPmap[Number(p.id)] = p; });
-  const PAY_INS = "INSERT INTO rel_payment (id, member_id, camp_id, camp_key, amount, kind, receipt, sector, sheet_row, raw_key, actor, ts, reflected, voided, voided_by, voided_ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET member_id = EXCLUDED.member_id, camp_id = EXCLUDED.camp_id, camp_key = EXCLUDED.camp_key, amount = EXCLUDED.amount, kind = EXCLUDED.kind, receipt = EXCLUDED.receipt, sector = EXCLUDED.sector, raw_key = EXCLUDED.raw_key, actor = EXCLUDED.actor, ts = EXCLUDED.ts, voided = EXCLUDED.voided, voided_by = EXCLUDED.voided_by, voided_ts = EXCLUDED.voided_ts";
+  const PAY_INS = "INSERT INTO rel_payment (id, member_id, camp_id, amount, kind, receipt, sector, sheet_row, raw_key, actor, ts, reflected, voided, voided_by, voided_ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET member_id = EXCLUDED.member_id, camp_id = EXCLUDED.camp_id, amount = EXCLUDED.amount, kind = EXCLUDED.kind, receipt = EXCLUDED.receipt, sector = EXCLUDED.sector, raw_key = EXCLUDED.raw_key, actor = EXCLUDED.actor, ts = EXCLUDED.ts, voided = EXCLUDED.voided, voided_by = EXCLUDED.voided_by, voided_ts = EXCLUDED.voided_ts";
   for (const p of pays) {
     const id = Number(p.id || 0);
     if (!id) continue;
@@ -3743,11 +3743,11 @@ async function tblDocSave(env, doc) {
     const campId = p.campId != null ? p.campId : p.camp_id;
     const old = curPmap[id];
     if (old && numOr0(old.amount) === numOr0(p.amount) && String(old.voided == null ? "0" : old.voided) === vd &&
-        intOrNull(old.camp_id) === intOrNull(campId) && String(old.camp_key || "") === String(campId || "") && String(old.receipt || "") === String(p.receipt || "") &&
+        intOrNull(old.camp_id) === intOrNull(campId) && String(old.receipt || "") === String(p.receipt || "") &&
         String(old.kind || "") === String(p.way || p.kind || "")) continue;
     try {
       await env.DB.prepare(PAY_INS).bind(id, intOrNull(p.memberId != null ? p.memberId : p.member_id),
-        intOrNull(campId), String(campId == null ? "" : campId).slice(0, 60), numOr0(p.amount), String(p.way || p.kind || "").slice(0, 40),
+        intOrNull(campId), numOr0(p.amount), String(p.way || p.kind || "").slice(0, 40),
         String(p.receipt || "").slice(0, 40), String(p.sector || ""), intOrNull(p.sheet_row),
         String(p.key || p.raw_key || "").slice(0, 120), String(p.actor || "").slice(0, 60),
         dOrNull(p.ts), "0", vd, p.voided ? String(p.voided_by || "").slice(0, 60) : null, p.voided ? dOrNull(p.voided_ts) : null).run();
