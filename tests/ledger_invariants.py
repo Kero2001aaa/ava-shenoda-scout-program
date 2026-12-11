@@ -104,5 +104,23 @@ check("٥-ط اشتراك الفرد ما اتأثرش بدفعة المعسكر
 api("/api/act", "POST", {"op": "unregister", "id": "camp2027", "key": mkey})
 check("٥-ي الإلغاء شال التسجيل", sql("select count(*) from rel_camp_reg where member_id = " + str(MEMBER)) == "0")
 
+# ===== C3: إجماليات المعسكر من مصدره · C6: رصيد العهد =====
+st, cf = api("/api/campfin")
+camps = cf.get("camps") or []
+check("٦-أ campfin بيرجّع معسكرات", bool(camps), len(camps))
+if camps:
+    c0 = camps[0]
+    check("٦-ب المتوقع = السعر × المسجلين", abs(c0["expected"] - c0["price"] * c0["regs"]) < 0.01, str(c0["price"]) + "×" + str(c0["regs"]) + "=" + str(c0["expected"]))
+    paid_db = sql("select coalesce(sum(amount),0) from rel_payment where coalesce(voided,'0') not in ('1','true','t') and (camp_id is not null or coalesce(camp_key,'') <> '')")
+    check("٦-ج المحصّل = دفعات المعسكر الموسومة من قاعدة البيانات", abs(c0["paid"] - float(paid_db or 0)) < 0.01, str(c0["paid"]) + " vs " + str(paid_db))
+    check("٦-د الباقي = المتوقع − المحصّل (بحد أدنى صفر)", abs(c0["left"] - max(c0["expected"] - c0["paid"], 0)) < 0.01, str(c0["left"]))
+st, stt = api("/api/store")
+items = stt.get("items") or []
+check("٦-هـ كل صنف ليه رصيد محسوب وحالة اتزان", bool(items) and all(("out_net" in i and "balanced" in i) for i in items), len(items))
+if items:
+    it0 = items[0]
+    st, ref = api("/api/store", "POST", {"op": "out", "id": it0["id"], "qty": float(it0["qty"]) + 5, "who": "فحص"})
+    check("٦-و صرف أكبر من المتاح مرفوض", st == 400, st)
+
 print("SUMMARY pass=%d fail=%d" % (P, F))
 raise SystemExit(0 if F == 0 else 1)

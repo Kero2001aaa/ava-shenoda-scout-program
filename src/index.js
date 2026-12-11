@@ -3343,7 +3343,11 @@ async function docRoute(p, req, env, sess, u) {
     const daysS = Number(await ruleVal(env, "custody_days", 14)) || 14;
     const daysOutOf = (x) => { const t = x && x.ts ? new Date(x.ts).getTime() : 0; if (!t) return 0; return Math.max(0, Math.floor((Date.now() - t) / 86400000)); };
     const outS = () => ({
-      items: items.map((x) => ({ id: x.id, name: x.name, qty: Number(x.qty || 0), type: x.type || "بيرجع" })),
+      items: items.map((x) => {
+        /* C6: رصيد العهد = داخل − خارج من حركاته هو، والرصيد ما ينفعش يبقى سالب */
+        const outNet = moves.filter((m) => String(m.itemId) === String(x.id)).reduce((a, m) => a + (m.state === "عهدة" ? Number(m.qty || 0) : -Number(m.qty || 0)), 0);
+        return { id: x.id, name: x.name, qty: Number(x.qty || 0), type: x.type || "بيرجع", out_net: outNet, balanced: (Number(x.qty || 0) - outNet) >= 0 };
+      }),
       moves: moves.map((x) => ({ id: x.id, itemId: x.itemId, name: x.name || "", qty: Number(x.qty || 0), who: x.who || "", member: x.member || "",
         sector: x.sector || "", activity: x.activity || "", note: x.note || "", ts: x.ts, state: x.state, type: x.type,
         returnTs: x.returnTs || "", returnNote: x.returnNote || "",
@@ -5241,7 +5245,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const camps = [];
         for (const r of (rows.results || [])) {
           const regsN = Number(r.regs || 0);
-          const paid = Number(r.paid_reg || 0);
+          const paid = Number(r.paid_direct || 0); /* C3: المحصّل = دفعات المعسكر الموسومة، من دفتره هو */
           const mrows = await env.DB.prepare(`SELECT m.id, m.k AS key, m.name, m.sector, r.amount, COALESCE((SELECT SUM(p.amount) FROM rel_payment p WHERE p.member_id = m.id AND (p.camp_id = r.camp_id OR p.camp_key = ?) AND COALESCE(p.voided,'0') NOT IN ('1','true','t')),0) AS paid FROM rel_camp_reg r JOIN members m ON m.id = r.member_id WHERE r.camp_id = ? ORDER BY m.name`).bind(r.kid || "", r.id).all();
           const members = (mrows.results || []).map((m) => ({ key: m.key || ("m" + m.id), id: m.id, name: m.name, sector: m.sector || "", price: Number(m.amount || 0), paid: Number(m.paid || 0), left: Math.max(Number(m.amount || 0) - Number(m.paid || 0), 0) }));
           const prows = await env.DB.prepare(`SELECT p.receipt, p.amount, p.ts, m.k AS key, m.name FROM rel_payment p LEFT JOIN members m ON m.id = p.member_id WHERE (p.camp_id = ? OR p.camp_key = ?) AND COALESCE(p.voided,'0') NOT IN ('1','true','t') ORDER BY p.id DESC`).bind(r.id, r.kid || "").all();
@@ -5249,7 +5253,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           camps.push({ id: r.kid || String(r.id), name: r.name, price: Number(r.price || 0), days: Number(r.days || 0), year_id: r.year_id, regs: regsN, expected: regsN * Number(r.price || 0), paid, left: Math.max(regsN * Number(r.price || 0) - paid, 0), paid_direct: Number(r.paid_direct || 0), members, payments });
         }
         const totals = camps.reduce((a, c) => ({ regs: a.regs + c.regs, expected: a.expected + c.expected, paid: a.paid + c.paid, left: a.left + c.left }), { regs: 0, expected: 0, paid: 0, left: 0 });
-        const orphans = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM rel_payment WHERE COALESCE(voided,'0') NOT IN ('1','true','t') AND camp_id IS NULL").first();
+        const orphans = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(p.amount),0) AS total FROM rel_payment p WHERE COALESCE(p.voided,'0') NOT IN ('1','true','t') AND (p.camp_id IS NOT NULL OR COALESCE(p.camp_key,'') <> '') AND NOT EXISTS (SELECT 1 FROM rel_camp_reg r WHERE r.member_id = p.member_id AND (r.camp_id = p.camp_id OR r.camp_id = (SELECT id FROM rel_camp WHERE kid = p.camp_key LIMIT 1)))").first();
         return json({ camps, totals, general_payments: { n: orphans ? orphans.n : 0, total: orphans ? orphans.total : 0 }, src: "tables" });
       }
 
@@ -6412,7 +6416,10 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const readStore = /* @__PURE__ */ __name(async () => {
           const its = await env.DB.prepare("SELECT id, name, qty, type FROM lk_item ORDER BY id").all();
           const mvs = await env.DB.prepare("SELECT c.id, c.item_id, c.qty, c.state, c.note, c.activity, c.ts, c.return_ts, c.return_note, c.recorded_by, i.name AS item_name, i.type AS item_type, m.name AS member_name, m.sector FROM rel_custody c LEFT JOIN lk_item i ON i.id = c.item_id LEFT JOIN members m ON m.id = c.member_id ORDER BY c.id").all();
-          const items = (its.results || []).map((x2) => ({ id: x2.id, name: x2.name, qty: x2.qty, type: x2.type }));
+          const balRows = await env.DB.prepare("SELECT item_id, COALESCE(SUM(CASE WHEN direction = 'out' THEN qty WHEN direction = 'in' THEN -qty ELSE 0 END),0) AS out_net FROM rel_custody WHERE item_id IS NOT NULL GROUP BY item_id").all();
+          const balMap = {};
+          (balRows.results || []).forEach((b2) => { balMap[Number(b2.item_id)] = Number(b2.out_net || 0); });
+          const items = (its.results || []).map((x2) => ({ id: x2.id, name: x2.name, qty: x2.qty, type: x2.type, out_net: balMap[Number(x2.id)] || 0, balanced: (Number(x2.qty || 0) + (balMap[Number(x2.id)] || 0)) >= 0 }));
           const moves = (mvs.results || []).map((x2) => ({ id: x2.id, itemId: x2.item_id, name: x2.item_name || "", qty: x2.qty, who: x2.member_name || x2.recorded_by || "", member: x2.member_name || "", sector: x2.sector || "", activity: x2.activity || "", note: x2.note || "", ts: x2.ts, state: x2.state, type: x2.item_type, returnTs: x2.return_ts, returnNote: x2.return_note }));
           return { items, moves };
         }, "readStore");
