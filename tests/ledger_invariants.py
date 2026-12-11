@@ -122,5 +122,42 @@ if items:
     st, ref = api("/api/store", "POST", {"op": "out", "id": it0["id"], "qty": float(it0["qty"]) + 5, "who": "فحص"})
     check("٦-و صرف أكبر من المتاح مرفوض", st == 400, st)
 
+# ===== C7 الصلاحيات + C4 التكاليف منفصلة =====
+import urllib.request as _u
+def anon(path, method="GET", body=None):
+    r = _u.Request(BASE + path, method=method, headers={"content-type": "application/json"},
+                   data=json.dumps(body).encode() if body else None)
+    try:
+        with _u.urlopen(r, timeout=60) as x: return x.status
+    except urllib.error.HTTPError as e: return e.code
+for path in ["/api/camp", "/api/campfin", "/api/store", "/api/events"]:
+    check("٧ زائر مرفوض على " + path, anon(path) == 401, anon(path))
+stl = api("/api/campfin")
+LEAD = os.environ.get("LEAD_TOK", "")
+if LEAD:
+    req = _u.Request(BASE + "/api/campfin", headers={"x-scout-session": LEAD})
+    try:
+        with _u.urlopen(req, timeout=60) as x: code = x.status
+    except urllib.error.HTTPError as e: code = e.code
+    check("٧-ب قائد بلا صلاحية فلوس مرفوض على مالية المعسكر", code == 403, code)
+st, cp = api("/api/camp")
+camp = cp.get("camp") or {}
+check("٤-أ مصاريف المعسكر موجودة كقائمة مستقلة", isinstance(camp.get("expenses"), list), type(camp.get("expenses")).__name__)
+check("٤-ب حالات الأتوبيس/المناوبة قوائم مستقلة", isinstance(camp.get("buses"), list) and isinstance(camp.get("duty"), list), str(len(camp.get("buses") or [])) + "/" + str(len(camp.get("duty") or [])))
+st2, cf2 = api("/api/campfin")
+c1 = (cf2.get("camps") or [{}])[0]
+paid_db2 = float(sql("select coalesce(sum(amount),0) from rel_payment where coalesce(voided,'0') not in ('1','true','t') and (camp_id is not null or coalesce(camp_key,'') <> '')") or 0)
+check("٤-ج المصاريف مش مدموجة في المحصّل", abs(c1.get("paid", 0) - paid_db2) < 0.01, str(c1.get("paid")) + " vs " + str(paid_db2))
+
+# ===== C5: النشاط المقفول ما يقبلش تسجيل =====
+st, cl = api("/api/act", "POST", {"op": "close", "id": "camp2027"})
+check("٥-ك قفل النشاط نجح", st == 200, st)
+st, blocked = api("/api/act", "POST", {"op": "register", "id": "camp2027", "key": mkey})
+check("٥-ل التسجيل في نشاط مقفول مرفوض", st == 400, str(st) + " " + str(blocked.get("error", ""))[:40])
+api("/api/act", "POST", {"op": "reopen", "id": "camp2027"})
+st, ok2 = api("/api/act", "POST", {"op": "register", "id": "camp2027", "key": mkey})
+check("٥-م بعد إعادة الفتح التسجيل رجع شغال", st == 200, st)
+api("/api/act", "POST", {"op": "unregister", "id": "camp2027", "key": mkey})
+
 print("SUMMARY pass=%d fail=%d" % (P, F))
 raise SystemExit(0 if F == 0 else 1)

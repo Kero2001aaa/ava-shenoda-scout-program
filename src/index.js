@@ -6597,6 +6597,8 @@ if (p === "/api/master-pass" && req.method === "POST") {
           list.push({ id: "a" + Date.now(), name: String(b.name || "\u0646\u0634\u0627\u0637").slice(0, 60), kind: String(b.kind || "\u0646\u0634\u0627\u0637").slice(0, 20), closed: false, regs: [], price: Number(b.price || 0) });
         } else if (!a) return bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
         else if (b.op === "register") {
+          /* C5: النشاط المقفول ما يقبلش تسجيل جديد */
+          if (a.closed) return bad("النشاط مقفول — مينفعش تسجيل جديد", 400);
           if (!a.regs.includes(String(b.key))) a.regs.push(String(b.key));
           if (a.kind === "معسكر") {
             const csR = campCasesOf(a);
@@ -6661,6 +6663,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           if (!(a.regs || []).includes(String(b.key))) return bad("الفرد ده مش مسجل في المعسكر", 400);
           await campCharge(env, a, String(b.key), "set", actorX, prS);
         } else if (b.op === "close") a.closed = true;
+        else if (b.op === "reopen") a.closed = false;
         else if (b.op === "open") a.closed = false;
         else if (b.op === "remove") {
           if (a.kind === "معسكر") { for (const k2 of (a.regs || [])) await campCharge(env, a, k2, "del", String(sess.name || "أدمن")); }
