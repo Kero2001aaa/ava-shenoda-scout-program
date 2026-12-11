@@ -8,7 +8,7 @@
 |---|---|---|
 | بنية المشروع والمفاتيح (server.js + src/index.js + public/*.js) | VERIFIED | جرد كامل اتسلم في تقرير منفصل |
 | قاعدة البيانات (39 جدول) وجرد الأعمدة | VERIFIED | schema من information_schema |
-| خط أساس الفحوصات | VERIFIED | attendance_invariants 13 PASS / 0 FAIL · store_custody 20/20 · status_switches 6/6 · ledger_money 18/18 · fee_exempt 14/14 · fee_rollover 11/11 · activity_entity 20/20 |
+| خط أساس الفحوصات | VERIFIED | attendance_invariants 13 PASS / 0 FAIL · store_custody 20/20 · badges_engine 19/19 · status_switches 6/6 · ledger_money 18/18 · fee_exempt 14/14 · fee_rollover 11/11 · activity_entity 20/20 |
 | الفحوصات الموروثة (selftest/metatest/temptest) | BLOCKED | قديمة وبتقيس شاشات اتغيّرت — محتاجة إعادة كتابة |
 
 ## البوابات (Gates)
@@ -38,6 +38,7 @@
 | S-10 | المخزن والعهدة على الجداول | lk_item + rel_custody مصدر وحيد · kv.store_items/store_moves اتشالوا · خروج/رجوع/رجوع جزئي/تأخير · migrations-store.sql (out_id) | store_custody 18/18 | VERIFIED |
 | S-11 | المخزن والعهدة: صورة + اعتماد الرجوع + علم الصنف | lk_item (needs_approval/unit/opening/min_alert/place/notes) · rel_custody (photo_out/photo_in/expected_return/returned_by) · store_photo · صلاحية store_approve · رجوع فوري لغير المعلّم وطلب للي عليه علم | store_custody 20/20 | VERIFIED |
 | S-12 | حركة دخول (توريد) + تاريخ الرجوع المتوقع على الشاشة | — | — | NOT STARTED |
+| S-13 | الشارات والاجتياز: تعريف وأوزان ودرجة اجتياز كبيانات | badge_def/badge_weight/badge_att/badge_raw · ٥ شارات × ٦ قطاعات مبذورة من المرجع · أوزان 15/10/10/10/35/20 · تعطيل مكوّن · عدد مرات حضور متغير · مجموع ١٠٠ إجباري برسالة الفرق · درجة اجتياز متغيرة | badges_engine 19/19 | VERIFIED |
 
 ## مخاطر مفتوحة
 - الفحوصات القديمة (selftest/metatest/temptest) مش محدّثة وبتحسب على شاشات قديمة.

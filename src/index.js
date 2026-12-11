@@ -1366,6 +1366,167 @@ var feesSave = /* @__PURE__ */ __name(async (env, f) => {
   if (tablesMode(env)) return feesSaveTbl(env, f);
   await env.SCOUT_KV.put(FEES_KEY, JSON.stringify(f));
 }, "feesSave");
+// ===== الشارات والاجتياز: التعريف والأوزان ودرجة الاجتياز كلها بيانات في القاعدة =====
+var badgeRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
+  if (p !== "/api/badges2") return null;
+  if (!sess || sess.kind === "public") return json({ error: "محتاج تسجيل دخول", code: 401 }, 401);
+  const nextId = async (tbl) => Number((await env.DB.prepare("SELECT COALESCE(MAX(id),0) AS m FROM " + tbl).first() || {}).m || 0) + 1;
+  const loadWeights = async (badgeId) => (await tq(env, "SELECT component, label, weight, max_raw, active FROM badge_weight WHERE badge_id = ? ORDER BY id", [Number(badgeId)]));
+  const loadDef = async (badgeId) => env.DB.prepare("SELECT id, name, sector, pass_mark, days, active, note FROM badge_def WHERE id = ?").bind(Number(badgeId)).first();
+  const attTotal = async (badgeId, memberId) => Number((await env.DB.prepare("SELECT COALESCE(SUM(COALESCE(present,0)+COALESCE(interact,0)),0) AS t FROM badge_att WHERE badge_id = ? AND member_id = ?").bind(Number(badgeId), Number(memberId)).first() || {}).t || 0);
+  const rawRow = async (badgeId, memberId) => (await env.DB.prepare("SELECT submission, discussion, memorisation, practical, exam FROM badge_raw WHERE badge_id = ? AND member_id = ?").bind(Number(badgeId), Number(memberId)).first()) || {};
+  // كل الحساب من الأوزان اللي في القاعدة: مفيش أي رقم ثابت في الكود
+  const evaluate = async (badgeId, memberId, preDef, preWs) => {
+    const def = preDef || await loadDef(badgeId);
+    if (!def) return null;
+    const allWs = preWs || await loadWeights(badgeId);
+    const ws = allWs.filter((w) => w.active !== false && String(w.active) !== "f");
+    const daysN = Number(def.days || 0);
+    const att = await attTotal(badgeId, memberId);
+    const rr = await rawRow(badgeId, memberId);
+    const raws = { attendance: att, submission: Number(rr.submission || 0), discussion: Number(rr.discussion || 0),
+      memorisation: Number(rr.memorisation || 0), practical: Number(rr.practical || 0), exam: Number(rr.exam || 0) };
+    const parts = ws.map((w) => {
+      const raw = Number(raws[w.component] || 0);
+      // أقصى درجات الحضور بتتحسب من عدد مرات الحضور اللي في القاعدة (١٠ لكل مرة)
+      const maxRaw = w.component === "attendance" ? daysN * 10 : Number(w.max_raw || 0);
+      const got = maxRaw > 0 ? raw * Number(w.weight || 0) / maxRaw : 0;
+      return { component: w.component, label: w.label, raw: raw, max_raw: maxRaw, weight: Number(w.weight || 0), got: Math.round(got * 100) / 100 };
+    });
+    const total = Math.round(parts.reduce((a, x) => a + x.got, 0) * 100) / 100;
+    const passMark = Number(def.pass_mark || 0);
+    return { badge: { id: Number(def.id), name: def.name, sector: def.sector, pass_mark: passMark, days: daysN },
+      active_total_weight: Math.round(ws.reduce((a, x) => a + Number(x.weight || 0), 0) * 100) / 100,
+      member_id: Number(memberId), parts: parts, total: total, pass_mark: passMark, passed: total >= passMark, verdict: total >= passMark ? "إجتاز" : "لم يجتز" };
+  };
+  const b = req.method === "POST" ? await req.json().catch(() => ({})) : {};
+  const op = String(b.op || (req.method === "GET" ? "list" : ""));
+  if (op === "list") {
+    const defs = await tq(env, "SELECT id, name, sector, pass_mark, days, active, note FROM badge_def ORDER BY sector, name");
+    const ws = await tq(env, "SELECT badge_id, component, label, weight, max_raw, active FROM badge_weight ORDER BY badge_id, id");
+    const byId = {};
+    ws.forEach((w) => { (byId[w.badge_id] = byId[w.badge_id] || []).push({ component: w.component, label: w.label, weight: Number(w.weight), max_raw: Number(w.max_raw) }); });
+    return json({ ok: true, badges: defs.map((d) => ({ id: Number(d.id), name: d.name, sector: d.sector, pass_mark: Number(d.pass_mark), days: Number(d.days), active: d.active !== false, weights: byId[d.id] || [] })) });
+  }
+  if (op === "save_badge") {
+    const nm = String(b.name || "").trim().slice(0, 60);
+    const sec = String(b.sector || "").trim().slice(0, 40);
+    if (!nm || !sec) return bad("محتاج اسم الشارة والقطاع", 400);
+    const pm = b.pass_mark == null ? 60 : Number(b.pass_mark);
+    if (!(pm >= 0)) return bad("درجة الاجتياز غير صحيحة", 400);
+    const found = await env.DB.prepare("SELECT id FROM badge_def WHERE name = ? AND sector = ?").bind(nm, sec).first();
+    if (found) {
+      await env.DB.prepare("UPDATE badge_def SET pass_mark = ? WHERE id = ?").bind(pm, Number(found.id)).run();
+      return json({ ok: true, id: Number(found.id), updated: true });
+    }
+    const idB = await nextId("badge_def");
+    await env.DB.prepare("INSERT INTO badge_def (id, name, sector, pass_mark, days, created_by) VALUES (?,?,?,?,?,?)").bind(idB, nm, sec, pm, 4, String(sess.name || "app").slice(0, 40)).run();
+    let wid = await nextId("badge_weight");
+    const defaults = [["attendance", "درجات الحضور", 15, 40], ["submission", "درجات التسليم", 10, 40], ["discussion", "درجات المناقشة", 10, 40],
+      ["memorisation", "درجات الحفظ", 10, 40], ["practical", "درجات العملي", 35, 50], ["exam", "درجات الامتحان", 20, 100]];
+    for (const d of defaults) {
+      await env.DB.prepare("INSERT INTO badge_weight (id, badge_id, component, label, weight, max_raw) VALUES (?,?,?,?,?,?)").bind(wid++, idB, d[0], d[1], d[2], d[3]).run();
+    }
+    return json({ ok: true, id: idB, created: true });
+  }
+  if (op === "save_weights") {
+    const idB = Number(b.badge_id || 0);
+    const def = await loadDef(idB);
+    if (!def) return bad("الشارة مش موجودة", 404);
+    const ws = await loadWeights(idB);
+    const incoming = Array.isArray(b.weights) ? b.weights : [];
+    const next = ws.map((w) => {
+      const hit = incoming.find((x) => String(x.component) === String(w.component));
+      if (!hit) return { component: w.component, weight: Number(w.weight || 0), active: w.active !== false };
+      return { component: w.component, weight: hit.weight == null ? Number(w.weight || 0) : Number(hit.weight), active: hit.active === void 0 ? (w.active !== false) : hit.active === true };
+    });
+    const sum = Math.round(next.filter((x) => x.active).reduce((a, x) => a + Number(x.weight || 0), 0) * 100) / 100;
+    if (sum !== 100) {
+      const diff = Math.round((100 - sum) * 100) / 100;
+      return bad(diff > 0 ? ("مجموع الأوزان الشغالة ناقص " + diff) : ("مجموع الأوزان الشغالة زيادة " + Math.abs(diff)), 400);
+    }
+    for (const x of next) {
+      await env.DB.prepare("UPDATE badge_weight SET weight = ?, active = ? WHERE badge_id = ? AND component = ?").bind(Number(x.weight || 0), x.active === true, idB, String(x.component)).run();
+    }
+    if (b.days != null) {
+      const dn = Number(b.days);
+      if (!(dn >= 1 && dn <= 60)) return bad("عدد مرات الحضور غير صحيح", 400);
+      await env.DB.prepare("UPDATE badge_def SET days = ? WHERE id = ?").bind(dn, idB).run();
+    }
+    if (b.pass_mark != null) {
+      const pm2 = Number(b.pass_mark);
+      if (!(pm2 >= 0)) return bad("درجة الاجتياز غير صحيحة", 400);
+      await env.DB.prepare("UPDATE badge_def SET pass_mark = ? WHERE id = ?").bind(pm2, idB).run();
+    }
+    return json({ ok: true, badge_id: idB, active_sum: sum, days: b.days == null ? Number(def.days || 0) : Number(b.days) });
+  }
+  if (op === "set_pass") {
+    const idB = Number(b.badge_id || 0);
+    const pm = Number(b.pass_mark);
+    if (!idB || !(pm >= 0)) return bad("محتاج الشارة ودرجة الاجتياز", 400);
+    const def = await loadDef(idB);
+    if (!def) return bad("الشارة مش موجودة", 404);
+    await env.DB.prepare("UPDATE badge_def SET pass_mark = ? WHERE id = ?").bind(pm, idB).run();
+    return json({ ok: true, badge_id: idB, pass_mark: pm });
+  }
+  if (op === "set_weight") {
+    const idB = Number(b.badge_id || 0);
+    const comp = String(b.component || "");
+    const w = Number(b.weight);
+    if (!idB || !comp || !(w >= 0)) return bad("محتاج الشارة والمكوّن والوزن", 400);
+    const row = await env.DB.prepare("SELECT id FROM badge_weight WHERE badge_id = ? AND component = ?").bind(idB, comp).first();
+    if (!row) return bad("المكوّن مش موجود", 404);
+    const all = await loadWeights(idB);
+    const sum = Math.round(all.map((x) => (String(x.component) === comp ? w : Number(x.weight || 0))).filter((x, i) => all[i].active !== false && String(all[i].active) !== "f").reduce((a, x) => a + Number(x || 0), 0) * 100) / 100;
+    if (sum !== 100) {
+      const diff = Math.round((100 - sum) * 100) / 100;
+      return bad(diff > 0 ? ("مجموع الأوزان الشغالة ناقص " + diff) : ("مجموع الأوزان الشغالة زيادة " + Math.abs(diff)), 400);
+    }
+    await env.DB.prepare("UPDATE badge_weight SET weight = ? WHERE id = ?").bind(w, Number(row.id)).run();
+    if (b.max_raw != null) await env.DB.prepare("UPDATE badge_weight SET max_raw = ? WHERE id = ?").bind(Number(b.max_raw), Number(row.id)).run();
+    return json({ ok: true, badge_id: idB, component: comp, weight: w });
+  }
+  if (op === "score_save") {
+    const idB = Number(b.badge_id || 0);
+    const mid = Number(b.member_id || 0);
+    if (!idB || !mid) return bad("محتاج الشارة والفرد", 400);
+    const def = await loadDef(idB);
+    if (!def) return bad("الشارة مش موجودة", 404);
+    const days = Array.isArray(b.days) ? b.days : [];
+    await env.DB.prepare("DELETE FROM badge_att WHERE badge_id = ? AND member_id = ?").bind(idB, mid).run();
+    let aid = await nextId("badge_att");
+    for (let i = 0; i < days.length; i++) {
+      const d = days[i] || {};
+      await env.DB.prepare("INSERT INTO badge_att (id, badge_id, member_id, day_no, present, interact) VALUES (?,?,?,?,?,?)")
+        .bind(aid++, idB, mid, i + 1, Number(d.present || 0), Number(d.interact || 0)).run();
+    }
+    const have = await env.DB.prepare("SELECT id FROM badge_raw WHERE badge_id = ? AND member_id = ?").bind(idB, mid).first();
+    const vals = [Number(b.submission || 0), Number(b.discussion || 0), Number(b.memorisation || 0), Number(b.practical || 0), Number(b.exam || 0)];
+    if (have) {
+      await env.DB.prepare("UPDATE badge_raw SET submission = ?, discussion = ?, memorisation = ?, practical = ?, exam = ?, ts = now() WHERE id = ?").bind(...vals, Number(have.id)).run();
+    } else {
+      const rid = await nextId("badge_raw");
+      await env.DB.prepare("INSERT INTO badge_raw (id, badge_id, member_id, submission, discussion, memorisation, practical, exam) VALUES (?,?,?,?,?,?,?,?)").bind(rid, idB, mid, ...vals).run();
+    }
+    return json(Object.assign({ ok: true }, await evaluate(idB, mid)));
+  }
+  if (op === "eval") {
+    const r = await evaluate(Number(b.badge_id || 0), Number(b.member_id || 0));
+    if (!r) return bad("الشارة مش موجودة", 404);
+    return json(Object.assign({ ok: true }, r));
+  }
+  if (op === "roster") {
+    const idB = Number(b.badge_id || 0);
+    const def = await loadDef(idB);
+    if (!def) return bad("الشارة مش موجودة", 404);
+    const ms = await tq(env, "SELECT id, name, roster_no FROM members WHERE sector = ? ORDER BY roster_no NULLS LAST, id LIMIT 15", [String(def.sector || "")]);
+    const ws = await loadWeights(idB);
+    const out = [];
+    for (const m of ms) out.push(await evaluate(idB, m.id, def, ws));
+    return json({ ok: true, badge: { id: Number(def.id), name: def.name, sector: def.sector, pass_mark: Number(def.pass_mark) }, rows: out.map((x, i) => Object.assign({ name: ms[i].name, roster_no: ms[i].roster_no }, x)) });
+  }
+  return bad("عملية غير معروفة", 400);
+}, "badgeRoute");
 // ===== كيان النشاط (قاعدة ٢٤) =====
 var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
   if (p !== "/api/act2") return null;
@@ -5619,6 +5780,10 @@ if (p === "/api/master-pass" && req.method === "POST") {
       {
         const actRes = await actRoute(p, req, env, sess, u);
         if (actRes) return actRes;
+      }
+      {
+        const badgeRes = await badgeRoute(p, req, env, sess, u);
+        if (badgeRes) return badgeRes;
       }
       if (p === "/api/fees2") {
         if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
