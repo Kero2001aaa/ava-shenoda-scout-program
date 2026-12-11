@@ -37,6 +37,15 @@ function isCacheKey(k) {
 function tablesMode() {
   return String(process.env.DATA_MODE || '').toLowerCase() === 'tables';
 }
+/* مفاتيح داخلية البرنامج بيكتبها لوحده (سجل الدخول، سجل التدقيق القديم، عدّاد الزيارات،
+   أكواد كلمة السر المؤقتة، وعدّاد محاولات «نسيت كلمة السر»). في وضع الجداول بتتحفظ
+   في جدول meta بدل kv، عشان الجدول kv يفضل فاضي ومعاه نفس السلوك بالحرف. */
+function isMetaKey(k) {
+  const s = String(k || '');
+  if (!tablesMode()) return false;
+  if (s === 'logins' || s === 'audit_log' || s === 'visits') return true;
+  return s.indexOf('auth:reset:') === 0 || s.indexOf('forgot:try:') === 0;
+}
 const CACHE_TTL = 5000;         // ms between version checks
 let verLocal = 0;
 let verChecked = 0;
@@ -99,6 +108,12 @@ async function refreshIfStale() {
 
 async function kvGet(k) {
   if (isCacheKey(k)) return RCACHE.has(k) ? RCACHE.get(k) : null;
+  if (isMetaKey(k) && pool) {
+    try {
+      const r = await pool.query('SELECT v FROM meta WHERE k = $1', [String(k)]);
+      return r.rows[0] ? r.rows[0].v : null;
+    } catch (e) { return null; }
+  }
   if (!pool) return mem.has(k) ? mem.get(k) : null;
   await refreshIfStale();
   if (CACHE.has(k)) { cacheHits++; return CACHE.get(k); }
@@ -119,6 +134,12 @@ async function kvPut(k, v) {
     RCACHE.set(k, text);
     return;
   }
+  if (isMetaKey(k) && pool) {
+    try {
+      await pool.query('INSERT INTO meta (id, k, v) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM meta), $1, $2) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v', [String(k), text]);
+    } catch (e) { console.log('[store] meta put failed:', e && e.message); }
+    return;
+  }
   if (!pool) { mem.set(k, text); return; }
   await pool.query(
     'INSERT INTO kv (k, v, updated_at) VALUES ($1, $2, now()) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = now()',
@@ -130,6 +151,10 @@ async function kvPut(k, v) {
 }
 async function kvDelete(k) {
   if (isCacheKey(k)) { RCACHE.delete(k); return; }
+  if (isMetaKey(k) && pool) {
+    try { await pool.query('DELETE FROM meta WHERE k = $1', [String(k)]); } catch (e) {}
+    return;
+  }
   if (!pool) { mem.delete(k); return; }
   await pool.query('DELETE FROM kv WHERE k = $1', [k]);
   CACHE.delete(k);
