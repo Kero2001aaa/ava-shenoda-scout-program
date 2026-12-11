@@ -178,6 +178,7 @@ function headerFor(id) {
 
 function go(id) {
   CUR = id;
+  window.__curScreen = id;
   setActionBar('');
   renderTabs();
   headerFor(id);
@@ -226,5 +227,11 @@ window.addEventListener('DOMContentLoaded', () => {
   $('#back').onclick = () => go('more');
   $('#who').onclick = openWho;
   $('#abLogo').onclick = () => go('home');
-  go('home');
+  /* لينك مباشر: لو الـ hash فيه شاشة معروفة، افتحها بدل ما نرسم الرئيسية ونمسح الكارت */
+  let boot = 'home';
+  try {
+    const want = String(location.hash || '').replace(/^#\/?/, '').split('?')[0];
+    if (want && (window.SCREENS || {})[want]) boot = want;
+  } catch (e) {}
+  go(boot);
 });

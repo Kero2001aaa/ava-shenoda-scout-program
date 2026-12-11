@@ -618,7 +618,8 @@
           rowD('الحالة الصحية', esc(m.health || '')) +
           rowD('ملاحظات', esc(m.notes || '')) +
           (money ? '<div style="margin-top:6px">' + inst + '</div>' : ''));
-        page.insertBefore(det, page.children[1] || null);
+        /* مكرر: S.card بقى بيرسم «بيانات الفرد» بنفسه من المرحلة ٣ — مفيش حقن تاني فوق الكارت */
+        void det;
       } catch (e) {}
       page.appendChild(wrap);
       const pr = document.getElementById('printRc');

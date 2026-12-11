@@ -4477,7 +4477,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   const apply = function (h) {
     const x = parse(h);
     if (!x.s || typeof window.go !== 'function') return false;
-    try { if (typeof CUR !== 'undefined' && CUR === x.s && !x.t) return true; } catch (e) {}
+    try { if (window.__curScreen === x.s && !x.t) return true; } catch (e) {}
     window.go(x.s);
     if (x.t && SEC[x.s]) setSub(x.t);
     return true;
@@ -5320,6 +5320,9 @@ window.BIRTH = (function () {
           return '<div class="kv"><span>القسط ' + (i + 1) + '</span><b>' + money(m[k] || 0) + '</b></div>';
         }).join('')) : '') +
         '</div>';
+      /* المنصب بييجي جوه رد /api/card (D-004) — بيترسم مع باقي البيانات من أول مرة، مفيش حقن بعد الرسم */
+      const posD = d.position || null;
+      const posRow = '<div class="kv"><span>المنصب</span><b>' + esc(posD ? (posD.label || posD.title || 'بدون اسم') : 'مفيش منصب') + '</b></div>';
       root.innerHTML =
         '<div class="card"><div class="cardhead nm-head"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
         posRow +
@@ -5339,9 +5342,6 @@ window.BIRTH = (function () {
         '<div class="card"><div class="cardhead"><b>الحضور</b></div>' + (d.att ? '<div class="kv"><span>حضر</span><b>' + n(d.att.present) + ' من ' + n(d.att.total) + '</b></div>' : '<div class="hint">مفيش سجل حضور</div>') + '</div>' +
         '<div class="card"><div class="cardhead"><b>آخر التعديلات</b></div>' + auditRows + '</div>';
 
-      /* المنصب بييجي جوه رد /api/card (D-004) — بيترسم مع باقي البيانات من أول مرة، مفيش حقن بعد الرسم */
-      const posD = d.position || null;
-      const posRow = '<div class="kv"><span>المنصب</span><b>' + esc(posD ? (posD.label || posD.title || 'بدون اسم') : 'مفيش منصب') + '</b></div>';
       const bSec = document.getElementById('cSec');
       if (bSec) bSec.onclick = function () {
         const sec = String(m.sector || '');
