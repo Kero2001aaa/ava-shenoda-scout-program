@@ -5379,24 +5379,39 @@ if (p === "/api/master-pass" && req.method === "POST") {
           await env.DB.prepare("INSERT INTO audit(id, ts, actor, action, member_id, detail) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM audit), now(), ?, 'att_contact', ?, ?)").bind(sess.name || "?", mid, String(b.note || "تم التواصل")).run();
           return json({ ok: true, member_id: mid });
         }
-        const meetings = (await env.DB.prepare("SELECT DISTINCT meeting_date FROM rel_attendance ORDER BY meeting_date DESC LIMIT 12").all()).results || [];
-        const dates = meetings.map((m) => m.meeting_date);
-        const att = (await env.DB.prepare("SELECT member_id, meeting_date, status FROM rel_attendance ORDER BY meeting_date DESC").all()).results || [];
+        // النِسب وسلسلة الغياب من rel_attendance بس، ومرتبة بتاريخ الاجتماع (مش بمعرّف الصف).
+        const isP = (st) => ["present", "\u062D\u0636\u0631", "P"].indexOf(String(st)) >= 0;
+        const attRows = (await env.DB.prepare("SELECT a.member_id, a.meeting_date, a.status, m.sector, m.status AS mstatus FROM rel_attendance a LEFT JOIN members m ON m.id = a.member_id ORDER BY a.meeting_date DESC, a.id DESC").all()).results || [];
+        const day = (v) => {
+          if (v == null || v === "") return "";
+          if (v instanceof Date) { const p2 = (n) => String(n).padStart(2, "0"); return v.getFullYear() + "-" + p2(v.getMonth() + 1) + "-" + p2(v.getDate()); }
+          const m2 = String(v).match(/^\d{4}-\d{2}-\d{2}/);
+          return m2 ? m2[0] : String(v).slice(0, 10);
+        };
+        const secDates = {};
+        attRows.forEach((a) => { const sc0 = String(a.sector || ""); (secDates[sc0] = secDates[sc0] || new Set()).add(day(a.meeting_date)); });
+        const dates = Array.from(new Set(attRows.map((a) => day(a.meeting_date)))).filter(Boolean).sort().reverse().slice(0, 12);
         const byM = {};
-        att.forEach((a) => { (byM[a.member_id] = byM[a.member_id] || []).push(a); });
+        attRows.forEach((a) => { (byM[a.member_id] = byM[a.member_id] || []).push(a); });
         const contacts = (await env.DB.prepare("SELECT member_id, MAX(ts) AS last FROM audit WHERE action = 'att_contact' GROUP BY member_id").all()).results || [];
         const cMap = {};
         contacts.forEach((c) => { cMap[c.member_id] = c.last; });
         const streak = [];
+        const secAgg = {};
         Object.keys(byM).forEach((k) => {
-          const list = byM[k];
+          const list = byM[k].slice().sort((a, b) => day(b.meeting_date).localeCompare(day(a.meeting_date)));
+          const sc0 = String((list[0] || {}).sector || "");
+          const total = secDates[sc0] ? secDates[sc0].size : 0;
+          const present = list.filter((a) => isP(a.status)).length;
+          const ag = (secAgg[sc0] = secAgg[sc0] || { present: 0, rows: 0 });
+          ag.present += present; ag.rows += list.length;
           let run = 0;
-          for (const a of list) {
-            const absent = String(a.status) !== "present" && String(a.status) !== "حضر" && String(a.status) !== "P";
-            if (absent) run++; else break;
-          }
-          if (run > 0) streak.push({ member_id: Number(k), run, last: list[0] ? list[0].meeting_date : "" });
+          for (const a of list) { if (isP(a.status)) break; run++; }
+          if (run > 0) streak.push({ member_id: Number(k), run, last: list[0] ? day(list[0].meeting_date) : "",
+            present, total, rate: total ? Math.round(present / total * 100) : null });
         });
+        const rates = {};
+        Object.keys(secAgg).forEach((sc0) => { const a = secAgg[sc0]; rates[sc0] = { present: a.present, rows: a.rows, pct: a.rows ? Math.round(a.present / a.rows * 100) : null }; });
         const flagged = streak.filter((x) => x.run >= limit);
         const ids = flagged.slice(0, 40).map((x) => x.member_id);
         let people = [];
@@ -5408,7 +5423,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         people.forEach((p) => { pMap[p.id] = p; });
         const rows = flagged.slice(0, 40).map((x) => Object.assign({}, x, pMap[x.member_id] || {}, { contacted: cMap[x.member_id] || "" }))
           .filter((r) => memberStatusOf(r) === "\u0646\u0634\u0637" || SI.absence);
-        return json({ limit, meetings: dates, flagged: rows, streaks: streak.length, attendance_rows: att.length });
+        return json({ limit, meetings: dates, flagged: rows, streaks: streak.length, attendance_rows: attRows.length, rates, all_streaks: streak });
       }
 
     if (p === "/api/accounts") {
