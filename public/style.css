@@ -309,3 +309,30 @@ textarea.in{width:100%;resize:none;line-height:1.7;font-family:inherit;color:var
   .card .row { border-color: #e4e7ec !important; }
   a { color: #000 !important; text-decoration: none !important; }
 }
+
+
+/* ===== الرئيسية الجديدة: كروت أرقام + تنبيهات + آخر التعديلات ===== */
+.stat-card{display:flex;align-items:center;gap:12px;padding:14px;margin:0}
+.stat-tile{width:44px;height:44px;border-radius:14px;flex:0 0 44px;display:flex;align-items:center;justify-content:center}
+.stat-tile svg{display:block}
+.t-blue{background:#E8EEFF;color:#2B41B8}
+.t-green{background:#E4F6EE;color:#0F6B4F}
+.t-amber{background:#FDF3DC;color:#9A6B00}
+.t-violet{background:#F0EAFF;color:#5B3FB8}
+.stat-body{flex:1;min-width:0}
+.stat-n{font-family:'Cairo',system-ui,Tahoma,sans-serif;font-weight:800;font-size:22px;line-height:1.15;color:#141A2E}
+.stat-l{font-size:11.5px;color:#6B7488;margin-top:2px}
+.alarm-row{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;padding:11px 2px;text-align:start;border-bottom:1px dashed #E3E8F3}
+.alarm-row:last-child{border-bottom:0}
+.alarm-n{flex:0 0 34px;height:34px;border-radius:11px;background:#FDECEA;color:#B3261E;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:13px}
+.alarm-t{flex:1;min-width:0}
+.alarm-t b{display:block;font-size:13px;color:#141A2E}
+.alarm-t .hint{display:block;margin-top:2px}
+.alarm-a{color:#9AA3B8;font-size:18px}
+.log-row{padding:10px 2px;border-bottom:1px dashed #E3E8F3}
+.log-row:last-child{border-bottom:0}
+.log-w{display:block;font-size:13px;font-weight:700;color:#141A2E}
+.log-t{display:block;font-size:12px;color:#42506B;margin-top:1px}
+
+/* الرئيسية الجديدة مالهاش فلتر — شريط الفلتر بتاع الشاشات التانية بيتخفي هنا بس */
+#page:has(#hStats) #filterBar{display:none!important}

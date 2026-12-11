@@ -909,15 +909,16 @@
 /* ===== مالية الفعاليات بقت جوه قسم الفعاليات، مش تاب في الشريط العلوي =====
    الشاشة نفسها (#/events_fin) لسه موجودة، بس مدخلها من جوه الفعاليات. */
 
-/* ===== الخطوة ٢: الرئيسية الجديدة — أرقام المجموعة، التنبيهات، آخر التعديلات =====
-   مفيش جريد أقسام هنا: الأقسام ليها مكانها. وأي رقم فلوس مش بيظهر غير للي عنده صلاحية الفلوس. */
+
+/* ===== الخطوة ٢: الرئيسية — أرقام المجموعة، التنبيهات، آخر التعديلات =====
+   البيانات بتتحفظ في كاش داخل الصفحة، فأي إعادة رسم بترسم فوراً من الكاش وبتحدّث بعده.
+   أي بلوك السيرفر رفضه (403) بيتشال بالكامل — مش بيتعرض وبعدين يترفض. */
 (function () {
   const S = (window.SCREENS = window.SCREENS || {});
   const F = function (v) { return Number(v || 0).toLocaleString('en-US'); };
   const E = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
     return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
   }); };
-  const can = function (p) { try { return !window.canNav || canNav(p); } catch (e) { return false; } };
   const day = function (ts) {
     try {
       const d = new Date(ts);
@@ -926,72 +927,118 @@
       return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + ' · ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
     } catch (e) { return ''; }
   };
+  const get = function (u) {
+    return fetch(u, { cache: 'no-store', credentials: 'same-origin' })
+      .then(function (r) {
+        if (r.status === 401 || r.status === 403) return { denied: true };
+        if (!r.ok) return { failed: true };
+        return r.json().then(function (j) { return { data: j }; }).catch(function () { return { failed: true }; });
+      }).catch(function () { return { failed: true }; });
+  };
+  const ICO = {
+    user: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.3"/><path d="M5.6 20c0-3.5 2.9-5.4 6.4-5.4s6.4 1.9 6.4 5.4"/></svg>',
+    money: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="3"/><circle cx="12" cy="12" r="2.5"/></svg>'
+  };
+  const stat = function (label, value, cls, ic) {
+    return '<div class="card stat-card"><div class="stat-tile ' + (cls || '') + '">' + (ICO[ic || 'money'] || '') + '</div>' +
+      '<div class="stat-body"><div class="stat-n">' + value + '</div><div class="stat-l">' + label + '</div></div></div>';
+  };
+  const CACHE = {};   /* counts / summary / alarms / audit */
+
+  function statsHtml() {
+    const c = CACHE.counts;
+    if (!c) return '<div class="card"><div class="hint">بيحمّل الأرقام…</div></div>';
+    const moneyOk = (function () { try { return !window.canNav || canNav('money'); } catch (e) { return false; } })();
+    const t = moneyOk && CACHE.summary && CACHE.summary.totals;
+    const head = '<div class="row between" style="margin:0 2px 8px"><b style="font-size:13.5px">المجموعة في رقم</b>' +
+      '<span class="hint">' + F(c.members) + ' فرد</span></div>';
+    if (t) {
+      return head + '<div class="grid2">' +
+        stat('مدفوع (ج.م)', F(t.paid), 't-green') + stat('الباقي (ج.م)', F(t.left_amt), 't-amber') +
+        stat('المطلوب (ج.م)', F(t.req), 't-blue') + stat('فرد دفع', F(c.paid_n), 't-violet', 'user') + '</div>';
+    }
+    const linkCard = '<div class="card" style="margin-top:12px"><button class="alarm-row" data-alarm="members" style="border-bottom:0">' +
+      '<span class="alarm-t"><b>أفراد قسمك</b><span class="hint">افتح القائمة وأضف أو عدّل</span></span>' +
+      '<span class="alarm-a">‹</span></button></div>';
+    if (CACHE.summaryDenied) {
+      return head + stat('فرد على البرنامج', F(c.members), 't-blue', 'user') + linkCard;
+    }
+    return head + '<div class="grid2">' + stat('فرد على البرنامج', F(c.members), 't-blue', 'user') +
+      stat('فرد دفع', F(c.paid_n), 't-green', 'user') + '</div>' + linkCard;
+  }
+
+  function alertsHtml() {
+    if (CACHE.alarmsDenied) return '';
+    const a = CACHE.alarms;
+    if (!a) return '<div class="row between" style="margin:14px 2px 8px"><b style="font-size:13.5px">التنبيهات</b></div>' +
+      '<div class="card"><div class="hint">بيتحسب…</div></div>';
+    const list = (a.alarms || []).filter(function (x) { return Number(x.count || 0) > 0; });
+    let html = '<div class="row between" style="margin:14px 2px 8px"><b style="font-size:13.5px">التنبيهات</b>' +
+      '<span class="hint">' + (list.length ? list.length + ' محتاج تصرف' : 'مفيش') + '</span></div><div class="card">';
+    html += list.length ? list.map(function (x) {
+      return '<button class="alarm-row" data-alarm="' + E(x.go || '') + '">' +
+        '<span class="alarm-n">' + F(x.count) + '</span>' +
+        '<span class="alarm-t"><b>' + E(x.title) + '</b><span class="hint">' + E(x.hint || '') + '</span></span>' +
+        '<span class="alarm-a">‹</span></button>';
+    }).join('') : '<div class="hint">مفيش حاجة محتاجة تصرف دلوقتي.</div>';
+    return html + '</div>';
+  }
+
+  function recentHtml() {
+    if (CACHE.auditDenied) return '';
+    const au = CACHE.audit;
+    if (!au) return '<div class="row between" style="margin:14px 2px 8px"><b style="font-size:13.5px">آخر التعديلات</b></div>' +
+      '<div class="card"><div class="hint">بيحمّل…</div></div>';
+    const rows = (au.rows || []).slice(0, 6);
+    let html = '<div class="row between" style="margin:14px 2px 8px"><b style="font-size:13.5px">آخر التعديلات</b>' +
+      '<span class="hint">' + (rows.length ? day(rows[0].ts) : '') + '</span></div><div class="card tight">';
+    html += rows.length ? rows.map(function (r) {
+      return '<div class="log-row"><span class="log-w">' + E(r.what || '') + '</span>' +
+        '<span class="log-t">' + E(r.target || r.field || '') + '</span>' +
+        '<span class="hint">' + E(r.who || '') + ' · ' + day(r.ts) + '</span></div>';
+    }).join('') : '<div class="hint">مفيش تعديلات لسه.</div>';
+    return html + '</div>';
+  }
+
+  function paint(root) {
+    if (!root) return;
+    const fb = root.querySelector('#filterBar') || document.getElementById('filterBar');
+    if (fb && fb.parentNode) fb.parentNode.removeChild(fb);
+    root.innerHTML = '<div id="hStats">' + statsHtml() + '</div><div id="hAlerts">' + alertsHtml() +
+      '</div><div id="hRecent">' + recentHtml() + '</div>';
+    root.querySelectorAll('[data-alarm]').forEach(function (b) {
+      b.onclick = function () { const g = b.dataset.alarm; if (g && typeof window.go === 'function') window.go(g); };
+    });
+  }
 
   S.home = function (root) {
-    root.innerHTML = '<div class="card"><div class="hint">بيحمّل…</div></div>';
-    const moneyOk = can('money');
+    paint(root);
+    /* شيل شريط الفلتر القديم لو رجع يرسم نفسه فوق الرئيسية */
+    let n = 0;
+    const t = setInterval(function () {
+      const fb = document.getElementById('filterBar');
+      if (fb && fb.parentNode) fb.parentNode.removeChild(fb);
+      if (++n > 8) clearInterval(t);
+    }, 250);
+
     const jobs = [
-      fetch('/api/counts', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }),
-      fetch('/api/alarms', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }),
-      fetch('/api/audit?limit=6', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return {}; }),
-      moneyOk ? fetch('/api/summary', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; }) : Promise.resolve(null)
+      get('/api/counts').then(function (r) { if (r.data) CACHE.counts = r.data; }),
+      get('/api/summary').then(function (r) {
+        if (r.data && r.data.totals) CACHE.summary = r.data;
+        if (r.denied) CACHE.summaryDenied = true;
+      }),
+      get('/api/alarms').then(function (r) {
+        if (r.data) CACHE.alarms = r.data;
+        if (r.denied || r.failed) CACHE.alarmsDenied = true;
+      }),
+      get('/api/audit?limit=6').then(function (r) {
+        if (r.data) CACHE.audit = r.data;
+        if (r.denied || r.failed) CACHE.auditDenied = true;
+      })
     ];
-    Promise.all(jobs).then(function (res) {
-      const c = res[0] || {};
-      const al = res[1] || {};
-      const au = res[2] || {};
-      const sm = res[3];
-      const totals = (sm && sm.totals) || null;
-
-      /* --- الأرقام --- */
-      let stats = '<div class="card"><div class="row between"><b style="font-size:13.5px">المجموعة في رقم</b>' +
-        '<span class="hint">' + (totals ? F(totals.n) + ' فرد' : F(c.members) + ' فرد') + '</span></div>' +
-        '<div class="grid2" style="margin-top:10px">' +
-        '<div class="stat"><div class="n">' + F(c.members) + '</div><div class="l">فرد على البرنامج</div></div>';
-      if (totals) {
-        stats += '<div class="stat"><div class="n">' + F(totals.paid) + '</div><div class="l">مدفوع (ج.م)</div></div>' +
-                 '<div class="stat"><div class="n">' + F(totals.left_amt) + '</div><div class="l">الباقي (ج.م)</div></div>' +
-                 '<div class="stat"><div class="n">' + F(totals.req) + '</div><div class="l">المطلوب (ج.م)</div></div>';
-      } else {
-        stats += '<div class="stat"><div class="n">' + F(c.paid_n) + '</div><div class="l">فرد دفع</div></div>';
-      }
-      stats += '</div></div>';
-
-      /* --- التنبيهات --- */
-      const list = (al.alarms || []).filter(function (a) { return Number(a.count || 0) > 0; });
-      let alerts = '<div class="card"><div class="row between"><b style="font-size:13.5px">التنبيهات</b>' +
-        '<span class="hint">' + (list.length ? list.length + ' تنبيه' : 'مفيش') + '</span></div>';
-      if (!list.length) {
-        alerts += '<div class="hint" style="margin-top:8px">مفيش حاجة محتاجة تصرف دلوقتي.</div>';
-      } else {
-        alerts += list.map(function (a) {
-          return '<button class="row between" data-alarm="' + E(a.go || '') + '" style="width:100%;background:none;border:0;padding:10px 0;text-align:start;border-bottom:1px dashed var(--line)">' +
-            '<span style="flex:1"><b style="font-size:13px">' + E(a.title) + '</b>' +
-            '<span class="hint" style="display:block">' + E(a.hint || '') + '</span></span>' +
-            '<span class="badge">' + F(a.count) + '</span></button>';
-        }).join('');
-      }
-      alerts += '</div>';
-
-      /* --- آخر التعديلات --- */
-      const rows = (au.rows || []).slice(0, 6);
-      let recent = '<div class="card"><div class="row between"><b style="font-size:13.5px">آخر التعديلات</b>' +
-        '<span class="hint">' + (rows.length ? day(rows[0].ts) : '') + '</span></div>';
-      if (!rows.length) {
-        recent += '<div class="hint" style="margin-top:8px">مفيش تعديلات لسه.</div>';
-      } else {
-        recent += rows.map(function (r) {
-          return '<div class="row" style="padding:9px 0;border-bottom:1px dashed var(--line)">' +
-            '<span style="flex:1"><b style="font-size:12.5px">' + E(r.what || '') + '</b> · ' + E(r.target || r.field || '') +
-            '<span class="hint" style="display:block">' + E(r.who || '') + ' · ' + day(r.ts) + '</span></span></div>';
-        }).join('');
-      }
-      recent += '</div>';
-
-      root.innerHTML = stats + alerts + recent;
-      root.querySelectorAll('[data-alarm]').forEach(function (b) {
-        b.onclick = function () { const g = b.dataset.alarm; if (g && typeof window.go === 'function') window.go(g); };
-      });
+    Promise.all(jobs).then(function () {
+      const host = document.getElementById('page');
+      if (host && host.querySelector('#hStats')) paint(host);
     });
   };
 })();

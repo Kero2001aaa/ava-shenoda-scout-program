@@ -42,7 +42,7 @@ try:
     for rid,perms in roles:
         if ONLY and rid!=ONLY: continue
         for p in READS:
-            act=('audit' if p=='/api/audit' else route_act.get(p,'view'))
+            act=('audit' if p=='/api/audit' else ('money' if p=='/api/summary' else route_act.get(p,'view')))
             exp=200 if (rid=='r1' or cansee(perms,act)) else 403
             got=call('GET',p,None,toks[rid])
             print(rid,'GET',p,act,'exp',exp,'got',got,flush=True)

@@ -2739,7 +2739,7 @@ async function docRoute(p, req, env, sess, u) {
   if (req.method !== "GET") {
     if ((p === "/api/member/edit" || p === "/api/att" || p === "/api/store" || p === "/api/structure" || p === "/api/years/plan" || p === "/api/att/chain") && !canWrite(sess, "edit")) return denyP("edit");
     if (p === "/api/pay" && !canWrite(sess, "money")) return denyP("money");
-  } else if ((p === "/api/pays" || p === "/api/campfin" || p === "/api/money") && !moneyRead()) {
+  } else if ((p === "/api/pays" || p === "/api/campfin" || p === "/api/money" || p === "/api/summary") && !moneyRead()) {
     return denyP("paid");
   }
   // تفصيل مطلوب المعسكر بالسعر: كل مسجل بسعره، والإجمالي = مجموع (سعر × عدده).
