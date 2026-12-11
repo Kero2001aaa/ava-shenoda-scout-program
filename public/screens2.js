@@ -233,7 +233,7 @@
   const oldHome = S.home;
   S.home = function (root) {
     oldHome(root);
-    const areas = (window.AREAS || []).filter((a) => a.id !== 'more');
+    const areas = (window.AREAS || []).filter((a) => a.id !== 'more' && (!a.perm || (typeof canNav !== 'function' || canNav(a.perm))));
     const grid = `<div class="card flat" style="margin-top:12px"><div class="row between" style="margin-bottom:8px"><b style="font-size:13.5px">كل حاجة في البرنامج</b><span class="hint">${ar(areas.length)} قسم</span></div>
       <div class="grid2">${areas.map((a) => `<button class="sec area" data-area="${a.id}"><div class="sec-h"><span class="sec-n">${esc(a.name)}</span></div><div class="sec-l">${esc(a.desc)}</div></button>`).join('')}</div></div>`;
     const stats = root.querySelector('.stats');
