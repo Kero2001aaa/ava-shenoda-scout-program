@@ -199,8 +199,9 @@
   }
   function allStages(lk) {
     const out = [];
-    Object.keys(lk.stagesBySector || {}).forEach(function (k) {
-      (lk.stagesBySector[k] || []).forEach(function (s) { if (out.indexOf(s) < 0) out.push(s); });
+    const src = (lk.stagesBySector && Object.keys(lk.stagesBySector).length) ? lk.stagesBySector : (lk.stageLadder || {});
+    Object.keys(src || {}).forEach(function (k) {
+      (src[k] || []).forEach(function (s) { if (out.indexOf(s) < 0) out.push(s); });
     });
     return out;
   }
@@ -286,12 +287,18 @@
   }
   S.members = function (root) {
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل الأفراد…</div></div>';
+    /* شريط الفلتر القديم ملوش لازمة هنا — الشاشة ليها شرايط قطاعات وفلتر مرحلة بتوعها */
+    const fbOld = document.getElementById('filterBar');
+    if (fbOld && fbOld.parentNode) fbOld.parentNode.removeChild(fbOld);
     const f = readFilter();
     const q = String(APP.memberQ || '').trim();
     const money = can('paid');
     const mayEdit = canEdit('edit') || canEdit('people') || !!(APP.me && APP.me.kind === 'master');
     const qs = 'all=1&limit=300' + (q ? '&q=' + encodeURIComponent(q) : '') +
       (f.sector ? '&sector=' + encodeURIComponent(f.sector) : '') + (f.stage ? '&stage=' + encodeURIComponent(f.stage) : '');
+    /* كاش قصير: الرجوع للشاشة يبقى فوري، والتحديث بيحصل في الخلفية */
+    const cached = APP.cache.members;
+    if (cached && Date.now() - cached.at < 120000) { paintMembers(cached.data, cached.lk, root); }
     Promise.all([
       fetch('/api/members?' + qs, { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; }),
       fetch('/api/sectors-public', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; })
@@ -299,9 +306,22 @@
       const data = res[0];
       const lk = res[1] || { sectors: [], stagesBySector: {} };
       if (!data || !data.rows) {
-        root.innerHTML = card('الأفراد', 'من قاعدة البيانات', '<div class="empty">مش قادر أجيب قائمة الأفراد — جرّب تاني</div>');
+        if (!cached) root.innerHTML = card('الأفراد', 'من قاعدة البيانات', '<div class="empty">مش قادر أجيب قائمة الأفراد — جرّب تاني</div>');
         return;
       }
+      APP.cache.members = { data: data, lk: lk, at: Date.now() };      paintMembers(data, lk, root);
+    }).catch(function () {
+      root.innerHTML = card('الأفراد', 'من قاعدة البيانات', '<div class="empty">حصل خطأ في التحميل — جرّب تاني</div>');
+    });
+  };
+
+
+  function paintMembers(data, lk, root) {
+    const f = readFilter();
+    const q = String(APP.memberQ || '').trim();
+    const money = can('paid');
+    const mayEdit = canEdit('edit') || canEdit('people') || !!(APP.me && APP.me.kind === 'master');
+
       const rows = data.rows.map(function (m) {
         return { id: m.id, name: m.name, sector: m.sector, stage: m.stage || '', paid: m.paid, req: m.req, left: m.left_amt };
       });
@@ -359,14 +379,15 @@
       });
       const add = root.querySelector('#mAdd');
       if (add) add.onclick = function () { openAdd(root, sectors, stages, lk); };
-    }).catch(function () {
-      root.innerHTML = card('الأفراد', 'من قاعدة البيانات', '<div class="empty">حصل خطأ في التحميل — جرّب تاني</div>');
-    });
-  };
+
+  }
 
   function openAdd(root, sectors, stages, lk) {
+    const wrap = document.createElement('div');
+    wrap.className = 'sheet-wrap';
+    wrap.id = 'mAddWrap';
     const box = document.createElement('div');
-    box.className = 'card';
+    box.className = 'card sheet';
     box.id = 'mAddBox';
     box.innerHTML =
       '<div class="row between" style="margin-bottom:8px"><b style="font-size:13px">فرد جديد</b>' +
@@ -379,9 +400,19 @@
       '<input class="in" id="aPhone" placeholder="تليفون (اختياري)" inputmode="tel" style="margin-bottom:6px">' +
       '<button class="btn" id="aSave" style="width:100%">حفظ الفرد</button>' +
       '<div class="hint" id="aMsg" style="margin-top:6px"></div>';
-    const page = document.getElementById('page') || root;
-    page.insertBefore(box, page.firstChild);
-    box.querySelector('#aCancel').onclick = function () { box.remove(); };
+    wrap.appendChild(box);
+    document.body.appendChild(wrap);
+    const stageSel = box.querySelector('#aStage');
+    const ladder = (lk && lk.stageLadder) || {};
+    function fillStages(sec) {
+      const list = (ladder[sec] || []).slice();
+      const use = list.length ? list : stages;
+      stageSel.innerHTML = '<option value="">المرحلة…</option>' +
+        use.map(function (x) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('');
+    }
+    box.querySelector('#aSec').onchange = function (e) { fillStages(e.target.value); };
+    fillStages(box.querySelector('#aSec').value);
+    box.querySelector('#aCancel').onclick = function () { wrap.remove(); };
     box.querySelector('#aSave').onclick = async function () {
       const msg = box.querySelector('#aMsg');
       const body = {
@@ -392,12 +423,13 @@
       };
       if (!body.name) { msg.textContent = 'الاسم مطلوب'; return; }
       if (!body.sector) { msg.textContent = 'القطاع مطلوب'; return; }
+      if (!body.stage) { msg.textContent = 'اختار المرحلة'; return; }
       const btn = box.querySelector('#aSave');
       btn.disabled = true;
       try {
         const r = await fetch('/api/member/add', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
         const d = await r.json().catch(function () { return {}; });
-        if (r.ok && (d.ok || d.id)) { box.remove(); refreshCurrent(); }
+        if (r.ok && (d.ok || d.id)) { wrap.remove(); refreshCurrent(); }
         else { msg.textContent = d.error || 'مقدرتش أحفظ'; btn.disabled = false; }
       } catch (e) { msg.textContent = 'مشكلة في الاتصال'; btn.disabled = false; }
     };
