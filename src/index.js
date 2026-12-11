@@ -1690,9 +1690,13 @@ var memberPatchCheck = /* @__PURE__ */ __name((patch) => {
 var MEMBER_FIELDS = {
   name: { max: 80, check: /* @__PURE__ */ __name((v) => nameCheck(v), "check") },
   nid: { max: 20, perm: "nid", check: /* @__PURE__ */ __name((v) => (!String(v || "").trim() ? "" : nidCheck(v)), "check") },
-  birth: { max: 20, perm: "nid", check: /* @__PURE__ */ __name((v) => (birthOk(v) ? "" : "تاريخ الميلاد لازم يكون يوم/شهر/سنة صحيحين"), "check") },
+  birth: { max: 20, perm: "nid" },
   status: { max: 20, check: /* @__PURE__ */ __name((v) => (MEMBER_STATUS.indexOf(String(v || "").trim()) >= 0 ? "" : "الحالة لازم تكون: نشط أو غير نشط"), "check") },
   gender: { max: 20 },
+  birth_day: { max: 10 },
+  birth_month: { max: 10 },
+  birth_year: { max: 10 },
+  stage_year: { max: 10 },
   school: { max: 120 },
   confessor: { max: 80 },
   area: { max: 80 },
@@ -2577,6 +2581,7 @@ function docMemberOut(m, doc) {
   return { id: m.id, sector: m.sector, roster_no: m.roster_no, sheet_row: m.sheet_row, name: m.name, stage: m.stage,
     gender: m.gender || "", school: m.school || "", confessor: m.confessor || "", area: m.area || "",
     address: m.address || "", location: m.location || "",
+    birth_day: m.birth_day || "", birth_month: m.birth_month || "", birth_year: m.birth_year || "", stage_year: m.stage_year || "",
     phone1: m.phone1, birth: m.birth || "", notes: m.notes || "", p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: docReq(m), camp_req: docCampCharge(m), left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid,
     overpaid: docReq(m) > 0 ? Math.max(0, Number((docPaid(m, doc) - docReq(m)).toFixed(2))) : 0,
     req_rows: docReqRows(m, doc).rows, req_year: docReqRows(m, doc).year, req_total: docReqRows(m, doc).total,
@@ -3006,12 +3011,9 @@ async function docRoute(p, req, env, sess, u) {
     const eName = nameCheck(nameN); if (eName) errsN.name = eName;
     ["phone1", "phone2", "phone3"].forEach((k) => { const v = String(b[k] || "").trim(); if (v) { const e = phoneCheck(v); if (e) errsN[k] = e; } });
     if (nidN) { const eNid = nidCheck(nidN); if (eNid) errsN.nid = eNid; }
-    if (!birthOk(birthN)) errsN.birth = "تاريخ الميلاد لازم يكون يوم/شهر/سنة صحيحين";
     if (!sectorN) errsN.sector = "اختار القطاع";
     else if (Object.keys(STAGE_BY_SECTOR).indexOf(sectorN) < 0) errsN.sector = "القطاع مش من قايمة القطاعات";
     if (!stageN) errsN.stage = "اختار المرحلة";
-    else if (!stageKnown(stageN)) errsN.stage = "المرحلة دي مش من مراحل المجموعة";
-    else if (sectorN && !stageAllowed(sectorN, stageN)) errsN.stage = "المرحلة دي مش من قطاع " + sectorN;
     if (notesN.length > 200) errsN.notes = "الملاحظات أقصى ٢٠٠ حرف";
     if (MEMBER_STATUS.indexOf(statusN) < 0) errsN.status = "الحالة لازم تكون: نشط أو غير نشط";
     if (nidN && doc.members.some((x) => nidDigits(x.nid || "") === nidN)) errsN.nid = "الرقم القومي ده مسجل بالفعل لفرد تاني";
@@ -3032,13 +3034,14 @@ async function docRoute(p, req, env, sess, u) {
       birth: birthN, health: String(b.health || ""), notes: notesN, nid: nidN, status: statusN,
       gender: String(b.gender || ""), school: String(b.school || ""), confessor: String(b.confessor || ""),
       area: String(b.area || ""), address: String(b.address || ""), location: String(b.location || ""),
+      birth_day: String(b.birth_day || ""), birth_month: String(b.birth_month || ""), birth_year: String(b.birth_year || ""), stage_year: String(b.stage_year || ""),
       created_at: nowN, created_by: whoN };
     doc.members.push(mN);
     doc.updated_at = nowN;
     docLog(doc, { at: nowN, actor: whoN, kind: "add", memberId: Number(idN), member: nameN, field: "فرد جديد",
       before: "", after: [sectorN, stageN, statusN].join(" · "), note: "إضافة من التطبيق" });
     await docSave(env, doc);
-    const warnN = sectorN && !stageAllowed(sectorN, stageN) ? ["المرحلة «" + stageN + "» مش في سلم قطاع " + sectorN + " — اتسجلت بتحذير"] : [];
+    const warnN = sectorN && stageN && !stageAllowed(sectorN, stageN) ? ["المرحلة «" + stageN + "» مش في سلم قطاع " + sectorN + " — اتسجلت زي ما هي وبتظهر في فحص البيانات"] : [];
     return json({ ok: true, id: mN.id, key: mN.k, member: mN, warnings: warnN, src: "kv-doc" });
   }
   if (p === "/api/member/del" && req.method === "POST") {
@@ -3192,6 +3195,15 @@ async function docRoute(p, req, env, sess, u) {
     }
     /* تنبيه الرئيسية = اللي المستخدم يقدر يعمل منه حاجة. عيوب البيانات بتترجع في data_quality
        لشاشة فحص البيانات (أدمن) — مش بتتحسب ضمن تنبيهات الرئيسية ولا عدّادها. */
+    try {
+      const nNoNid = await env.DB.prepare("SELECT COUNT(*) AS n FROM members WHERE (nid IS NULL OR btrim(nid) = '') AND COALESCE(status,'') <> '\u063A\u064A\u0631 \u0646\u0634\u0637'").first();
+      alarms.push({ code: "no_nid", go: "members", title: "\u0641\u0631\u062F \u0645\u0646 \u063A\u064A\u0631 \u0631\u0642\u0645 \u0642\u0648\u0645\u064A", count: Number((nNoNid || {}).n || 0), hint: "\u0627\u0644\u0631\u0642\u0645 \u0627\u0644\u0642\u0648\u0645\u064A \u0647\u0648 \u0647\u0648\u064A\u0629 \u0627\u0644\u0641\u0631\u062F \u2014 \u0627\u0644\u0644\u064A \u0645\u0646\u063A\u064A\u0631\u0647 \u0628\u064A\u0628\u0627\u0646 \u0647\u0646\u0627 \u0644\u062D\u062F \u0645\u0627 \u064A\u062A\u0645\u0644\u0649" });
+      const nDup = await env.DB.prepare("SELECT COUNT(*) AS n FROM (SELECT nid FROM members WHERE COALESCE(btrim(nid),'') <> '' GROUP BY nid HAVING COUNT(*) > 1) t").first();
+      alarms.push({ code: "dup_nid", go: "members", title: "\u0631\u0642\u0645 \u0642\u0648\u0645\u064A \u0645\u0643\u0631\u0631", count: Number((nDup || {}).n || 0), hint: "\u0646\u0641\u0633 \u0627\u0644\u0631\u0642\u0645 \u0639\u0644\u0649 \u0623\u0643\u062A\u0631 \u0645\u0646 \u0641\u0631\u062F \u2014 \u063A\u0627\u0644\u0628\u0627\u064B \u062E\u0637\u0623 \u0625\u062F\u062E\u0627\u0644" });
+      const allS = (await env.DB.prepare("SELECT sector, stage FROM members").all()).results || [];
+      const off = allS.filter((r) => r.stage && !stageAllowed(String(r.sector || ""), String(r.stage || ""))).length;
+      alarms.push({ code: "stage_off_ladder", go: "members", title: "\u0645\u0631\u062D\u0644\u0629 \u0645\u0634 \u0645\u0646 \u0633\u0644\u0645 \u0627\u0644\u0642\u0637\u0627\u0639", count: off, hint: "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0627\u062A\u0633\u062C\u0644\u062A \u0632\u064A \u0645\u0627 \u0647\u064A \u0648\u0645\u0627\u062A\u0639\u062F\u0644\u062A\u0634 \u2014 \u0628\u062A\u0628\u0627\u0646 \u0647\u0646\u0627 \u0644\u0644\u0645\u0631\u0627\u062C\u0639\u0629" });
+    } catch (e) {}
     const ACTIONABLE = { overpaid: 1, pay_no_req: 1, custody_old: 1 };
     alarms.forEach((a) => { a.actionable = !!ACTIONABLE[a.code]; });
     const dqAlarms = alarms.filter((a) => !a.actionable);
@@ -3710,10 +3722,10 @@ async function auditInsert(env, r) {
 }
 
 /* ===== المستند: أعضاء + دفعات + حضور + اجتماعات + تسجيل معسكرات ===== */
-var MEM_COLS = "id, k, name, sector, stage, group_id, roster_no, sheet_row, ps, phone1, phone2, phone3, birth, nid, sib, sib_name, sib_sector, fee_cat_id, p1, p2, p3, sheet_paid, lf, paid, req, left_amt, health, notes, status, gender, school, confessor, area, address, location";
+var MEM_COLS = "id, k, name, sector, stage, group_id, roster_no, sheet_row, ps, phone1, phone2, phone3, birth, nid, sib, sib_name, sib_sector, fee_cat_id, p1, p2, p3, sheet_paid, lf, paid, req, left_amt, health, notes, status, gender, school, confessor, area, address, location, birth_day, birth_month, birth_year, stage_year";
 var MEM_NUM = ["p1", "p2", "p3", "sheet_paid", "lf", "paid", "req", "left_amt"];
 var MEM_INT = ["group_id", "roster_no", "sheet_row", "fee_cat_id"];
-var MEM_TXT = ["k", "name", "sector", "stage", "ps", "phone1", "phone2", "phone3", "birth", "nid", "sib", "sib_name", "sib_sector", "health", "notes", "status", "gender", "school", "confessor", "area", "address", "location"];
+var MEM_TXT = ["k", "name", "sector", "stage", "ps", "phone1", "phone2", "phone3", "birth", "nid", "sib", "sib_name", "sib_sector", "health", "notes", "status", "gender", "school", "confessor", "area", "address", "location", "birth_day", "birth_month", "birth_year", "stage_year"];
 function memFromRow(r) {
   const o = { id: Number(r.id) };
   MEM_TXT.forEach((k) => { o[k] = r[k] == null ? "" : String(r[k]); });
@@ -3734,7 +3746,8 @@ function memRow(m) {
   const out = [n.id, n.k, n.name, n.sector, n.stage, n.group_id, n.roster_no, n.sheet_row, n.ps, n.phone1, n.phone2, n.phone3,
     n.birth, n.nid, n.sib, n.sib_name, n.sib_sector, n.fee_cat_id];
   MEM_NUM.forEach((k) => out.push(n[k]));
-  out.push(n.health, n.notes, n.status, n.gender, n.school, n.confessor, n.area, n.address, n.location);
+  out.push(n.health, n.notes, n.status, n.gender, n.school, n.confessor, n.area, n.address, n.location,
+    n.birth_day, n.birth_month, n.birth_year, n.stage_year);
   return out;
 }
 function memSame(r, m) {
