@@ -1123,7 +1123,7 @@ var lv = /* @__PURE__ */ __name((sess, act) => {
 // lv(sess, act) === "view" || lv(sess, act) === "edit"
 // الصلاحيات بتتفرض على السيرفر: none ممنوع، view قراءة، edit تعديل كامل.
 // جلسة الزائر (قراءة عامة) بتفضل بتقرا زي ما هي بالظبط، ومبتكتبش.
-var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes", "audit", "ownerpass", "resets"];
+var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes", "audit", "ownerpass", "resets", "store_approve"];
 var canSee = /* @__PURE__ */ __name((sess, act) => {
   if (!sess) return false;
   // الزائر بياخد صلاحياته من perms بتاعته بالظبط، مش "أي حاجة": التليفونات والرقم القومي
@@ -3659,13 +3659,18 @@ async function docRoute(p, req, env, sess, u) {
     let outs = [];
     let rets = [];
     const reload = async () => {
-    const itemRows = await tq(env, "SELECT id, name, qty, type FROM lk_item ORDER BY id");
-    const mvRows = await tq(env, "SELECT id, item_id, member_id, direction, qty, type, state, activity, ts, return_ts, return_note, note, name, sector, item, recorded_by, out_id FROM rel_custody ORDER BY id");
-    items = itemRows.map((x) => ({ id: Number(x.id), name: x.name || "", qty: Number(x.qty || 0), type: x.type || "بيرجع" }));
+    const itemRows = await tq(env, "SELECT id, name, qty, type, needs_approval, unit, opening, min_alert, place, notes FROM lk_item ORDER BY id");
+    const mvRows = await tq(env, "SELECT id, item_id, member_id, direction, qty, type, state, activity, ts, return_ts, return_note, note, name, sector, item, recorded_by, out_id, photo_out, photo_in, expected_return, returned_by, decided_by, decided_at, reject_reason FROM rel_custody ORDER BY id");
+    items = itemRows.map((x) => ({ id: Number(x.id), name: x.name || "", qty: Number(x.qty || 0), type: x.type || "بيرجع",
+      needs_approval: x.needs_approval === true || String(x.needs_approval) === "t" || String(x.needs_approval) === "true",
+      unit: x.unit || "", opening: x.opening == null ? null : Number(x.opening), min_alert: x.min_alert == null ? null : Number(x.min_alert),
+      place: x.place || "", notes: x.notes || "" }));
     moves = mvRows.map((x) => ({ id: Number(x.id), itemId: x.item_id == null ? null : Number(x.item_id), memberId: x.member_id == null ? null : Number(x.member_id),
       direction: x.direction || "خروج", qty: Number(x.qty || 0), state: x.state || "", type: x.type || "", activity: x.activity || "",
       ts: x.ts, returnTs: x.return_ts || "", returnNote: x.return_note || "", note: x.note || "", name: x.item || "",
-      member: x.name || "", sector: x.sector || "", who: x.recorded_by || "", outId: x.out_id == null ? null : Number(x.out_id) }));
+      member: x.name || "", sector: x.sector || "", who: x.recorded_by || "", outId: x.out_id == null ? null : Number(x.out_id),
+      photoOut: x.photo_out || "", photoIn: x.photo_in || "", expectedReturn: x.expected_return || "", returnedBy: x.returned_by == null ? null : Number(x.returned_by),
+      decidedBy: x.decided_by || "", decidedAt: x.decided_at || "", rejectReason: x.reject_reason || "" }));
     outs = moves.filter((m) => m.direction === "خروج");
     rets = moves.filter((m) => m.direction === "رجوع");
     };
@@ -3677,7 +3682,8 @@ async function docRoute(p, req, env, sess, u) {
     const outS = () => ({
       items: items.map((x) => {
         const o = x.type === "مستهلك" ? 0 : openOutOf(x.id);
-        return { id: x.id, name: x.name, qty: x.qty, type: x.type, out_net: o, available: Math.max(0, x.qty - o), balanced: x.qty - o };
+        return { id: x.id, name: x.name, qty: x.qty, type: x.type, out_net: o, available: Math.max(0, x.qty - o), balanced: x.qty - o,
+          needs_approval: x.needs_approval === true, unit: x.unit, opening: x.opening, min_alert: x.min_alert, place: x.place, notes: x.notes };
       }),
       moves: moves.map((m) => Object.assign({}, m, { daysOut: daysOutOf(m), overdue: m.state === "عهدة" && daysOutOf(m) >= daysS, remaining: m.direction === "خروج" ? remainingOf(m) : 0 })),
       days: daysS, src: "tables"
@@ -3688,6 +3694,16 @@ async function docRoute(p, req, env, sess, u) {
     const tsS = (new Date()).toISOString();
     const nextIdOf = async (tbl) => Number((await env.DB.prepare("SELECT COALESCE(MAX(id),0) AS m FROM " + tbl).first() || {}).m || 0) + 1;
     const findItem = (id) => items.find((x) => Number(x.id) === Number(id));
+    const savePhoto = async (custodyId, kind, ph) => {
+      if (!ph || !ph.data) return null;
+      const mime = String(ph.mime || "image/jpeg");
+      if (mime.indexOf("image/") !== 0) return "bad-mime";
+      const data = String(ph.data);
+      if (data.length < 16 || data.length > 4000000) return "bad-size";
+      const idP = Number((await env.DB.prepare("SELECT COALESCE(MAX(id),0) AS m FROM store_photo").first() || {}).m || 0) + 1;
+      await env.DB.prepare("INSERT INTO store_photo (id, custody_id, kind, mime, data, ts, by_who) VALUES (?,?,?,?,?,now(),?)").bind(idP, Number(custodyId), kind, mime, data, whoS).run();
+      return String(idP);
+    };
     const addMove = async (row) => {
       const idM = await nextIdOf("rel_custody");
       await env.DB.prepare("INSERT INTO rel_custody (id, item_id, member_id, direction, qty, type, state, activity, ts, return_ts, return_note, note, name, sector, item, recorded_by, out_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
@@ -3701,7 +3717,12 @@ async function docRoute(p, req, env, sess, u) {
       const tyI = bS.type === "مستهلك" ? "مستهلك" : "بيرجع";
       const qI = Number(bS.qty || 0);
       if (!(qI >= 0)) return bad("كمية غير صحيحة", 400);
-      await env.DB.prepare("INSERT INTO lk_item (id, name, qty, type) VALUES (?,?,?,?)").bind(idI, String(bS.name).slice(0, 60), qI, tyI).run();
+      const apI = bS.needs_approval === true;
+      if (apI && !canWrite(sess, "store_approve")) return bad("ممنوع — علم «يحتاج اعتماد عند الإرجاع» محتاج صلاحية الاعتماد", 403);
+      await env.DB.prepare("INSERT INTO lk_item (id, name, qty, type, needs_approval, unit, opening, min_alert, place, notes) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .bind(idI, String(bS.name).slice(0, 60), qI, tyI, apI, bS.unit ? String(bS.unit).slice(0, 20) : null,
+          bS.opening == null ? qI : Number(bS.opening || 0), bS.min_alert == null ? null : Number(bS.min_alert || 0),
+          bS.place ? String(bS.place).slice(0, 60) : null, bS.notes ? String(bS.notes).slice(0, 200) : null).run();
     } else if (opS === "item.edit") {
       const it = findItem(bS.id);
       if (!it) return bad("الصنف مش موجود", 404);
@@ -3710,7 +3731,18 @@ async function docRoute(p, req, env, sess, u) {
       const qI = bS.qty === void 0 ? it.qty : Number(bS.qty || 0);
       if (!(qI >= 0)) return bad("كمية غير صحيحة", 400);
       if (qI < openOutOf(it.id)) return bad("الكمية أقل من اللي برا عهدة", 409);
-      await env.DB.prepare("UPDATE lk_item SET name = ?, qty = ?, type = ? WHERE id = ?").bind(nmI, qI, tyI, Number(it.id)).run();
+      let apI2 = it.needs_approval === true;
+      if (bS.needs_approval !== void 0 && bS.needs_approval !== apI2) {
+        if (!canWrite(sess, "store_approve")) return bad("ممنوع — تغيير علم الاعتماد محتاج صلاحية الاعتماد", 403);
+        apI2 = bS.needs_approval === true;
+      }
+      const unI = bS.unit === void 0 ? it.unit : String(bS.unit).slice(0, 20);
+      const opI = bS.opening === void 0 ? it.opening : Number(bS.opening || 0);
+      const mnI = bS.min_alert === void 0 ? it.min_alert : (bS.min_alert === null ? null : Number(bS.min_alert || 0));
+      const plI = bS.place === void 0 ? it.place : String(bS.place).slice(0, 60);
+      const ntI = bS.notes === void 0 ? it.notes : String(bS.notes).slice(0, 200);
+      await env.DB.prepare("UPDATE lk_item SET name = ?, qty = ?, type = ?, needs_approval = ?, unit = ?, opening = ?, min_alert = ?, place = ?, notes = ? WHERE id = ?")
+        .bind(nmI, qI, tyI, apI2, unI || null, opI, mnI, plI || null, ntI || null, Number(it.id)).run();
     } else if (opS === "item.del") {
       const it = findItem(bS.id);
       if (!it) return bad("الصنف مش موجود", 404);
@@ -3730,8 +3762,12 @@ async function docRoute(p, req, env, sess, u) {
       if (mM && scS && String(mM.sector || "") !== String(scS)) return bad("ممنوع — الفرد ده بره قطاعك", 403);
       const nmM = mM ? String(mM.name || "") : String(bS.who || "").slice(0, 60);
       const scM = mM ? String(mM.sector || "") : String(bS.sector || "").slice(0, 40);
-      await addMove({ item_id: it.id, member_id: mM ? mM.id : null, direction: "خروج", qty: q, type: it.type, state: "عهدة",
+      const outId = await addMove({ item_id: it.id, member_id: mM ? mM.id : null, direction: "خروج", qty: q, type: it.type, state: "عهدة",
         activity: String(bS.activity || "").slice(0, 60), note: String(bS.note || "").slice(0, 120), name: nmM, sector: scM, item: it.name, ts: tsS });
+      const phOut = await savePhoto(outId, "خروج", bS.photo);
+      if (phOut === "bad-mime") return bad("صورة التسليم لازم تكون صورة", 400);
+      if (phOut === "bad-size") return bad("حجم صورة التسليم غير مقبول", 400);
+      if (phOut) await env.DB.prepare("UPDATE rel_custody SET photo_out = ? WHERE id = ?").bind(String(phOut), Number(outId)).run();
       if (it.type === "مستهلك") await env.DB.prepare("UPDATE lk_item SET qty = ? WHERE id = ?").bind(Number(it.qty || 0) - q, Number(it.id)).run();
     } else if (opS === "return") {
       const mv = outs.find((x) => Number(x.id) === Number(bS.moveId));
@@ -3741,15 +3777,41 @@ async function docRoute(p, req, env, sess, u) {
       const rem = remainingOf(mv);
       if (!(q > 0) || q > rem) return bad("كمية الرجوع غير صحيحة", 409);
       const cond = bS.condition === "ناقص" ? "ناقص" : "سليم";
-      await addMove({ item_id: mv.itemId, member_id: mv.memberId, direction: "رجوع", qty: q, type: cond, state: "مستني موافقة",
+      const itR = findItem(mv.itemId);
+      const needsAp = !!(itR && itR.needs_approval === true);
+      // اللي بيرجّع مش لازم يكون اللي استلم، بشرط يكون مسجل في نفس نشاط الخروج
+      let backId = null;
+      if (bS.member_id) backId = Number(bS.member_id);
+      else if (bS.key) {
+        const mmB = await env.DB.prepare("SELECT id FROM members WHERE k = ?").bind(String(bS.key)).first();
+        backId = mmB ? Number(mmB.id) : null;
+      }
+      if (backId && mv.activity) {
+        const inAct = await env.DB.prepare("SELECT COUNT(*) AS n FROM act_reg WHERE activity_id = (SELECT id FROM act_activity WHERE name = ? ORDER BY id DESC LIMIT 1) AND member_id = ? AND status IN ('registered','waitlist')").bind(String(mv.activity), backId).first();
+        const isHolder = mv.memberId && Number(mv.memberId) === Number(backId);
+        if (!isHolder && !Number((inAct || {}).n || 0)) return bad("ممنوع — اللي بيرجّع لازم يكون مسجل في نفس نشاط الخروج", 409);
+      }
+      const retId = await addMove({ item_id: mv.itemId, member_id: mv.memberId, direction: "رجوع", qty: q, type: cond,
+        state: needsAp ? "مستني موافقة" : (cond === "ناقص" ? "رجوع ناقص" : "رجوع سليم"),
         activity: mv.activity, note: String(bS.note || "").slice(0, 120), return_note: String(bS.note || "").slice(0, 120),
         name: mv.member, sector: mv.sector, item: mv.name, ts: tsS, return_ts: tsS, out_id: mv.id });
+      const phIn = await savePhoto(retId, "رجوع", bS.photo);
+      if (phIn === "bad-mime") return bad("صورة الرجوع لازم تكون صورة", 400);
+      if (phIn === "bad-size") return bad("حجم صورة الرجوع غير مقبول", 400);
+      if (phIn) await env.DB.prepare("UPDATE rel_custody SET photo_in = ? WHERE id = ?").bind(String(phIn), Number(retId)).run();
+      if (backId) await env.DB.prepare("UPDATE rel_custody SET returned_by = ? WHERE id = ?").bind(backId, Number(retId)).run();
+      if (!needsAp) {
+        const rest0 = Math.max(0, Number(mv.qty || 0) - (returnedOf(mv.id) + q));
+        const anyShort0 = cond === "ناقص" || rets.some((r) => Number(r.outId) === Number(mv.id) && r.state === "رجوع ناقص");
+        await env.DB.prepare("UPDATE rel_custody SET state = ? WHERE id = ?").bind(rest0 > 0 ? "عهدة" : (anyShort0 ? "رجوع ناقص" : "رجوع سليم"), Number(mv.id)).run();
+      }
     } else if (opS === "approve") {
+      if (!canWrite(sess, "store_approve")) return bad("ممنوع — اعتماد الرجوع محتاج صلاحية الاعتماد", 403);
       const rv = rets.find((x) => Number(x.id) === Number(bS.moveId));
       if (!rv) return bad("الحركة مش موجودة", 404);
       if (rv.state !== "مستني موافقة") return bad("الرجوع ده اتراجع بالفعل", 409);
       const stR = rv.type === "ناقص" ? "رجوع ناقص" : "رجوع سليم";
-      await env.DB.prepare("UPDATE rel_custody SET state = ?, return_ts = now() WHERE id = ?").bind(stR, Number(rv.id)).run();
+      await env.DB.prepare("UPDATE rel_custody SET state = ?, return_ts = now(), decided_by = ?, decided_at = now() WHERE id = ?").bind(stR, whoS, Number(rv.id)).run();
       const oR = outs.find((o) => Number(o.id) === Number(rv.outId));
       if (oR) {
         const rest = Math.max(0, Number(oR.qty || 0) - (returnedOf(oR.id) + Number(rv.qty || 0)));
@@ -3758,10 +3820,26 @@ async function docRoute(p, req, env, sess, u) {
         await env.DB.prepare("UPDATE rel_custody SET state = ? WHERE id = ?").bind(stO, Number(oR.id)).run();
       }
     } else if (opS === "reject") {
+      if (!canWrite(sess, "store_approve")) return bad("ممنوع — رفض الرجوع محتاج صلاحية الاعتماد", 403);
       const rv = rets.find((x) => Number(x.id) === Number(bS.moveId));
       if (!rv) return bad("الحركة مش موجودة", 404);
       if (rv.state !== "مستني موافقة") return bad("الرجوع ده اتراجع بالفعل", 409);
-      await env.DB.prepare("DELETE FROM rel_custody WHERE id = ?").bind(Number(rv.id)).run();
+      const why = String(bS.reason || "").trim().slice(0, 200);
+      if (!why) return bad("لازم سبب للرفض", 400);
+      await env.DB.prepare("UPDATE rel_custody SET state = ?, decided_by = ?, decided_at = now(), reject_reason = ? WHERE id = ?").bind("مرفوض", whoS, why, Number(rv.id)).run();
+    } else if (opS === "inbox") {
+      if (!canWrite(sess, "store_approve")) return bad("ممنوع — صندوق الاعتماد محتاج صلاحية الاعتماد", 403);
+      const pend = rets.filter((r) => r.state === "مستني موافقة");
+      return json({ ok: true, pending: pend.map((r) => ({ id: r.id, outId: r.outId, item: r.name, member: r.member, sector: r.sector,
+        qty: r.qty, condition: r.type, photo: r.photoIn, note: r.note, ts: r.ts, who: r.who })), count: pend.length });
+    } else if (opS === "sent") {
+      const mine = rets.filter((r) => String(r.who || "") === whoS);
+      return json({ ok: true, sent: mine.map((r) => ({ id: r.id, outId: r.outId, item: r.name, member: r.member, qty: r.qty,
+        state: r.state, reason: r.rejectReason, decidedBy: r.decidedBy, decidedAt: r.decidedAt, ts: r.ts })), count: mine.length });
+    } else if (opS === "photo_get") {
+      const ph = await env.DB.prepare("SELECT id, custody_id, kind, mime, data, ts FROM store_photo WHERE id = ?").bind(Number(bS.photo_id || 0)).first();
+      if (!ph) return bad("الصورة مش موجودة", 404);
+      return json({ ok: true, photo: { id: Number(ph.id), custody_id: Number(ph.custody_id), kind: ph.kind, mime: ph.mime, data: ph.data, ts: ph.ts } });
     } else if (opS === "move.del") {
       const mv = moves.find((x) => Number(x.id) === Number(bS.moveId));
       if (!mv) return bad("الحركة مش موجودة", 404);
