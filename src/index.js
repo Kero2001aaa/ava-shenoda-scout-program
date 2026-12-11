@@ -1528,6 +1528,7 @@ var badgeRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
   return bad("عملية غير معروفة", 400);
 }, "badgeRoute");
 // ===== كيان النشاط (قاعدة ٢٤) =====
+var ACT_CAPS = ["registration", "payment", "attendance", "transport", "accommodation", "store", "permissions", "budget", "safety", "volunteers", "badges", "evaluation", "certificates", "media", "report"];
 var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
   if (p !== "/api/act2") return null;
   if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
@@ -1559,7 +1560,12 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
       counts.paid += Number(r.paid || 0);
       counts.due += Math.max(0, Number(r.amount_due || 0) - Number(r.paid || 0));
     });
-    return { id: Number(a.id), name: a.name, kind: a.kind || "", year_label: a.year_label || "", place: a.place || "", starts: a.starts, ends: a.ends, reg_deadline: a.reg_deadline, pay_deadline: a.pay_deadline, capacity: a.capacity == null ? null : Number(a.capacity), waitlist: !!a.waitlist, cash_book_id: a.cash_book_id || "", closed: !!a.closed_at, data: a.data || {}, prices: prices.map((x) => ({ id: Number(x.id), name: x.name || "", price: x.price == null ? null : Number(x.price), sort: x.sort })), plan: plan.map((x) => ({ id: Number(x.id), mode: x.mode, deposit: x.deposit == null ? null : Number(x.deposit), balance_due: x.balance_due, dates: x.dates || [] })), audience: aud.map((x) => ({ id: Number(x.id), sector: x.sector || "", stage: x.stage || "", gender: x.gender || "", group_id: x.group_id, member_ids: x.member_ids || [] })), regs: regs.map((r) => ({ id: Number(r.id), member_id: Number(r.member_id), name: r.name, sector: r.sector, price_id: r.price_id == null ? null : Number(r.price_id), amount_due: Number(r.amount_due || 0), paid: Number(r.paid || 0), exempt: !!r.exempt, exempt_reason: r.exempt_reason || "", status: r.status })), counts };
+    const mods = (await tq(env, "SELECT module, enabled FROM act_module WHERE activity_id = ? ORDER BY id", [Number(a.id)])).map((x) => ({ module: x.module, enabled: x.enabled !== false }));
+    const onMod = (k) => !mods.length || mods.some((x) => (x.module === k || (k === "registration" && x.module === "reg_pay") || (k === "payment" && x.module === "reg_pay")) && x.enabled);
+    const regOn = onMod("registration"), payOn = onMod("payment");
+    if (!regOn) { counts.registered = 0; counts.waitlist = 0; counts.cancelled = 0; counts.exempt = 0; }
+    if (!payOn) { counts.due = 0; counts.paid = 0; }
+    return { modules: mods, id: Number(a.id), name: a.name, kind: a.kind || "", year_label: a.year_label || "", place: a.place || "", starts: a.starts, ends: a.ends, reg_deadline: a.reg_deadline, pay_deadline: a.pay_deadline, capacity: a.capacity == null ? null : Number(a.capacity), waitlist: !!a.waitlist, cash_book_id: a.cash_book_id || "", closed: !!a.closed_at, data: a.data || {}, prices: prices.map((x) => ({ id: Number(x.id), name: x.name || "", price: x.price == null ? null : Number(x.price), sort: x.sort })), plan: plan.map((x) => ({ id: Number(x.id), mode: x.mode, deposit: x.deposit == null ? null : Number(x.deposit), balance_due: x.balance_due, dates: x.dates || [] })), audience: aud.map((x) => ({ id: Number(x.id), sector: x.sector || "", stage: x.stage || "", gender: x.gender || "", group_id: x.group_id, member_ids: x.member_ids || [] })), regs: regs.map((r) => ({ id: Number(r.id), member_id: Number(r.member_id), name: r.name, sector: r.sector, price_id: r.price_id == null ? null : Number(r.price_id), amount_due: Number(r.amount_due || 0), paid: Number(r.paid || 0), exempt: !!r.exempt, exempt_reason: r.exempt_reason || "", status: r.status })), counts };
   };
   if (req.method === "GET") {
     const one = Number(u.searchParams.get("activity") || 0);
@@ -1585,12 +1591,26 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
     const vals = [name, String(b.kind || "").trim() || null, String(b.year_label || "").trim() || null, String(b.place || "").trim() || null, b.starts || null, b.ends || null, b.reg_deadline || null, b.pay_deadline || null, b.capacity == null || b.capacity === "" ? null : Number(b.capacity), b.waitlist === false ? false : true, String(b.cash_book_id || "").trim() || null];
     let actId = id;
     if (id) {
-      const cur = await env.DB.prepare("SELECT id FROM act_activity WHERE id = ?").bind(id).first();
+      const cur = await env.DB.prepare("SELECT id, closed_at FROM act_activity WHERE id = ?").bind(id).first();
       if (!cur) return bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+      if (cur.closed_at) return bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0642\u0641\u0648\u0644 \u2014 \u0645\u0641\u064A\u0634 \u062A\u0639\u062F\u064A\u0644 \u0628\u0639\u062F \u0627\u0644\u0625\u0642\u0641\u0627\u0644", 409);
       await env.DB.prepare("UPDATE act_activity SET name=?, kind=?, year_label=?, place=?, starts=?, ends=?, reg_deadline=?, pay_deadline=?, capacity=?, waitlist=?, cash_book_id=? WHERE id=?").bind(...vals, id).run();
     } else {
       actId = await nextId("act_activity");
       await env.DB.prepare("INSERT INTO act_activity (name, kind, year_label, place, starts, ends, reg_deadline, pay_deadline, capacity, waitlist, cash_book_id, created_by, id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(...vals, sess.user || "app", actId).run();
+    }
+    if (Array.isArray(b.modules)) {
+      for (const m of b.modules) {
+        if (String(m || "").trim() && ACT_CAPS.indexOf(String(m).trim()) < 0) return bad("وحدة غير معروفة في قايمة القدرات: " + String(m), 400);
+      }
+      let nid = await nextId("act_module");
+      for (const m of b.modules) {
+        const mod = String(m || "").trim();
+        if (!mod) continue;
+        const have = await env.DB.prepare("SELECT id FROM act_module WHERE activity_id = ? AND module = ?").bind(actId, mod).first();
+        if (have) await env.DB.prepare("UPDATE act_module SET enabled = true WHERE id = ?").bind(Number(have.id)).run();
+        else await env.DB.prepare("INSERT INTO act_module (id, activity_id, module, enabled) VALUES (?,?,?,true)").bind(nid++, actId, mod).run();
+      }
     }
     if (Array.isArray(b.prices)) {
       await env.DB.prepare("DELETE FROM act_price WHERE activity_id = ?").bind(actId).run();
@@ -1614,6 +1634,23 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
     await logEdit(env, { who: sess.user || "app", what: id ? "\u062A\u0639\u062F\u064A\u0644 \u0646\u0634\u0627\u0637" : "\u0625\u0636\u0627\u0641\u0629 \u0646\u0634\u0627\u0637", target: name, field: "", before: "", after: "" });
     return json({ ok: true, id: actId, activity: await actOne(actId) });
   }
+  if (op === "module_toggle") {
+    const idM = Number(b.activity_id || 0);
+    const mod = String(b.module || "").trim();
+    if (!idM || !mod) return bad("محتاج النشاط والوحدة", 400);
+    if (ACT_CAPS.indexOf(mod) < 0) return bad("وحدة غير معروفة في قايمة القدرات: " + mod, 400);
+    const act = await env.DB.prepare("SELECT id, closed_at FROM act_activity WHERE id = ?").bind(idM).first();
+    if (!act) return bad("النشاط مش موجود", 404);
+    if (act.closed_at) return bad("النشاط مقفول — مفيش إضافة أو شيل أو تعديل بعد الإقفال", 409);
+    const on = b.enabled !== false;
+    const row = await env.DB.prepare("SELECT id FROM act_module WHERE activity_id = ? AND module = ?").bind(idM, mod).first();
+    if (row) await env.DB.prepare("UPDATE act_module SET enabled = ? WHERE id = ?").bind(on, Number(row.id)).run();
+    else {
+      const nid = await nextId("act_module");
+      await env.DB.prepare("INSERT INTO act_module (id, activity_id, module, enabled) VALUES (?,?,?,?)").bind(nid, idM, mod, on).run();
+    }
+    return json({ ok: true, activity_id: idM, module: mod, enabled: on, activity: await actOne(idM) });
+  }
   if (op === "close" || op === "reopen") {
     const id = Number(b.id || 0);
     if (!id) return bad("\u0645\u062D\u062A\u0627\u062C \u0631\u0642\u0645 \u0627\u0644\u0646\u0634\u0627\u0637");
@@ -1627,6 +1664,9 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
     const a = await env.DB.prepare("SELECT id, capacity, waitlist, closed_at, reg_deadline FROM act_activity WHERE id = ?").bind(id).first();
     if (!a) return bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
     if (a.closed_at) return json({ error: "\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0642\u0641\u0648\u0644 \u2014 \u0645\u0641\u064A\u0634 \u062A\u0633\u062C\u064A\u0644 \u062C\u062F\u064A\u062F", code: 409 }, 409);
+    const modsR = await tq(env, "SELECT module, enabled FROM act_module WHERE activity_id = ?", [id]);
+    const regOnR = !modsR.length || modsR.some((x) => (x.module === "registration" || x.module === "reg_pay") && x.enabled !== false);
+    if (!regOnR) return json({ error: "وحدة التسجيل مشغّلة في النشاط ده — فعّلها الأول", code: 409 }, 409);
     if (a.reg_deadline) {
       const dl = await env.DB.prepare("SELECT (reg_deadline < CURRENT_DATE) AS late FROM act_activity WHERE id = ?").bind(id).first();
       if (dl && (dl.late === true || String(dl.late) === "t")) return json({ error: "\u0645\u0648\u0639\u062F \u0627\u0644\u062A\u0633\u062C\u064A\u0644 \u0627\u0646\u062A\u0647\u0649", code: 409 }, 409);
@@ -1721,6 +1761,9 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
     const amount = Number(b.amount || 0);
     if (!id || !mid) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0646\u0634\u0627\u0637 \u0648\u0627\u0644\u0641\u0631\u062F");
     if (!(amount > 0)) return bad("\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
+    const modsP = await tq(env, "SELECT module, enabled FROM act_module WHERE activity_id = ?", [id]);
+    const payOnP = !modsP.length || modsP.some((x) => (x.module === "payment" || x.module === "reg_pay") && x.enabled !== false);
+    if (!payOnP) return json({ error: "\u0648\u062D\u062F\u0629 \u0627\u0644\u062F\u0641\u0639 \u0645\u0634\u063A\u0651\u0644\u0629 \u0641\u064A \u0627\u0644\u0646\u0634\u0627\u0637 \u062F\u0647", code: 409 }, 409);
     const reg = await env.DB.prepare("SELECT r.id, r.amount_due, r.exempt, a.cash_book_id FROM act_reg r JOIN act_activity a ON a.id = r.activity_id WHERE r.activity_id = ? AND r.member_id = ?").bind(id, mid).first();
     if (!reg) return bad("\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0633\u062C\u0644 \u0641\u064A \u0627\u0644\u0646\u0634\u0627\u0637", 404);
     if (reg.exempt) return json({ error: "\u0627\u0644\u0641\u0631\u062F \u0645\u0633\u062A\u062B\u0646\u0649 \u0645\u0646 \u0627\u0644\u0646\u0634\u0627\u0637 \u2014 \u0645\u0641\u064A\u0634 \u0645\u0628\u0644\u063A \u0645\u0637\u0644\u0648\u0628", code: 400 }, 400);

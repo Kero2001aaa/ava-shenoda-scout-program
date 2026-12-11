@@ -66,3 +66,6 @@ CREATE TABLE IF NOT EXISTS act_pay (
   voided boolean NOT NULL DEFAULT false
 );
 ALTER TABLE lk_meeting ADD COLUMN IF NOT EXISTS activity_id bigint;
+-- وحدات النشاط: كل وحدة اختيارية، وتتعطّل ببياناتها بدل ما تتمسح
+CREATE TABLE IF NOT EXISTS act_module (id integer PRIMARY KEY, activity_id integer NOT NULL, module text NOT NULL, enabled boolean NOT NULL DEFAULT true, ts timestamptz DEFAULT now());
+CREATE UNIQUE INDEX IF NOT EXISTS ux_act_module ON act_module (activity_id, module);
