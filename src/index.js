@@ -5113,6 +5113,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
       }
           /* ===== المرحلة ٥ / G1: كيان الاشتراك — مطلوب ومدفوع وباقي من مصدر الاشتراك بس ===== */
       if (p === "/api/sub" && req.method === "GET") {
+        if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
         if (!(canSee(sess, "money") || canSee(sess, "paid"))) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \u0641\u0644\u0648\u0633" }, 403);
         const usS = new URL(req.url);
         const midS = Number(usS.searchParams.get("member") || 0);
