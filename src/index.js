@@ -3945,12 +3945,12 @@ async function cashLoad(env) {
     return books;
   }
   try {
-    const re = await env.DB.prepare("SELECT c.id, c.book, c.entry_date, c.direction, c.amount, c.note, c.raw_id, c.who, c.payment_id, p.receipt FROM rel_cash c LEFT JOIN rel_payment p ON p.id = c.payment_id ORDER BY c.id").all();
+    const re = await env.DB.prepare("SELECT id, book, entry_date, direction, amount, note, raw_id, who FROM rel_cash ORDER BY id").all();
     const byBook = {};
     (re.results || []).forEach((x) => {
       const key = String(x.book || "");
       byBook[key] = byBook[key] || [];
-      byBook[key].push({ id: x.raw_id ? Number(x.raw_id) : Number(x.id), dir: x.direction === "out" ? "out" : "in", amount: Number(x.amount || 0), note: x.note || "", who: x.who || "", ts: d10(x.entry_date), receipt: x.receipt || "", paymentId: x.payment_id == null ? null : Number(x.payment_id) });
+      byBook[key].push({ id: x.raw_id ? Number(x.raw_id) : Number(x.id), dir: x.direction === "out" ? "out" : "in", amount: Number(x.amount || 0), note: x.note || "", who: x.who || "", ts: d10(x.entry_date) });
     });
     books.forEach((b) => { b.entries = byBook[String(b.id)] || []; delete b._nid; });
   } catch (e) { }
@@ -3982,9 +3982,9 @@ async function cashSave(env, arr) {
       keepE[kid + "|" + rid] = 1;
       if (curE.some((x) => String(x.raw_id || "") === rid && String(x.book || "") === kid)) continue;
       try {
-        await env.DB.prepare("INSERT INTO rel_cash (id, book, entry_date, direction, amount, note, raw_id, who, payment_id) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?,?,?, (SELECT id FROM rel_payment WHERE receipt = ? LIMIT 1))")
+        await env.DB.prepare("INSERT INTO rel_cash (id, book, entry_date, direction, amount, note, raw_id, who) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?,?,?)")
           .bind(kid, dOrNull(String(e.ts || "").slice(0, 10)) || (new Date()).toISOString().slice(0, 10), e.dir === "out" ? "out" : "in",
-            numOr0(e.amount), String(e.note || "").slice(0, 120), rid, String(e.who || "").slice(0, 60), String(e.receipt || "")).run();
+            numOr0(e.amount), String(e.note || "").slice(0, 120), rid, String(e.who || "").slice(0, 60)).run();
       } catch (err) { }
     }
   }
@@ -6040,10 +6040,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
               let doneV = false;
               (booksV || []).forEach(function (bk3) {
                 if (doneV) return;
-                const hitR = String(pV.receipt || "");
-                const sameRec = function (e) { return String(e.receipt || "") === hitR || String(e.note || "").indexOf(hitR) >= 0; };
-                const alreadyOut = (bk3.entries || []).some(function (e) { return e.dir === "out" && sameRec(e); });
-                const e3 = alreadyOut ? null : (bk3.entries || []).find(function (e) { return e.dir === "in" && sameRec(e); });
+                const e3 = (bk3.entries || []).find(function (e) { return String(e.receipt || "") === String(pV.receipt) && e.dir === "in"; });
                 if (!e3) return;
                 bk3.entries.push({ id: Date.now(), dir: "out", amount: Number(e3.amount || 0), note: "عكس دفعة " + pV.receipt, who: actor, ts: tsV, receipt: pV.receipt, memberId: pV.memberId, reversal: true });
                 reversed = Number(e3.amount || 0); doneV = true;
