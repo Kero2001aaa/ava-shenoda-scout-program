@@ -4778,7 +4778,7 @@ window.BIRTH = (function () {
   // إضافة الشاشة لقايمة «المزيد» لو مش موجودة
   try {
     if (typeof MORE !== 'undefined' && !MORE.some((m) => m.id === 'grid')) {
-      MORE.push({ id: 'grid', name: 'جريد التعديل', ic: '▦', desc: 'تعديل زي الشيت: خلية خلية، جماعي، واستيراد/تصدير' });
+      MORE.push({ id: 'grid', perm: 'edit', name: 'جريد التعديل', ic: '▦', desc: 'تعديل زي الشيت: خلية خلية، جماعي، واستيراد/تصدير' });
       if (typeof renderTabs === 'function') renderTabs();
     }
   } catch (e) {}
@@ -4884,7 +4884,7 @@ window.BIRTH = (function () {
 
   try {
     if (typeof MORE !== 'undefined' && !MORE.some((m) => m.id === 'fees')) {
-      MORE.push({ id: 'fees', name: 'فئات الأسعار', ic: '٪', desc: 'فئة بسعر لكل سنة، والأعضاء بيتوزعوا عليها' });
+      MORE.push({ id: 'fees', perm: 'money', name: 'فئات الأسعار', ic: '٪', desc: 'فئة بسعر لكل سنة، والأعضاء بيتوزعوا عليها' });
       if (typeof renderTabs === 'function') renderTabs();
     }
     if (typeof NAMES !== 'undefined') NAMES.fees = 'فئات الأسعار';
@@ -5098,7 +5098,7 @@ window.BIRTH = (function () {
 
   try {
     if (typeof MORE !== 'undefined' && !MORE.some((m) => m.id === 'map')) {
-      MORE.push({ id: 'map', name: 'خريطة العلاقات', ic: '⁂', desc: 'كل جدول وبيشير على إيه ومين بيشير عليه' });
+      MORE.push({ id: 'map', perm: 'struct', name: 'خريطة العلاقات', ic: '⁂', desc: 'كل جدول وبيشير على إيه ومين بيشير عليه' });
       if (typeof renderTabs === 'function') renderTabs();
     }
     if (typeof NAMES !== 'undefined') NAMES.map = 'خريطة العلاقات';
@@ -5682,18 +5682,8 @@ window.BIRTH = (function () {
     var st = document.createElement('style');
     st.textContent = '#mExp,#gexp,#fzCsv,#aCsv,#lCsv,#repCsv,#repPrint,#prGo,[data-print],[data-exp]{display:none!important}';
     document.head.appendChild(st);
-    var put = function () {
-      var host = document.getElementById('page');
-      if (!host || document.getElementById('expGateNote')) return;
-      var b = document.createElement('div');
-      b.id = 'expGateNote';
-      b.className = 'card';
-      b.innerHTML = '<div class="hint">التصدير والطباعة مقفولين لصلاحيتك — محتاج صلاحية «تصدير» من الأدمن.</div>';
-      host.insertBefore(b, host.firstChild);
-    };
-    put();
-    try { new MutationObserver(put).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
-    try { setInterval(put, 1200); } catch (e) {}
+    /* القاعدة: اللي مش من حقه التصدير مش بيشوفه أصلاً — مفيش بانر بيقول «مقفول».
+       الأزرار نفسها بتتشال بالـCSS فوق، ومفيش أي رسالة بديلة. */
     }
   })();
   window.canPerm = can;
