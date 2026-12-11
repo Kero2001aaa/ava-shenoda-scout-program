@@ -67,13 +67,13 @@ check("مفتاح العدّ بيزود العدد بعدد غير النشط", 
       f"off={c0} on={c1} inactive={inactive_n}")
 
 # ===== الفلوس =====
+# المطلوب بقى من الرسوم: نعرّف رسم ثابت ونربطه بالفرد غير النشط الأول، وبعدين نقيس المفتاحين
+sql("insert into lk_fee(id,name,kind,price,year_label,active,sort) values ('fee-sw','رسم فحص','fixed',700,'2026',true,9) on conflict (id) do nothing")
+sql("insert into rel_member_fee(id,member_id,fee_id,ts,who) select (select coalesce(max(id),0)+1 from rel_member_fee), %d, 'fee-sw', now(), 'test' where not exists (select 1 from rel_member_fee where member_id=%d and fee_id='fee-sw')" % (id_off, id_off))
 rule("inactive_money", "1")
 m1 = api("/api/summary")[1].get("totals", {})
 rule("inactive_money", "0")
 m0 = api("/api/summary")[1].get("totals", {})
-# المطلوب بقى من الرسوم: نعرّف رسم ثابت ونربطه بالفرد غير النشط، فيبقى الفرق المتوقع = سعره
-sql("insert into lk_fee(id,name,kind,price,year_label,active,sort) values ('fee-sw','رسم فحص','fixed',700,'2026',true,9) on conflict (id) do nothing")
-sql("insert into rel_member_fee(id,member_id,fee_id,ts,who) select (select coalesce(max(id),0)+1 from rel_member_fee), %d, 'fee-sw', now(), 'test' where not exists (select 1 from rel_member_fee where member_id=%d and fee_id='fee-sw')" % (id_off, id_off))
 inactive_req = 700.0
 check("مفتاح الفلوس بيزود المطلوب بمقدار مستحقات غير النشط", float(m1.get("req", 0)) == float(m0.get("req", 0)) + inactive_req,
       f"off={m0.get('req')} on={m1.get('req')} inactive_req={inactive_req}")
