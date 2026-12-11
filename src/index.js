@@ -2888,7 +2888,7 @@ async function docRoute(p, req, env, sess, u) {
     if (outE.updated) await docSave(env, doc);
     return json(outE);
   }
-  if (p === "/api/att") {
+  if (p === "/api/att" && !tablesMode(env)) {
     const doc = await docLoad(env);
     if (!Array.isArray(doc.att)) doc.att = [];
     if (!Array.isArray(doc.meetings)) doc.meetings = [];
@@ -3429,7 +3429,7 @@ async function docRoute(p, req, env, sess, u) {
     await docSave(env, doc2);
     return json(Object.assign({ ok: true }, outS()));
   }
-  if (p === "/api/att/chain") {
+  if (p === "/api/att/chain" && !tablesMode(env)) {
     const doc = await docLoad(env);
     const limit = Number(await ruleVal(env, "absence_limit", 4)) || 4;
     if (req.method === "POST") {
@@ -7334,14 +7334,60 @@ if (p === "/api/master-pass" && req.method === "POST") {
         if (req.method === "GET") return json({ att: await readAtt(), src: "d1" });
         const b = await req.json().catch(() => ({}));
         const who = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
+        if (b.op === "meeting.save") {
+          const ev = String(b.event || b.name || "\u0627\u062C\u062A\u0645\u0627\u0639").slice(0, 60);
+          const date = String(b.date || "").slice(0, 20);
+          const sec = String(scopeSectorOf(sess) || b.sector || "").slice(0, 40);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return bad("\u0645\u062D\u062A\u0627\u062C \u062A\u0627\u0631\u064A\u062E \u0627\u0644\u0627\u062C\u062A\u0645\u0627\u0639", 400);
+          if (!sec) return bad("\u0645\u062D\u062A\u0627\u062C \u0642\u0637\u0627\u0639 \u0627\u0644\u0627\u062C\u062A\u0645\u0627\u0639", 400);
+          if (scopeSectorOf(sess) && b.sector && String(b.sector) !== scopeSectorOf(sess)) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0642\u0637\u0627\u0639 \u062A\u0627\u0646\u064A", 403);
+          let mk = await env.DB.prepare("SELECT id FROM lk_meeting WHERE name = ? AND meeting_date = ? AND COALESCE(sector,'') = ?").bind(ev, date, sec).first();
+          if (!mk) {
+            const ins = await env.DB.prepare("INSERT INTO lk_meeting(id, name, meeting_date, created_at, created_by, sector) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM lk_meeting),?,?,?,?,?)").bind(ev, date, (/* @__PURE__ */ new Date()).toISOString(), who, sec).run();
+            mk = (await env.DB.prepare("SELECT id FROM lk_meeting WHERE name = ? AND meeting_date = ? ORDER BY id DESC LIMIT 1").bind(ev, date).first()) || { id: 0 };
+          }
+          const marks = Array.isArray(b.marks) ? b.marks.slice(0, 3e3) : [];
+          const stmts = [];
+          const mids = [];
+          const unresolved = [];
+          const badStatus = [];
+          for (const mr of marks) {
+            const key = String(mr && mr.key || "");
+            const secK = key.split("|")[0];
+            const noK = Number(key.split("|")[1] || 0);
+            const rawSt = String(mr && mr.status || "present").trim();
+            const st = (rawSt === "present" || rawSt === "\u062D\u0636\u0631" || rawSt === "P") ? "present" : (rawSt === "absent" || rawSt === "\u063A\u0627\u064A\u0628" || rawSt === "A") ? "absent" : (rawSt === "excused" || rawSt === "\u0628\u0625\u0630\u0646" || rawSt === "E") ? "excused" : "";
+            if (!st) { badStatus.push(key); continue; }
+            const mem = await env.DB.prepare("SELECT id, name, sector, roster_no FROM members WHERE sector = ? AND roster_no = ?").bind(secK, noK).first();
+            if (!mem) { unresolved.push(key); continue; }
+            mids.push(mem.id);
+            stmts.push(env.DB.prepare("INSERT INTO rel_attendance(id, member_id, meeting_date, status, meeting_id, recorded_by, name, sector, roster_no) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_attendance),?,?,?,?,?,?,?,?) ON CONFLICT(member_id, meeting_date) DO UPDATE SET status = excluded.status, meeting_id = excluded.meeting_id, recorded_by = excluded.recorded_by").bind(mem.id, date, st, mk.id, who, mem.name, mem.sector, mem.roster_no));
+          }
+          if (stmts.length) await env.DB.batch(stmts);
+          for (const mid of mids) await cardDrop(env, mid);
+          await logEdit(env, { who, what: "\u062A\u0633\u062C\u064A\u0644 \u0627\u062C\u062A\u0645\u0627\u0639", target: ev + " \xB7 " + date + " \xB7 " + sec, field: "\u0639\u062F\u062F", before: "", after: String(stmts.length) });
+          return json({ ok: true, meetingId: mk.id, saved: stmts.length, unresolved, bad_status: badStatus, sector: sec, date, src: "d1" });
+        }
+        if (b.op === "meeting.del") {
+          const idM = parseInt(b.id || "0", 10);
+          if (!idM) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0627\u062C\u062A\u0645\u0627\u0639", 400);
+          const mm = await env.DB.prepare("SELECT id, name, meeting_date, sector FROM lk_meeting WHERE id = ?").bind(idM).first();
+          if (!mm) return bad("\u0627\u0644\u0627\u062C\u062A\u0645\u0627\u0639 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          const scM = scopeSectorOf(sess);
+          if (scM && String(mm.sector || "") !== scM) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0642\u0637\u0627\u0639 \u062A\u0627\u0646\u064A", 403);
+          const delRows = await env.DB.prepare("DELETE FROM rel_attendance WHERE meeting_id = ?").bind(idM).run();
+          await env.DB.prepare("DELETE FROM lk_meeting WHERE id = ?").bind(idM).run();
+          await logEdit(env, { who, what: "\u062D\u0630\u0641 \u0627\u062C\u062A\u0645\u0627\u0639", target: String(mm.name || "") + " \xB7 " + String(mm.meeting_date || ""), field: "\u0635\u0641\u0648\u0641", before: String((delRows.meta && delRows.meta.changes) || 0), after: "\u0645\u062D\u0630\u0648\u0641" });
+          return json({ ok: true, meetingId: idM, deleted_rows: (delRows.meta && delRows.meta.changes) || 0, src: "d1" });
+        }
         if (b.op === "mark") {
           const keys = Array.isArray(b.keys) ? b.keys.slice(0, 3e3) : [];
           const ev = String(b.event || "\u0627\u062C\u062A\u0645\u0627\u0639").slice(0, 60);
           const date = String(b.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)).slice(0, 20);
-          let mk = await env.DB.prepare("SELECT id FROM lk_meeting WHERE name = ? AND meeting_date = ?").bind(ev, date).first();
+          let mk = await env.DB.prepare("SELECT id FROM lk_meeting WHERE name = ? AND meeting_date = ? AND COALESCE(sector,'') = ?").bind(ev, date, String(scopeSectorOf(sess) || b.sector || "")).first();
           if (!mk) {
-            const ins = await env.DB.prepare("INSERT INTO lk_meeting(name, meeting_date, created_at, created_by) VALUES(?,?,?,?)").bind(ev, date, (/* @__PURE__ */ new Date()).toISOString(), who).run();
-            mk = { id: ins.meta && ins.meta.last_row_id || 0 };
+            const ins = await env.DB.prepare("INSERT INTO lk_meeting(id, name, meeting_date, created_at, created_by, sector) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM lk_meeting),?,?,?,?,?)").bind(ev, date, (/* @__PURE__ */ new Date()).toISOString(), who, String(scopeSectorOf(sess) || b.sector || "")).run();
+            mk = (await env.DB.prepare("SELECT id FROM lk_meeting WHERE name = ? AND meeting_date = ? ORDER BY id DESC LIMIT 1").bind(ev, date).first()) || { id: 0 };
           }
           const stmts = [];
           const mids = [];
@@ -7355,7 +7401,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
               continue;
             }
             mids.push(mem.id);
-            stmts.push(env.DB.prepare("INSERT INTO rel_attendance(member_id, meeting_date, status, meeting_id, recorded_by) VALUES(?,?,?,?,?) ON CONFLICT(member_id, meeting_date) DO UPDATE SET status = excluded.status, meeting_id = excluded.meeting_id, recorded_by = excluded.recorded_by").bind(mem.id, date, "present", mk.id, who));
+            stmts.push(env.DB.prepare("INSERT INTO rel_attendance(id, member_id, meeting_date, status, meeting_id, recorded_by) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_attendance),?,?,?,?,?) ON CONFLICT(member_id, meeting_date) DO UPDATE SET status = excluded.status, meeting_id = excluded.meeting_id, recorded_by = excluded.recorded_by").bind(mem.id, date, "present", mk.id, who));
           }
           if (stmts.length) await env.DB.batch(stmts);
           for (const mid of mids) await cardDrop(env, mid);
@@ -7376,7 +7422,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         if (b.op === "meeting.add") {
           const ev = String(b.event || b.name || "\u0627\u062C\u062A\u0645\u0627\u0639").slice(0, 60);
           const date = String(b.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)).slice(0, 20);
-          const ins = await env.DB.prepare("INSERT INTO lk_meeting(name, meeting_date, created_at, created_by) VALUES(?,?,?,?)").bind(ev, date, (/* @__PURE__ */ new Date()).toISOString(), who).run();
+          const ins = await env.DB.prepare("INSERT INTO lk_meeting(id, name, meeting_date, created_at, created_by, sector) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM lk_meeting),?,?,?,?,?)").bind(ev, date, (/* @__PURE__ */ new Date()).toISOString(), who, String(scopeSectorOf(sess) || b.sector || "")).run();
           return json({ ok: true, meetingId: ins.meta && ins.meta.last_row_id || 0, src: "d1" });
         }
         if (b.op === "meetings") {
