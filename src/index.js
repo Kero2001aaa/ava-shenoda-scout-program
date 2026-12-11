@@ -2978,8 +2978,6 @@ async function docRoute(p, req, env, sess, u) {
     if (MEMBER_STATUS.indexOf(statusN) < 0) errsN.status = "الحالة لازم تكون: نشط أو مجمد أو محذوف";
     if (nidN && doc.members.some((x) => nidDigits(x.nid || "") === nidN)) errsN.nid = "الرقم القومي ده مسجل بالفعل لفرد تاني";
     if (sc && sectorN && sectorN !== sc) errsN.sector = "ممنوع — بتضيف بره قطاعك";
-    const reqN = Number(b.req == null || b.req === "" ? 0 : b.req);
-    if (!isFinite(reqN) || reqN < 0) errsN.req = "المطلوب لازم يكون صفر أو أكتر";
     if (Object.keys(errsN).length) {
       const fN = Object.keys(errsN)[0];
       return json({ error: errsN[fN], field: fN, errors: errsN }, 400);
@@ -2990,7 +2988,7 @@ async function docRoute(p, req, env, sess, u) {
     const idN = doc.members.reduce((a, x) => Math.max(a, Number(x.id || 0)), 0) + 1;
     const mN = { id: idN, k: sectorN + "|" + rosterN, sector: sectorN, roster_no: String(rosterN), sheet_row: "",
       name: nameN, stage: stageN, ps: "", phone1: String(b.phone1 || ""), sib: String(b.has_sib || ""), sib_name: String(b.sib_name || ""),
-      sib_sector: String(b.sib_sector || ""), p1: "0", p2: "0", p3: "0", sheet_paid: "0", lf: "", req: reqN,
+      sib_sector: String(b.sib_sector || ""), p1: "0", p2: "0", p3: "0", sheet_paid: "0", lf: "", req: Number(b.req || 0),
       birth: birthN, health: String(b.health || ""), notes: notesN, nid: nidN, status: statusN, created_at: nowN, created_by: whoN };
     doc.members.push(mN);
     doc.updated_at = nowN;
