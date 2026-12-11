@@ -7334,6 +7334,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
         if (req.method === "GET") return json({ att: await readAtt(), src: "d1" });
         const b = await req.json().catch(() => ({}));
         const who = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
+        if (b.op === "meeting.save" || b.op === "meeting.del" || b.op === "mark" || b.op === "del") {
+          if (!(sess.kind === "master" || lv(sess, "edit") === "edit")) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062D\u0636\u0648\u0631 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0639\u062F\u064A\u0644", 403);
+        }
         if (b.op === "meeting.save") {
           const ev = String(b.event || b.name || "\u0627\u062C\u062A\u0645\u0627\u0639").slice(0, 60);
           const date = String(b.date || "").slice(0, 20);
