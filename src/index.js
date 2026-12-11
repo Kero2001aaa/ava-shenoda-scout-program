@@ -5106,7 +5106,43 @@ if (p === "/api/master-pass" && req.method === "POST") {
         await logEdit(env, { who: accRU.name || accRU.user, what: "دخول بكلمة سر مؤقتة", target: accRU.user, field: "كلمة السر", before: "", after: "اتغيرت", note: "كلمة السر المؤقتة اتستخدمت مرة واحدة واتشالت" });
         return json({ ok: true, done: true, next: "/" });
       }
-          if (p === "/api/fees") {
+          /* ===== المرحلة ٥ / G1: كيان الاشتراك — مطلوب ومدفوع وباقي من مصدر الاشتراك بس ===== */
+      if (p === "/api/sub" && req.method === "GET") {
+        if (!(canSee(sess, "money") || canSee(sess, "paid"))) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \u0641\u0644\u0648\u0633" }, 403);
+        const usS = new URL(req.url);
+        const midS = Number(usS.searchParams.get("member") || 0);
+        if (!midS) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0641\u0631\u062F", 400);
+        const mS = await env.DB.prepare("SELECT id, name, sector, fee_cat_id, p1, p2, p3, req, paid, left_amt, status FROM members WHERE id = ?").bind(midS).first();
+        if (!mS) return bad("\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+        const scS = scopeSectorOf(sess);
+        if (scS && String(mS.sector || "") !== scS) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062F \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643" }, 403);
+        let yearS = String(usS.searchParams.get("year") || "").trim();
+        let yRow = null;
+        if (!yearS) {
+          const y1 = await env.DB.prepare("SELECT year_label FROM lk_fee_price ORDER BY year_label DESC LIMIT 1").first();
+          if (y1) yearS = String(y1.year_label);
+        }
+        if (yearS) yRow = await env.DB.prepare("SELECT id, label FROM lk_year WHERE label = ? LIMIT 1").bind(yearS).first();
+        if (!yearS) {
+          yRow = await env.DB.prepare("SELECT id, label FROM lk_year WHERE starts <= now() AND ends >= now() ORDER BY starts DESC LIMIT 1").first();
+          if (yRow) yearS = String(yRow.label);
+        }
+        const catS = mS.fee_cat_id != null ? await env.DB.prepare("SELECT id, name, active FROM lk_fee_cat WHERE id = ?").bind(mS.fee_cat_id).first() : null;
+        const prS = catS && yearS ? await env.DB.prepare("SELECT price FROM lk_fee_price WHERE cat_id = ? AND year_label = ?").bind(catS.id, yearS).first() : null;
+        const priceS = prS && prS.price != null ? Number(prS.price) : null;
+        const paidRow = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM rel_payment WHERE member_id = ? AND COALESCE(voided,'0') <> '1' AND camp_id IS NULL").bind(midS).first();
+        const paidS = paidRow ? Number(paidRow.s || 0) : 0;
+        const storedS = Number(mS.req || 0);
+        const reqS = priceS != null ? priceS : storedS;
+        const srcS = priceS != null ? "fee_price" : (storedS > 0 ? "member_req" : "none");
+        return json({ ok: true, src: "tables", member: { id: mS.id, name: mS.name, sector: mS.sector, status: mS.status }, year: yearS, year_id: yRow ? yRow.id : null,
+          cat: catS ? { id: catS.id, name: catS.name, active: !!catS.active } : null, price: priceS,
+          required: reqS, required_source: srcS, stored_required: storedS, diff: priceS != null ? priceS - storedS : 0,
+          paid: paidS, paid_rows: paidRow ? Number(paidRow.n || 0) : 0, remaining: reqS - paidS,
+          installments: [Number(mS.p1 || 0), Number(mS.p2 || 0), Number(mS.p3 || 0)],
+          rule: "\u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0645\u0646 \u0633\u0639\u0631 \u0627\u0644\u0641\u0626\u0629 \u0644\u0648 \u0645\u0648\u062C\u0648\u062F\u060C \u0648\u0625\u0644\u0627 \u0645\u0646 \u0642\u064A\u0645\u0629 \u0627\u0644\u0634\u064A\u062A \u0632\u064A \u0645\u0627 \u0647\u064A\u0629 \u2014 \u0645\u0641\u064A\u0634 \u0643\u062A\u0627\u0628\u0629 \u0641\u0648\u0642 \u0623\u064A \u0642\u064A\u0645\u0629" });
+      }
+      if (p === "/api/fees") {
       if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
       const feeRes = await feesRoute(p, req, env, sess, u);
       if (feeRes) return feeRes;
