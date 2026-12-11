@@ -3239,6 +3239,14 @@ async function docRoute(p, req, env, sess, u) {
       att: myAtt.length ? { total: myAtt.length, present: myAtt.filter((a) => a.status === "present").length } : null,
       audit: myLog, at: doc.updated_at, cached: false, src: "kv-doc"
     };
+    /* D-004: المنصب حقل مضاف جوه رد الكارت (وضع kv) — مفيش أي حقل قديم بيتغير */
+    try {
+      const stR = await kvRawGet(env, "structure");
+      const stO = stR ? JSON.parse(stR) : {};
+      const mkP = (out.member && out.member.k) ? String(out.member.k) : "";
+      const mpP = (stO.positions || []).filter(function (x) { return String(x.member_key || "") === mkP; })[0];
+      out.position = mpP ? { id: mpP.id, label: mpP.label || "", title: mpP.title || "", dept: mpP.dept || "" } : null;
+    } catch (e) { out.position = null; }
     if (!paid) { delete out.money; out.pays = []; out.paySum = 0; }
     return json(out);
   }
@@ -5771,6 +5779,17 @@ if (p === "/api/master-pass" && req.method === "POST") {
           delete out.paySum;
           delete out.money;
         }
+        /* D-004: المنصب حقل مضاف جوه رد الكارت نفسه — قراءة واحدة على rel_position،
+           عشان الكارت يرسمه من أول رسمة بدل حقن بعد الرسم (كان بيتمسح مع إعادة الرسم).
+           مفيش أي حقل قديم بيتغير أو بيتشال. */
+        try {
+          const rpP = await env.DB.prepare(
+            "SELECT p.id, p.label, p.member_id, t.name AS title_name, d.name AS dept_name " +
+            "FROM rel_position p LEFT JOIN lk_title t ON t.id = p.title_id LEFT JOIN lk_dept d ON d.id = p.dept_id " +
+            "WHERE p.member_id = ? LIMIT 1"
+          ).bind(cid).first();
+          out.position = rpP ? { id: rpP.id, label: rpP.label || "", title: rpP.title_name || "", dept: rpP.dept_name || "" } : null;
+        } catch (e) { out.position = null; }
         out.cached = !!card && !!card.at;
         return json(out);
       }

@@ -5322,6 +5322,7 @@ window.BIRTH = (function () {
         '</div>';
       root.innerHTML =
         '<div class="card"><div class="cardhead nm-head"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
+        posRow +
         infoBlock +
         (m.num ? '<div class="kv"><span>\u0631\u0642\u0645 \u0627\u0644\u0639\u0636\u0648\u064a\u0629</span><b dir="ltr">' + esc(m.num) + '</b></div>' : '') +
         (moneySee() ? reqBlock : '<div class="card"><div class="cardhead"><b>المبلغ المطلوب</b></div><div class="hint">الأرقام المالية مش متاحة لصلاحيتك.</div></div>') +
@@ -5338,19 +5339,9 @@ window.BIRTH = (function () {
         '<div class="card"><div class="cardhead"><b>الحضور</b></div>' + (d.att ? '<div class="kv"><span>حضر</span><b>' + n(d.att.present) + ' من ' + n(d.att.total) + '</b></div>' : '<div class="hint">مفيش سجل حضور</div>') + '</div>' +
         '<div class="card"><div class="cardhead"><b>آخر التعديلات</b></div>' + auditRows + '</div>';
 
-      const cardKey = key || (m && m.k) || '';   /* الكارت لما بيتفتح بالـid لازم يجيب المنصب كمان */
-      if (cardKey) {
-        fetch('/api/positions', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (pd) {
-          const mine = ((pd && pd.positions) || []).filter(function (x) { return String(x.member_key) === String(cardKey); })[0];
-          const host = root.querySelector('.card');
-          if (!host) return;
-          const div = document.createElement('div');
-          div.className = 'kv';
-          div.innerHTML = '<span>المنصب</span><b>' + esc(mine ? mine.label : 'مفيش منصب') + '</b>';
-          const head = host.querySelector('.cardhead');
-          if (head && head.nextSibling) host.insertBefore(div, head.nextSibling); else host.appendChild(div);
-        }).catch(function () {});
-      }
+      /* المنصب بييجي جوه رد /api/card (D-004) — بيترسم مع باقي البيانات من أول مرة، مفيش حقن بعد الرسم */
+      const posD = d.position || null;
+      const posRow = '<div class="kv"><span>المنصب</span><b>' + esc(posD ? (posD.label || posD.title || 'بدون اسم') : 'مفيش منصب') + '</b></div>';
       const bSec = document.getElementById('cSec');
       if (bSec) bSec.onclick = function () {
         const sec = String(m.sector || '');
