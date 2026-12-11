@@ -4367,11 +4367,24 @@ var index_default = {
           if (rawT) {
             try {
               const oT = JSON.parse(rawT) || {};
-              if (oT.k && String(await resetCodeKey(pass)) === String(oT.k) && await env.SCOUT_KV.get(oT.k)) { tempIn = true; codeKeyIn = String(oT.k); }
+              /* الكود المؤقت بيتقبل مرة واحدة بس للدخول (قرار Kero — D-002، الخيار الأول).
+                 مفتاح الكود بيفضل موجود لحد ما صاحب الحساب يحط كلمة سر جديدة، عشان الجلسة المؤقتة تقدر تكمل. */
+              if (!oT.used && oT.k && String(await resetCodeKey(pass)) === String(oT.k) && await env.SCOUT_KV.get(oT.k)) { tempIn = true; codeKeyIn = String(oT.k); }
             } catch (e) {}
           }
         }
         if (h !== acc.hash && !tempIn) { await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "wrong", ip: ipL, dev: uaL }); return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);; }
+        /* بعد أول دخول ناجح بالكود المؤقت: بنعلّمه «اتستخدم» فمينفعش تاني للدخول،
+           ومفتاح الكود بيفضل لحد ما كلمة السر الجديدة تتحط (وبعدها بيتحذف في /reset/use). */
+        if (tempIn) {
+          try {
+            const rawMark = await env.SCOUT_KV.get("auth:reset:acc:" + acc.id);
+            const oMark = rawMark ? (JSON.parse(rawMark) || {}) : {};
+            oMark.k = String(codeKeyIn);
+            oMark.used = (new Date()).toISOString();
+            await env.SCOUT_KV.put("auth:reset:acc:" + acc.id, JSON.stringify(oMark));
+          } catch (e) {}
+        }
         const tok = randHex(24);
         const sessions = await kvJson(env, "sessions", {});
         sessions[tok] = { uid: acc.id, ts: (/* @__PURE__ */ new Date()).toISOString(), temp: tempIn ? 1 : 0, codeKey: tempIn ? codeKeyIn : "" };

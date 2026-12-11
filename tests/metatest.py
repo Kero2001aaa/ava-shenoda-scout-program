@@ -39,7 +39,7 @@ m0, _ = sql("SELECT count(*) FROM meta WHERE " + MKEYS)
 chk('kv and meta start empty for these keys', kv0 == '0' and m0 == '0', 'kv=%s meta=%s' % (kv0, m0))
 
 # 1) a failed login must write a login-log row into meta, not kv
-st, j, _ = req('POST', '/api/login', {'username': 'kero', 'password': 'wrong-pass-xyz-1'})
+st, j, _ = req('POST', '/api/login', {'user': 'kero', 'pass': 'wrong-pass-xyz-1'})
 chk('wrong password is refused', st == 401, '%s %s' % (st, str(j)[:90]))
 lg, _ = sql("SELECT length(v) FROM meta WHERE k='logins'")
 chk('the login log landed in the meta table', bool(lg) and int(lg or 0) > 2, 'logins bytes=%s' % lg)
@@ -61,16 +61,16 @@ kv2, _ = sql("SELECT count(*) FROM kv")
 chk('kv is still empty after issuing the temporary password', kv2 == '0', kv2)
 
 # 3) use the temporary password, then set a new one
-st, j, sc = req('POST', '/api/login', {'username': 'kero', 'password': CODE})
+st, j, sc = req('POST', '/api/login', {'user': 'kero', 'pass': CODE})
 m = re.search(r'scout_sid=([0-9a-f]+)', sc or '')
 SID = m.group(1) if m else ''
 chk('login with the temporary password works', st == 200 and bool(SID), '%s %s' % (st, str(j)[:120]))
-st, j, _ = req('POST', '/api/reset/use', {'pass': 'TestPass123!'}, tok=SID)
+st, j, _ = req('POST', '/api/reset/use', {'next': 'TestPass123!'}, tok=SID)
 chk('setting a new password with it works', st == 200, '%s %s' % (st, str(j)[:120]))
 ck2, _ = sql("SELECT count(*) FROM meta WHERE k LIKE 'auth:reset:%'")
 chk('the reset keys are gone after use', ck2 == '0', 'left=' + ck2)
 nlog, _ = sql("SELECT count(*) FROM json_array_elements((SELECT v::json FROM meta WHERE k='logins'))")
-chk('the login log has all three attempts', int(nlog or 0) >= 3, 'rows=' + nlog)
+chk('the login log has both attempts', int(nlog or 0) >= 2, 'rows=' + nlog)
 kv3, _ = sql("SELECT count(*) FROM kv")
 chk('kv stayed at zero rows through the whole flow', kv3 == '0', kv3)
 

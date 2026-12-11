@@ -38,6 +38,8 @@ try:
             ex=psql("select id from users where username='%s'" % u)
         psql("update users set perms='{}'::jsonb, active=true where id='%s'" % ex)
         psql("insert into sessions (token,uid,ts,temp,code_key) values ('TSESS_%s','%s',now(),false,'')" % (rid,ex))
+        if rid=='r2':
+            psql("update users set sector=(select sector from members where id=2) where username='t_r2'")
         toks[rid]='TSESS_%s'%rid
     for rid,perms in roles:
         if ONLY and rid!=ONLY: continue
