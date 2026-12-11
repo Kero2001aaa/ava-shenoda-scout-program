@@ -1,0 +1,70 @@
+"""ثوابت دفتر الخزنة (المرحلة ٥) — كل ثابت بيتأكد من الكود مش من تنضيف بيانات.
+
+١) إلغاء دفعة بيعمل قيد عكسي في نفس المعاملة، فمفيش دفعة ملغية تفضل مقيدة.
+٢) أي قيد بيتسجل بإيصال بيتربط بدفعته وقت الكتابة، فمفيش قيد يتيم يتولد من المسار ده.
+٣) الخزنة مبتجمعش داخل وخارج في رقم واحد، وكل دفتر بيتطابق مع مدفوعاته.
+"""
+import json, os, subprocess, urllib.request, urllib.error
+
+BASE = os.environ.get("BASE", "http://127.0.0.1:3999")
+TOK = open("/tmp/tok_test.txt").read().strip()
+URI = open("/tmp/test_uri.txt").read().strip()
+MEMBER = int(os.environ.get("MEMBER", "35"))
+AMOUNT = 50
+P = F = 0
+
+def api(path, method="GET", body=None):
+    req = urllib.request.Request(BASE + path, method=method,
+        headers={"x-scout-session": TOK, "content-type": "application/json"},
+        data=json.dumps(body).encode() if body else None)
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return r.status, json.loads(r.read().decode() or "{}")
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read().decode() or "{}")
+
+def sql(q):
+    return subprocess.run(["psql", URI, "-tAc", q], capture_output=True, text=True).stdout.strip()
+
+def check(name, cond, detail=""):
+    global P, F
+    if cond: P += 1
+    else: F += 1
+    print(("PASS " if cond else "FAIL ") + name + (("  [" + str(detail) + "]") if detail else ""))
+
+money_hash = lambda: sql("select md5(string_agg(id||':'||coalesce(paid::text,'')||':'||coalesce(p1::text,'')||':'||coalesce(p2::text,'')||':'||coalesce(p3::text,''),',' order by id)) from members")
+
+h0 = money_hash()
+st, d = api("/api/pay", "POST", {"id": MEMBER, "amount": AMOUNT, "way": "Cash"})
+check("١-أ تسجيل دفعة نجح", st == 200 and d.get("receipt"), st)
+rcpt = d.get("receipt", "")
+pid = sql("select id from rel_payment where receipt = '" + rcpt.replace("'", "") + "'")
+check("١-ب صف الدفعة اتكتب", bool(pid), pid)
+
+row = sql("select coalesce(direction,'-')||'|'||amount||'|'||coalesce(book,'-') from rel_cash where payment_id = " + (pid or "0"))
+check("٢ القيد اتولد مربوط بدفعته تلقائياً (داخل بنفس المبلغ وفي دفتر الاشتراك)", row.startswith("in|") and row.split("|")[1].startswith(str(AMOUNT)) and row.split("|")[2] == "sub", row)
+check("٢-ب مفيش قيد جديد بلا ربط", sql("select count(*) from rel_cash where payment_id is null and note like '%" + rcpt.replace("'", "") + "%'") == "0")
+
+st, rec = api("/api/books/recon")
+sub = [b for b in rec.get("books", []) if b["book"] == "sub"][0]
+check("٣-أ الخزنة بتفرّق داخل وخارج", sub.get("in_sum") is not None and sub.get("out_sum") is not None and sub["book_sum"] == sub["in_sum"] - sub["out_sum"], str(sub.get("in_sum")) + "/" + str(sub.get("out_sum")))
+check("٣-ب كل دفتر بيتطابق مع مدفوعاته (الفرق = القيود اليتيمة بس)", sub["diff_linked_vs_book"] == sub["unlinked_sum"], str(sub["diff_linked_vs_book"]) + " vs " + str(sub["unlinked_sum"]))
+
+st, d2 = api("/api/pay2", "POST", {"void": rcpt, "actor": "فحص الثوابت"})
+check("١-ج إلغاء الدفعة نجح", st == 200, st)
+check("١-د الدفعة اتعلّمت ملغية", sql("select coalesce(voided,'0') from rel_payment where id = " + (pid or "0")) == "1")
+rev = sql("select coalesce(direction,'-')||'|'||amount from rel_cash where payment_id = " + (pid or "0") + " and direction = 'out'")
+check("١-هـ اتولد قيد عكسي في نفس المعاملة", rev.startswith("out|") and rev.split("|")[1].startswith(str(AMOUNT)), rev)
+net = sql("select coalesce(sum(case when direction='out' then -amount else amount end),0) from rel_cash where payment_id = " + (pid or "0"))
+check("١-و صافي قيود الدفعة الملغية = صفر (مش فضلت مقيدة)", float(net or 0) == 0, net)
+check("١-ز أرقام فلوس الفرد رجعت زي ما كانت", money_hash() == h0)
+
+st, rec2 = api("/api/books/recon")
+sub2 = [b for b in rec2.get("books", []) if b["book"] == "sub"][0]
+check("٣-ج بعد الإلغاء الدفتر لسه متطابق مع مدفوعاته", sub2["diff_linked_vs_book"] == sub2["unlinked_sum"], str(sub2["diff_linked_vs_book"]) + " vs " + str(sub2["unlinked_sum"]))
+st, cash = api("/api/cash")
+ents = [e for b in (cash.get("books") or []) for e in (b.get("entries") or [])]
+check("٣-د الخزنة مبتعرضش رقم مدموج: كل قيد ليه اتجاه", bool(ents) and all(e.get("dir") in ("in", "out") for e in ents), len(ents))
+
+print("SUMMARY pass=%d fail=%d" % (P, F))
+raise SystemExit(0 if F == 0 else 1)
