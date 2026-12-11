@@ -406,7 +406,7 @@
         set('mLeft', N(t.left_amt) + ' جنيه');
         set('mReq', N(t.req) + ' جنيه');
       }
-      set('mCampNote', 'المطلوب بيتحسب من تسجيلات المعسكرات × سعر المعسكر · <b>مش مسجل في معسكر: ' + N(t.no_reg) + ' من ' + N(t.n) + '</b>' + (d.moneyHidden ? '' : ' · مرجع نسخة الشيت: ' + N(t.req_sheet) + ' جنيه'));
+      set('mCampNote', 'المطلوب بيتحسب من تسجيلات المعسكرات × سعر المعسكر · <b>مش مسجل في معسكر: ' + N(t.no_reg) + ' من ' + N(t.n) + '</b>' + (d.exempt_members ? ' · <b>مستثنى من الرسوم: ' + N(d.exempt_members) + '</b>' : '') + (d.moneyHidden ? '' : ' · مرجع نسخة الشيت: ' + N(t.req_sheet) + ' جنيه'));
       const host = document.getElementById('mSecHost');
       if (host && !d.moneyHidden && Array.isArray(d.sectors)) {
         host.innerHTML = C('لكل قطاع — المعسكر', d.sectors.map(function (s) {

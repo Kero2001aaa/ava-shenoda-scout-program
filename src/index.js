@@ -538,7 +538,8 @@ var CAMP_REG = /* @__PURE__ */ __name((m) => `(SELECT COUNT(*) FROM rel_camp_reg
 var FEE_REQ = /* @__PURE__ */ __name((m) => `COALESCE((SELECT CASE WHEN f.kind = 'fixed' THEN COALESCE(f.price, 0) ELSE COALESCE(o.price, 0) END
   FROM rel_member_fee rf JOIN lk_fee f ON f.id = rf.fee_id LEFT JOIN lk_fee_option o ON o.id = rf.option_id
   WHERE rf.member_id = ${m}.id AND COALESCE(f.active, true)
-    AND (f.year_label IS NULL OR f.year_label = (SELECT MAX(year_label) FROM lk_fee WHERE year_label IS NOT NULL))), NULL)`, "FEE_REQ");
+    AND (f.year_label IS NULL OR f.year_label = (SELECT MAX(year_label) FROM lk_fee WHERE year_label IS NOT NULL))
+    AND COALESCE(rf.exempt, false) = false), NULL)`, "FEE_REQ");
 var REQ_DEFINED = /* @__PURE__ */ __name((m) => `(${FEE_REQ(m)} IS NOT NULL)`, "REQ_DEFINED");
 var REQ_EXPR = /* @__PURE__ */ __name((m) => `(COALESCE(${FEE_REQ(m)}, 0) + ${CAMP_REQ(m)})`, "REQ_EXPR");
 var MONEY_LEFT = /* @__PURE__ */ __name((m) => `MAX(${REQ_EXPR(m)} - ${MONEY_EXPR(m)}, 0)`, "MONEY_LEFT");
@@ -549,8 +550,9 @@ var FEE_MAP = { by: null, fees: 0 };
 async function primeFees(env) {
   const out = { by: {}, fees: 0 };
   try {
-    const q = await env.DB.prepare(`SELECT rf.member_id AS id, CASE WHEN f.kind = 'fixed' THEN COALESCE(f.price, 0) ELSE COALESCE(o.price, 0) END AS fee FROM rel_member_fee rf JOIN lk_fee f ON f.id = rf.fee_id LEFT JOIN lk_fee_option o ON o.id = rf.option_id WHERE COALESCE(f.active, true) AND (f.year_label IS NULL OR f.year_label = (SELECT MAX(year_label) FROM lk_fee WHERE year_label IS NOT NULL))`).all();
-    (q.results || []).forEach((r) => { out.by[Number(r.id)] = Number(r.fee || 0); });
+    const q = await env.DB.prepare(`SELECT rf.member_id AS id, COALESCE(rf.exempt, false) AS exempt, CASE WHEN f.kind = 'fixed' THEN COALESCE(f.price, 0) ELSE COALESCE(o.price, 0) END AS fee FROM rel_member_fee rf JOIN lk_fee f ON f.id = rf.fee_id LEFT JOIN lk_fee_option o ON o.id = rf.option_id WHERE COALESCE(f.active, true) AND (f.year_label IS NULL OR f.year_label = (SELECT MAX(year_label) FROM lk_fee WHERE year_label IS NOT NULL))`).all();
+    out.exempt = {};
+    (q.results || []).forEach((r) => { if (r.exempt === true || String(r.exempt) === "t" || String(r.exempt) === "true") { out.exempt[Number(r.id)] = true; } else { out.by[Number(r.id)] = Number(r.fee || 0); } });
     const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM lk_fee WHERE COALESCE(active, true)").first();
     out.fees = Number((n && n.n) || 0);
   } catch (e) {
@@ -567,6 +569,7 @@ function feeReqOf(m) {
 }
 function feeDefined(m) { return feeReqOf(m) != null; }
 function feesDefinedCount() { return Number((FEE_MAP && FEE_MAP.fees) || 0); }
+function feeExempt(m) { return !!((FEE_MAP && FEE_MAP.exempt) || {})[Number(m && m.id)]; }
 var nextReceipt = /* @__PURE__ */ __name(async (env) => {
   const c = await kvRawGet(env, "seq");
   const seq = (parseInt(c || "0", 10) || 0) + 1;
@@ -2644,10 +2647,11 @@ function docSectorAgg(list, doc) {
   const by = {};
   list.forEach((m) => {
     const k = m.sector || "";
-    by[k] = by[k] || { sector: k, n: 0, paid: 0, req: 0, left_amt: 0, paid_n: 0, undefined: 0 };
+    by[k] = by[k] || { sector: k, n: 0, paid: 0, req: 0, left_amt: 0, paid_n: 0, undefined: 0, exempt: 0 };
     const o = by[k];
     o.n++; o.paid += docPaid(m, doc); o.req += docReq(m); o.left_amt += docLeft(m, doc);
-    if (!feeDefined(m)) o.undefined++;
+    if (feeExempt(m)) o.exempt++;
+    else if (!feeDefined(m)) o.undefined++;
     if (docPaid(m, doc) > 0) o.paid_n++;
   });
   return Object.keys(by).map((k) => by[k]);
@@ -2851,14 +2855,16 @@ async function docRoute(p, req, env, sess, u) {
     const doc = await dataDoc(env);
     const moneyList = scoped(doc.members).filter(stKeep("money"));
     const secs = docSectorAgg(moneyList, doc);
-    const tot = { n: 0, paid: 0, req: 0, left_amt: 0, paid_n: 0, undefined: 0 };
-    secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; tot.paid_n += x.paid_n; tot.undefined += x.undefined; });
+    const tot = { n: 0, paid: 0, req: 0, left_amt: 0, paid_n: 0, undefined: 0, exempt: 0 };
+    secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; tot.paid_n += x.paid_n; tot.undefined += x.undefined; tot.exempt += x.exempt; });
     tot.n = scoped(doc.members).filter(stKeep("counts")).length;  // العدّ بيتبع مفتاح العدّ، والفلوس بتتبع مفتاح الفلوس
-    const undefAll = moneyList.filter((m) => !feeDefined(m)).length;
+    const undefAll = moneyList.filter((m) => !feeExempt(m) && !feeDefined(m)).length;
+    const exemptAll = moneyList.filter((m) => feeExempt(m)).length;
+    const linkedN = moneyList.length - undefAll - exemptAll;
     const feesN = feesDefinedCount();
-    const emptyState = feesN === 0 ? "\u0639\u0631\u0651\u0641 \u0627\u0644\u0631\u0633\u0648\u0645 \u0627\u0644\u0623\u0648\u0644 (\u0633\u0639\u0631 \u062b\u0627\u0628\u062a \u0623\u0648 \u0641\u0626\u0627\u062a) \u0648\u0627\u0631\u0628\u0637\u0647\u0627 \u0628\u0627\u0644\u0623\u0641\u0631\u0627\u062f \u2014 \u0645\u0646 \u063a\u064a\u0631 \u0643\u062f\u0647 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u063a\u064a\u0631 \u0645\u062d\u062f\u062f" : null;
+    const emptyState = feesN === 0 ? "\u0639\u0631\u0651\u0641 \u0627\u0644\u0631\u0633\u0648\u0645 \u0627\u0644\u0623\u0648\u0644 (\u0633\u0639\u0631 \u062b\u0627\u0628\u062a \u0623\u0648 \u0641\u0626\u0627\u062a) \u0648\u0627\u0631\u0628\u0637\u0647\u0627 \u0628\u0627\u0644\u0623\u0641\u0631\u0627\u062f \u2014 \u0645\u0646 \u063a\u064a\u0631 \u0643\u062f\u0647 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u063a\u064a\u0631 \u0645\u062d\u062f\u062f" : (linkedN === 0 ? "\u0627\u0644\u0631\u0633\u0648\u0645 \u0645\u0639\u0631\u0651\u0641\u0629 \u0628\u0633 \u0645\u0634 \u0645\u0631\u0628\u0648\u0637\u0629 \u0628\u0623\u0641\u0631\u0627\u062f \u2014 \u0627\u0631\u0628\u0637 \u0643\u0644 \u0641\u0631\u062f \u0628\u0631\u0633\u0645\u0647 \u0639\u0634\u0627\u0646 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u064a\u062a\u062d\u0633\u0628" : null);
     if (!paid) return json({ sectors: secs.map((x) => ({ sector: x.sector, n: x.n })), totals: { n: tot.n }, edits: 0, moneyHidden: true, src: "kv-doc" });
-    return json({ sectors: secs, totals: tot, edits: 0, undefined_members: undefAll, fees_defined: feesN, empty_state: emptyState, src: "kv-doc", at: doc.updated_at });
+    return json({ sectors: secs, totals: tot, edits: 0, undefined_members: undefAll, exempt_members: exemptAll, fees_defined: feesN, empty_state: emptyState, src: "kv-doc", at: doc.updated_at });
   }
   if (p === "/api/members") {
     const doc = await dataDoc(env);
@@ -3321,12 +3327,12 @@ async function docRoute(p, req, env, sess, u) {
     const reqD = docReqRows(m, doc);
     const member = maskMember(sess, Object.assign({}, m, { num: m.roster_no, paid: pd, left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid, status: memberStatusOf(m), nid: m.nid || "",
       req_rows: reqD.rows, req_year: reqD.year, req_total: reqD.total, req_left: reqD.left_total, req_sub_left: reqD.sub_left,
-      req_act_left: reqD.act_left, req_has_act: reqD.has_act, req_defined: feeDefined(m) }));
+      req_act_left: reqD.act_left, req_has_act: reqD.has_act, req_defined: feeDefined(m), exempt: feeExempt(m) }));
     const famCard = famList(m, doc);
     const out = {
       member,
       family: famCard,
-      money: { paid: pd, req: docReq(m), req_defined: feeDefined(m), left: docLeft(m, doc), sheet_paid: Number(m.sheet_paid || 0), pay_sum: paySum, mode: "kv-doc", diff: pd - Number(m.sheet_paid || 0) },
+      money: { paid: pd, req: docReq(m), req_defined: feeDefined(m), exempt: feeExempt(m), left: docLeft(m, doc), sheet_paid: Number(m.sheet_paid || 0), pay_sum: paySum, mode: "kv-doc", diff: pd - Number(m.sheet_paid || 0) },
       pays, paySum, camp: null,
       att: myAtt.length ? { total: myAtt.length, present: myAtt.filter((a) => a.status === "present").length } : null,
       audit: myLog, at: doc.updated_at, cached: false, src: "kv-doc"
@@ -3659,8 +3665,10 @@ async function docRoute(p, req, env, sess, u) {
     const subReq = secs.reduce((a, x) => a, 0);
     const splitRow = (await env.DB.prepare("SELECT COALESCE(SUM(" + FEE_REQ("m") + "),0) AS sub_req, COALESCE(SUM(" + CAMP_REQ("m") + "),0) AS camp_req FROM members m WHERE " + stWhere + (sc ? " AND m.sector = ?" : "")).bind(...scArg).first()) || {};
     const split = { subscription_req: Number(splitRow.sub_req || 0), camp_req: Number(splitRow.camp_req || 0), total: Number(splitRow.sub_req || 0) + Number(splitRow.camp_req || 0), undefined_members: tot.undefined, note: "\u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0645\u0646 \u0627\u0644\u0631\u0633\u0648\u0645 \u0627\u0644\u0645\u0639\u0631\u0651\u0641\u0629 \u0628\u0633" };
-    const noFees = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM lk_fee").first() || {}).n || 0);
-    return json({ sectors: secs, totals: sc ? (secs[0] || tot) : tot, split, undefined_members: tot.undefined, fees_defined: noFees, empty_state: noFees === 0 ? "\u0639\u0631\u0651\u0641 \u0627\u0644\u0631\u0633\u0648\u0645 \u0627\u0644\u0623\u0648\u0644 (\u0633\u0639\u0631 \u062b\u0627\u0628\u062a \u0623\u0648 \u0641\u0626\u0627\u062a) \u0648\u0627\u0631\u0628\u0637\u0647\u0627 \u0628\u0627\u0644\u0623\u0641\u0631\u0627\u062f \u2014 \u0645\u0646 \u063A\u064A\u0631 \u0643\u062F\u0647 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u063A\u064A\u0631 \u0645\u062D\u062F\u062F" : null, recon: null, rule, src: "tables" });
+    const noFees = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM lk_fee WHERE COALESCE(active, true)").first() || {}).n || 0);
+    const linkedAll = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_member_fee").first() || {}).n || 0);
+    const exemptAll = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_member_fee WHERE COALESCE(exempt, false)").first() || {}).n || 0);
+    return json({ sectors: secs, totals: sc ? (secs[0] || tot) : tot, split, undefined_members: tot.undefined, exempt_members: exemptAll, fees_defined: noFees, empty_state: noFees === 0 ? "\u0639\u0631\u0651\u0641 \u0627\u0644\u0631\u0633\u0648\u0645 \u0627\u0644\u0623\u0648\u0644 (\u0633\u0639\u0631 \u062b\u0627\u0628\u062a \u0623\u0648 \u0641\u0626\u0627\u062a) \u0648\u0627\u0631\u0628\u0637\u0647\u0627 \u0628\u0627\u0644\u0623\u0641\u0631\u0627\u062f \u2014 \u0645\u0646 \u063A\u064A\u0631 \u0643\u062F\u0647 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u063A\u064A\u0631 \u0645\u062D\u062F\u062F" : (linkedAll === 0 ? "\u0627\u0644\u0631\u0633\u0648\u0645 \u0645\u0639\u0631\u0651\u0641\u0629 \u0628\u0633 \u0645\u0634 \u0645\u0631\u0628\u0648\u0637\u0629 \u0628\u0623\u0641\u0631\u0627\u062f \u2014 \u0627\u0631\u0628\u0637 \u0643\u0644 \u0641\u0631\u062f \u0628\u0631\u0633\u0645\u0647 \u0639\u0634\u0627\u0646 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u064a\u062a\u062d\u0633\u0628" : null), recon: null, rule, src: "tables" });
   }
   if (p === "/api/pays" && req.method === "GET") {
     const doc = await docLoad(env);
@@ -5279,6 +5287,130 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return json({ ok: true, books, unlinked: un.map(function (x) { return { id: x.id, book: x.book, amount: Number(x.amount), note: String(x.note || "") }; }),
           payments: { live: payVoid ? Number(payVoid.live || 0) : 0, voided: payVoid ? Number(payVoid.voided || 0) : 0 },
           note: "\u0627\u0644\u0645\u0637\u0627\u0628\u0642\u0629 \u0644\u0643\u0644 \u062F\u0641\u062A\u0631 \u0644\u0648\u062D\u062F\u0647\u061B \u0627\u0644\u0645\u062F\u0641\u0648\u0639\u0627\u062A \u0627\u0644\u0645\u0644\u063A\u064A\u0629 \u0645\u0628\u062A\u062A\u0634\u0627\u0644\u0634 \u0645\u0646 \u0627\u0644\u062F\u0641\u062A\u0631 \u062D\u0627\u0644\u064A\u0627\u064B" });
+      }
+      if (p === "/api/fees2") {
+        if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
+        const listFees = async () => {
+          const rows = (await env.DB.prepare("SELECT id, name, kind, year_label, price, active, sort FROM lk_fee ORDER BY COALESCE(sort, 999), id").all()).results || [];
+          const links = (await env.DB.prepare("SELECT fee_id, COUNT(*) AS n, COUNT(*) FILTER (WHERE COALESCE(exempt, false)) AS ex FROM rel_member_fee GROUP BY fee_id").all()).results || [];
+          const opts = (await env.DB.prepare("SELECT fee_id, COUNT(*) AS n FROM lk_fee_option GROUP BY fee_id").all()).results || [];
+          const lm = {}, om = {};
+          const ex = {};
+          links.forEach((r) => { lm[r.fee_id] = Number(r.n || 0); ex[r.fee_id] = Number(r.ex || 0); });
+          opts.forEach((r) => { om[r.fee_id] = Number(r.n || 0); });
+          return rows.map((f) => ({ id: f.id, name: f.name, kind: f.kind, year_label: f.year_label || "", price: f.price == null ? null : Number(f.price), active: !!f.active, sort: f.sort == null ? null : Number(f.sort), members: lm[f.id] || 0, exempt: ex[f.id] || 0, options: om[f.id] || 0 }));
+        };
+        if (req.method === "GET") return json({ fees: await listFees(), src: "d1" });
+        if (!(canWrite(sess, "money") || canWrite(sess, "edit"))) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u0631\u0633\u0648\u0645 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629", code: 403 }, 403);
+        const b = await req.json().catch(() => ({}));
+        const op = String(b.op || "save");
+        if (op === "link") {
+          const fid = String(b.fee_id || "").trim();
+          if (!fid) return bad("\u0645\u062D\u062A\u0627\u062C \u0631\u0642\u0645 \u0627\u0644\u0631\u0633\u0645");
+          const feeRow = await env.DB.prepare("SELECT id FROM lk_fee WHERE id = ?").bind(fid).first();
+          if (!feeRow) return bad("\u0627\u0644\u0631\u0633\u0645 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          const secL = String(b.sector || "").trim();
+          const idsL = Array.isArray(b.member_ids) ? b.member_ids.map((x) => Number(x)).filter((x) => x > 0) : [];
+          let membersL = [];
+          if (idsL.length) membersL = (await env.DB.prepare("SELECT id FROM members WHERE id = ANY(?)").bind(idsL).all()).results || [];
+          else if (secL) membersL = (await env.DB.prepare("SELECT id FROM members WHERE sector = ?").bind(secL).all()).results || [];
+          else membersL = (await env.DB.prepare("SELECT id FROM members").all()).results || [];
+          const have = new Set(((await env.DB.prepare("SELECT member_id FROM rel_member_fee WHERE fee_id = ?").bind(fid).all()).results || []).map((r) => Number(r.member_id)));
+          let seqL = Number((await env.DB.prepare("SELECT COALESCE(MAX(id),0) AS m FROM rel_member_fee").first() || {}).m || 0);
+          let addedL = 0;
+          for (const mm of membersL) {
+            if (have.has(Number(mm.id))) continue;
+            seqL += 1;
+            await env.DB.prepare("INSERT INTO rel_member_fee (id, member_id, fee_id, ts, who) VALUES (?,?,?,now(),?)").bind(seqL, Number(mm.id), fid, sess.user || "app").run();
+            addedL += 1;
+          }
+          await logEdit(env, { who: sess.user || "app", what: "\u0631\u0628\u0637 \u0623\u0641\u0631\u0627\u062f \u0628\u0631\u0633\u0645", target: fid, field: "\u0639\u062F\u062F", before: "", after: String(addedL) });
+          return json({ ok: true, fee_id: fid, in_scope: membersL.length, added: addedL, fees: await listFees() });
+        }
+        if (op === "preview" || op === "exempt_bulk" || op === "undo_exempt") {
+          const fid = String(b.fee_id || "").trim();
+          if (!fid) return bad("\u0645\u062D\u062A\u0627\u062C \u0631\u0642\u0645 \u0627\u0644\u0631\u0633\u0645");
+          if (op === "undo_exempt") {
+            const bid = String(b.batch_id || "").trim();
+            if (!bid) return bad("\u0645\u062D\u062A\u0627\u062C \u0631\u0642\u0645 \u0627\u0644\u062F\u0641\u0639\u0629");
+            const before = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_member_fee WHERE fee_id = ? AND exempt_batch = ? AND COALESCE(exempt,false)").bind(fid, bid).first() || {}).n || 0);
+            if (b.apply !== true) return json({ ok: true, preview: true, batch_id: bid, would_change: before });
+            await env.DB.prepare("UPDATE rel_member_fee SET exempt = false, exempt_reason = NULL, exempt_by = NULL, exempt_at = NULL, exempt_batch = NULL WHERE fee_id = ? AND exempt_batch = ?").bind(fid, bid).run();
+            await logEdit(env, { who: sess.user || "app", what: "\u0625\u0644\u063A\u0627\u0621 \u0627\u0633\u062A\u062B\u0646\u0627\u0621 \u062C\u0645\u0627\u0639\u064A", target: fid, field: "\u0627\u0644\u062F\u0641\u0639\u0629", before: bid, after: String(before) });
+            return json({ ok: true, batch_id: bid, changed: before, fees: await listFees() });
+          }
+          const f2 = b.filter && typeof b.filter === "object" ? b.filter : {};
+          const w = ["rf.fee_id = ?"];
+          const args = [fid];
+          if (String(f2.sector || "").trim()) { w.push("m.sector = ?"); args.push(String(f2.sector).trim()); }
+          if (String(f2.stage || "").trim()) { w.push("m.stage = ?"); args.push(String(f2.stage).trim()); }
+          if (String(f2.status || "").trim()) { w.push("COALESCE(m.status,'') = ?"); args.push(String(f2.status).trim()); }
+          const on2 = b.exempt !== false;
+          const base = "FROM rel_member_fee rf JOIN members m ON m.id = rf.member_id WHERE " + w.join(" AND ");
+          const tot2 = Number((await env.DB.prepare("SELECT COUNT(*) AS n " + base).bind(...args).first() || {}).n || 0);
+          const chg = Number((await env.DB.prepare("SELECT COUNT(*) AS n " + base + " AND COALESCE(rf.exempt,false) = ?").bind(...args, !on2).first() || {}).n || 0);
+          const why = [];
+          if (String(f2.sector || "").trim()) why.push("\u0642\u0637\u0627\u0639 " + String(f2.sector).trim());
+          if (String(f2.stage || "").trim()) why.push("\u0645\u0631\u062D\u0644\u0629 " + String(f2.stage).trim());
+          if (String(f2.status || "").trim()) why.push("\u062D\u0627\u0644\u0629 " + String(f2.status).trim());
+          const label = why.length ? why.join(" \u00B7 ") : "\u0643\u0644 \u0627\u0644\u0623\u0641\u0631\u0627\u062F";
+          if (op === "preview") return json({ ok: true, preview: true, matched: tot2, would_change: chg, filter_label: label, exempt: on2 });
+          if (b.apply !== true) return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0623\u0643\u064A\u062F \u062a\u0646\u0641\u064A\u0630 \u0635\u0631\u064A\u062D", need_apply: true, matched: tot2, would_change: chg, code: 409 }, 409);
+          const reason = String(b.reason || "").trim().slice(0, 200);
+          if (on2 && !reason) return json({ error: "\u0627\u0644\u0627\u0633\u062A\u062B\u0646\u0627\u0621 \u0645\u062D\u062A\u0627\u062C \u0633\u0628\u0628 \u0645\u0643\u062A\u0648\u0628", field: "reason", code: 400 }, 400);
+          const batch = "bx" + Date.now().toString(36);
+          const now2 = new Date().toISOString();
+          const mw = [];
+          const margs = [];
+          if (String(f2.sector || "").trim()) { mw.push("m.sector = ?"); margs.push(String(f2.sector).trim()); }
+          if (String(f2.stage || "").trim()) { mw.push("m.stage = ?"); margs.push(String(f2.stage).trim()); }
+          if (String(f2.status || "").trim()) { mw.push("COALESCE(m.status,'') = ?"); margs.push(String(f2.status).trim()); }
+          const sub = mw.length ? " AND member_id IN (SELECT m.id FROM members m WHERE " + mw.join(" AND ") + ")" : "";
+          await env.DB.prepare("UPDATE rel_member_fee SET exempt = ?, exempt_reason = ?, exempt_by = ?, exempt_at = ?, exempt_batch = ? WHERE fee_id = ?" + sub).bind(on2, on2 ? reason : null, on2 ? (sess.user || "app") : null, on2 ? now2 : null, on2 ? batch : null, fid, ...margs).run();
+          await logEdit(env, { who: sess.user || "app", what: on2 ? "\u0627\u0633\u062A\u062B\u0646\u0627\u0621 \u062C\u0645\u0627\u0639\u064A" : "\u0625\u0644\u063A\u0627\u0621 \u0627\u0633\u062A\u062B\u0646\u0627\u0621 \u062C\u0645\u0627\u0639\u064A", target: fid, field: label, before: "", after: String(chg) });
+          return json({ ok: true, batch_id: on2 ? batch : null, matched: tot2, changed: chg, filter_label: label, fees: await listFees() });
+        }
+        if (op === "exempt") {
+          const fid = String(b.fee_id || "").trim();
+          const on = b.exempt === true;
+          const reason = String(b.reason || "").trim().slice(0, 200);
+          const idsE = Array.isArray(b.member_ids) ? b.member_ids.map((x) => Number(x)).filter((x) => x > 0) : (b.member_id ? [Number(b.member_id)] : []);
+          if (!fid || !idsE.length) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0631\u0633\u0645 \u0648\u0627\u0644\u0641\u0631\u062F");
+          if (on && !reason) return json({ error: "\u0627\u0644\u0627\u0633\u062A\u062B\u0646\u0627\u0621 \u0645\u062D\u062A\u0627\u062C \u0633\u0628\u0628 \u0645\u0643\u062A\u0648\u0628", field: "reason", code: 400 }, 400);
+          const nowE = new Date().toISOString();
+          for (const idE of idsE) {
+            await env.DB.prepare("UPDATE rel_member_fee SET exempt = ?, exempt_reason = ?, exempt_by = ?, exempt_at = ? WHERE fee_id = ? AND member_id = ?").bind(on, on ? reason : null, on ? (sess.user || "app") : null, on ? nowE : null, fid, idE).run();
+          }
+          const changedE = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_member_fee WHERE fee_id = ? AND COALESCE(exempt, false) = ?").bind(fid, on).first() || {}).n || 0);
+          await logEdit(env, { who: sess.user || "app", what: on ? "\u0627\u0633\u062A\u062B\u0646\u0627\u0621 \u0645\u0646 \u0631\u0633\u0645" : "\u0625\u0644\u063A\u0627\u0621 \u0627\u0633\u062A\u062B\u0646\u0627\u0621", target: fid, field: "\u0639\u062F\u062F", before: "", after: String(idsE.length) });
+          return json({ ok: true, fee_id: fid, exempt: on, applied: idsE.length, exempt_total: changedE, fees: await listFees() });
+        }
+        if (op === "del") {
+          const fid = String(b.id || "").trim();
+          if (!fid) return bad("\u0645\u062D\u062A\u0627\u062C \u0631\u0642\u0645 \u0627\u0644\u0631\u0633\u0645");
+          await env.DB.prepare("UPDATE lk_fee SET active = false WHERE id = ?").bind(fid).run();
+          return json({ ok: true, fees: await listFees() });
+        }
+        const name = String(b.name || "").trim();
+        const kind = String(b.kind || "fixed").trim() === "cats" ? "cats" : "fixed";
+        const year = String(b.year_label || "").trim();
+        const priceRaw = b.price;
+        const price = priceRaw === "" || priceRaw == null ? null : Number(priceRaw);
+        if (!name) return json({ error: "\u0627\u0633\u0645 \u0627\u0644\u0631\u0633\u0645 \u0645\u0637\u0644\u0648\u0628", field: "name", code: 400 }, 400);
+        if (kind === "fixed" && (price == null || !(price >= 0))) return json({ error: "\u0633\u0639\u0631 \u0627\u0644\u0631\u0633\u0645 \u0644\u0627\u0632\u0645 \u0631\u0642\u0645 \u0645\u0646 \u0635\u0641\u0631 \u0648\u0637\u0627\u0644\u0639", field: "price", code: 400 }, 400);
+        const active = b.active === false ? false : true;
+        const fid = String(b.id || "").trim();
+        if (fid) {
+          const cur = await env.DB.prepare("SELECT id FROM lk_fee WHERE id = ?").bind(fid).first();
+          if (!cur) return bad("\u0627\u0644\u0631\u0633\u0645 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+          await env.DB.prepare("UPDATE lk_fee SET name = ?, kind = ?, year_label = ?, price = ?, active = ? WHERE id = ?").bind(name, kind, year || null, price, active, fid).run();
+          await logEdit(env, { who: sess.user || "app", what: "\u062A\u0639\u062F\u064A\u0644 \u0631\u0633\u0645", target: name, field: "\u0627\u0644\u0633\u0639\u0631", before: "", after: String(price) });
+          return json({ ok: true, id: fid, fees: await listFees() });
+        }
+        const nid = "fee-" + Date.now().toString(36);
+        await env.DB.prepare("INSERT INTO lk_fee (id, name, kind, year_label, price, active, sort, data) VALUES (?,?,?,?,?,?,?, '{}'::jsonb)").bind(nid, name, kind, year || null, price, active, Date.now() % 100000).run();
+        await logEdit(env, { who: sess.user || "app", what: "\u0625\u0636\u0627\u0641\u0629 \u0631\u0633\u0645", target: name, field: "\u0627\u0644\u0633\u0639\u0631", before: "", after: String(price) });
+        return json({ ok: true, id: nid, fees: await listFees() });
       }
       if (p === "/api/fees") {
       if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);

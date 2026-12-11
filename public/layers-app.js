@@ -463,7 +463,7 @@
       '<select class="in" id="eStage" aria-label="' + esc(lk.stageLabel || 'المرحلة الدراسية (المنتهية)') + '" title="' + esc(lk.stageLabel || 'المرحلة الدراسية (المنتهية)') + '" style="max-width:150px">' +
       stages.map(function (s) { return '<option value="' + esc(s) + '"' + (String(m.stage || '').trim() === s ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') +
       '</select>' +
-      (money ? '<span class="hint">المطلوب ' + (m.req_defined === false ? 'غير محدد' : nm(m.req)) + ' · المدفوع ' + nm(m.paid) + ' · الباقي ' + nm(m.left) + '</span>' : '') +
+      (money ? '<span class="hint">المطلوب ' + (m.exempt ? 'مستثنى' : (m.req_defined === false ? 'غير محدد' : nm(m.req))) + ' · المدفوع ' + nm(m.paid) + ' · الباقي ' + nm(m.left) + '</span>' : '') +
       '<button class="btn" id="eSave">حفظ</button>' +
       '<button class="chip" id="eCancel">إلغاء</button>' +
       '</div>' +
@@ -590,7 +590,7 @@
         wrap.innerHTML = card('تفصيل المدفوع', 'المدفوع من الدفعات · قيمة الشيت جنبه',
           '<div class="row between"><span>المدفوع (من الدفعات)</span><b>' + nm(mo.paid) + ' جنيه</b></div>' +
           '<div class="row between"><span>قيمة الشيت</span><b>' + nm(mo.sheet_paid) + ' جنيه</b></div>' +
-          '<div class="row between"><span>المطلوب</span><b>' + (mo.req_defined === false ? 'غير محدد' : nm(mo.req) + ' جنيه') + '</b></div>' +
+          '<div class="row between"><span>المطلوب</span><b>' + (mo.exempt ? 'مستثنى' : (mo.req_defined === false ? 'غير محدد' : nm(mo.req) + ' جنيه')) + '</b></div>' +
           '<div class="row between"><span>الباقي</span><b>' + nm(mo.left) + ' جنيه</b></div>' +
           (mo.diff ? '<div class="hint">فرق بين الدفعات والشيت: ' + nm(mo.diff) + ' جنيه — الطريقة الحالية: ' + esc(mo.mode) + '</div>' : '')) +
           recHtml + famHtml;
@@ -1106,10 +1106,11 @@
     if (t) {
       const sm = CACHE.summary || {};
       const und = Number(t.undefined || 0);
-      const noFees = Number(sm.fees_defined || 0) === 0;
+      const emptyMsg = sm.empty_state || '';
+      const noFees = Number(sm.fees_defined || 0) === 0 || !!emptyMsg;
       const reqVal = noFees ? 'غير محدد' : F(t.req);
-      const note = noFees
-        ? '<div class="hint" style="margin:6px 2px 0">المطلوب لسه غير محدد — عرّف الرسوم الأول (سعر ثابت أو فئات) واربطها بالأفراد</div>'
+      const note = emptyMsg
+        ? '<div class="hint" style="margin:6px 2px 0">' + String(emptyMsg).replace(/[&<>]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]; }) + '</div>'
         : (und > 0 ? '<div class="hint" style="margin:6px 2px 0">غير محدد: ' + F(und) + ' فرد من ' + F(t.n) + ' · المطلوب فوق محسوب من الرسوم المعرّفة بس</div>' : '');
       return head + '<div class="grid2">' +
         stat('مدفوع (ج.م)', F(t.paid), 't-green') + stat('الباقي (ج.م)', F(t.left_amt), 't-amber') +
