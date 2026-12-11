@@ -3157,8 +3157,14 @@ async function docRoute(p, req, env, sess, u) {
       (books3 || []).forEach((b) => (b.entries || []).forEach((e) => { if (!e.receipt) legacyCash++; }));
     } catch (e) {
     }
-    const badN = alarms.filter((x) => x.count > 0).length;
-    return json({ ok: badN === 0, count: badN, alarms, unavailable, cash_src: cashSrc, legacy_cash_no_receipt: legacyCash, rules: { custody_days: days },
+    /* تنبيه الرئيسية = اللي المستخدم يقدر يعمل منه حاجة. عيوب البيانات بتترجع في data_quality
+       لشاشة فحص البيانات (أدمن) — مش بتتحسب ضمن تنبيهات الرئيسية ولا عدّادها. */
+    const ACTIONABLE = { overpaid: 1, pay_no_req: 1, custody_old: 1 };
+    alarms.forEach((a) => { a.actionable = !!ACTIONABLE[a.code]; });
+    const dqAlarms = alarms.filter((a) => !a.actionable);
+    const actAlarms = alarms.filter((a) => a.actionable);
+    const badN = actAlarms.filter((x) => x.count > 0).length;
+    return json({ ok: badN === 0, count: badN, alarms: actAlarms, data_quality: dqAlarms, unavailable, cash_src: cashSrc, legacy_cash_no_receipt: legacyCash, rules: { custody_days: days },
       checked_at: (new Date()).toISOString(), src: "kv-doc", note: unavailable.length
         ? "في " + unavailable.length + " فحوص مش ممكنة دلوقتي ومكتوب سببها في unavailable."
         : "كل الفحوص اتحسبت: الأربعة الأساسية وثلاثة فحوص الخزنة." });
