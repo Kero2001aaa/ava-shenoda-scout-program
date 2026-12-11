@@ -5147,7 +5147,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const catS = mS.fee_cat_id != null ? await env.DB.prepare("SELECT id, name, active FROM lk_fee_cat WHERE id = ?").bind(mS.fee_cat_id).first() : null;
         const prS = catS && yearS ? await env.DB.prepare("SELECT price FROM lk_fee_price WHERE cat_id = ? AND year_label = ?").bind(catS.id, yearS).first() : null;
         const priceS = prS && prS.price != null ? Number(prS.price) : null;
-        const paidRow = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM rel_payment WHERE member_id = ? AND COALESCE(voided,'0') <> '1' AND camp_id IS NULL").bind(midS).first();
+        const paidRow = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM rel_payment WHERE member_id = ? AND COALESCE(voided,'0') <> '1' AND camp_id IS NULL AND COALESCE(camp_key,'') = ''").bind(midS).first();
         const paidS = paidRow ? Number(paidRow.s || 0) : 0;
         const campRow = await env.DB.prepare("SELECT COALESCE(SUM(c.price),0) AS req, COALESCE(SUM(r.amount),0) AS paid, COUNT(*) AS n FROM rel_camp_reg r JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = ?").bind(midS).first();
         const campReqS = campRow ? Number(campRow.req || 0) : 0;
@@ -6209,6 +6209,8 @@ if (p === "/api/master-pass" && req.method === "POST") {
               const actA = (rawA ? JSON.parse(rawA) : []).find(function (x) { return x.id === String(b.campId); });
               if (!actA || (actA.regs || []).indexOf(mP.k) < 0) return bad("الفرد مش مسجل في المعسكر ده", 400);
               const nowC = new Date();
+              let campRowC = null;
+              try { campRowC = await env.DB.prepare("SELECT id FROM rel_camp ORDER BY id LIMIT 1").first(); } catch (e) { campRowC = null; }
               const receiptC = "R" + String(++docP.seq);
               docLog(docP, { at: nowC.toISOString(), actor: actor, kind: "payment", memberId: mP.id, member: mP.name, field: "معسكر", before: 0, after: amount, receipt: receiptC, way: way, note: "دفعة معسكر " + actA.name });
               docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowC.toISOString(), receipt: receiptC, voided: false, campId: actA.id });
@@ -6216,7 +6218,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
               /* الثابت: دفعة المعسكر لازم تتعلّم إنها معسكر، وإلا بتتحسب اشتراك. الربط بالمعسكر بيتم هنا صراحةً. */
               try {
                 await env.DB.batch([
-                  env.DB.prepare("UPDATE rel_payment SET camp_id = (SELECT id FROM rel_camp ORDER BY (kid = 'camp2027') DESC, id LIMIT 1) WHERE receipt = ?").bind(receiptC)
+                  env.DB.prepare("UPDATE rel_payment SET camp_id = (SELECT id FROM rel_camp ORDER BY id LIMIT 1) WHERE id = (SELECT id FROM rel_payment WHERE member_id = ? ORDER BY id DESC LIMIT 1)").bind(mP.id)
                 ]);
               } catch (eCampTag) {
                 return json({ error: "الدفعة اتلغت — ماقدرتش أعلّمها كدفعة معسكر: " + String(eCampTag && eCampTag.message || eCampTag) }, 500);
