@@ -5330,7 +5330,7 @@ window.BIRTH = (function () {
         (Number(m.req) === 0 && Number(d.paySum) > 0 ? '<div class="hint">فئة الرسم مش محددة للفرد ده، فالمطلوب والمدفوع في الكشف بيطلعوا صفر — الدفعات نفسها مسجّلة تحت.</div>' : '') +
         '<div class="chips" style="margin-top:10px">' +
         (m.sector ? '<button class="chip" id="cSec">قطاع ' + esc(m.sector) + ' ←</button>' : '') +
-        '<button class="chip" id="cFull">كل تفاصيل العضو</button>' +
+        '<button class="chip" id="cEdit">تعديل البيانات</button>' +
         '<button class="chip" id="cBack">رجوع</button>' +
         '</div></div>' +
         '<div class="card"><div class="cardhead"><b>آخر الدفعات</b></div>' + payRows + '</div>' +
@@ -5371,8 +5371,54 @@ window.BIRTH = (function () {
           }, 600);
         }, 400);
       };
-      const bFull = document.getElementById('cFull');
-      if (bFull) bFull.onclick = function () { if (typeof LEGACY === 'function') LEGACY(key || m.id); };
+      const bEdit = document.getElementById('cEdit');
+      if (bEdit) bEdit.onclick = function () {
+        const mayEd = (function () { try { const pm = (window.mePerms ? window.mePerms().perms : {}) || {}; return String(pm.edit || 'none') === 'edit'; } catch (e) { return false; } })();
+        if (!mayEd) { if (window.toast) window.toast('التعديل محتاج صلاحية «تعديل» من الأدمن.', 'bad'); return; }
+        const wrapE = document.createElement('div');
+        wrapE.className = 'sheet-wrap';
+        wrapE.id = 'editWrap';
+        const fields = [
+          ['name', 'الاسم', m.name || ''],
+          ['phone1', 'تليفون ١', m.phone1 || ''],
+          ['phone2', 'تليفون ٢', m.phone2 || ''],
+          ['birth', 'تاريخ الميلاد', m.birth || ''],
+          ['nid', 'الرقم القومي', m.nid || ''],
+          ['sib_name', 'الأخ/الأخت', m.sib_name || ''],
+          ['health', 'الحالة الصحية', m.health || ''],
+          ['notes', 'ملاحظات', m.notes || '']
+        ];
+        const boxE = document.createElement('div');
+        boxE.className = 'card sheet';
+        boxE.innerHTML = '<div class="row between" style="margin-bottom:8px"><b style="font-size:13px">تعديل بيانات الفرد</b>' +
+          '<button class="chip" id="eCancel2">إلغاء</button></div>' +
+          fields.map(function (f) {
+            return '<label class="hint" style="display:block;margin:6px 0 2px">' + f[1] + '</label>' +
+              '<input class="in" id="ef_' + f[0] + '" value="' + esc(f[2]) + '" style="margin-bottom:2px">';
+          }).join('') +
+          '<button class="btn" id="eSave2" style="width:100%;margin-top:10px">حفظ التعديل</button>' +
+          '<div class="hint" id="eMsg2" style="margin-top:6px"></div>';
+        wrapE.appendChild(boxE);
+        document.body.appendChild(wrapE);
+        boxE.querySelector('#eCancel2').onclick = function () { wrapE.remove(); };
+        boxE.querySelector('#eSave2').onclick = async function () {
+          const msg = boxE.querySelector('#eMsg2');
+          const patch = {};
+          fields.forEach(function (f) {
+            const v = boxE.querySelector('#ef_' + f[0]).value.trim();
+            if (v !== String(f[2] || '').trim()) patch[f[0]] = v;
+          });
+          if (!Object.keys(patch).length) { msg.textContent = 'مفيش تغيير'; return; }
+          const btn = boxE.querySelector('#eSave2');
+          btn.disabled = true;
+          try {
+            const r = await fetch('/api/member/edit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: [Number(m.id)], patch: patch }) });
+            const dd = await r.json().catch(function () { return {}; });
+            if (r.ok) { wrapE.remove(); if (window.toast) window.toast('اتحفظ', 'ok'); S.card(root); }
+            else { msg.textContent = dd.error || 'مقدرتش أحفظ'; btn.disabled = false; }
+          } catch (e) { msg.textContent = 'مشكلة في الاتصال'; btn.disabled = false; }
+        };
+      };
       const bBack = document.getElementById('cBack');
       if (bBack) bBack.onclick = function () { try { history.back(); } catch (e) {} };
       root.querySelectorAll('[data-cvoid]').forEach(function (b) {
