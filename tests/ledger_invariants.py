@@ -66,5 +66,19 @@ st, cash = api("/api/cash")
 ents = [e for b in (cash.get("books") or []) for e in (b.get("entries") or [])]
 check("٣-د الخزنة مبتعرضش رقم مدموج: كل قيد ليه اتجاه", bool(ents) and all(e.get("dir") in ("in", "out") for e in ents), len(ents))
 
+# ===== مسار المعسكر: قيد يدوي في دفتر المعسكر مايلمسش الاشتراك =====
+sub_before = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "sub"][0]
+member_paid_before = sql("select coalesce(paid::text,'0') from members where id = " + str(MEMBER))
+camp_before = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "camp2027"][0]["book_sum"]
+st, c1 = api("/api/cash", "POST", {"op": "entry", "id": "camp2027", "amount": 25, "direction": "in", "note": "قيد فحص الثوابت — معسكر"})
+check("٤-أ قيد يدوي في دفتر المعسكر اتسجل", st == 200, st)
+rec3 = api("/api/books/recon")[1]
+camp = [b for b in rec3.get("books", []) if b["book"] == "camp2027"][0]
+sub_after = [b for b in rec3.get("books", []) if b["book"] == "sub"][0]
+check("٤-ب دفتر المعسكر زاد بمقدار القيد بالظبط", abs(camp["book_sum"] - (camp_before + 25)) < 0.01, str(camp_before) + " → " + str(camp["book_sum"]))
+check("٤-ج دفتر الاشتراك ما اتغيرش بالقيد ده", sub_after["book_sum"] == sub_before["book_sum"], str(sub_before["book_sum"]) + " → " + str(sub_after["book_sum"]))
+check("٤-د فلوس اشتراك الفرد ما اتغيرتش", sql("select coalesce(paid::text,'0') from members where id = " + str(MEMBER)) == member_paid_before)
+check("٤-هـ دفتر المعسكر بيتطابق مع قيوده (القيد اليدوي بلا دفعة)", camp["diff_linked_vs_book"] == camp["unlinked_sum"], str(camp["diff_linked_vs_book"]) + " vs " + str(camp["unlinked_sum"]))
+
 print("SUMMARY pass=%d fail=%d" % (P, F))
 raise SystemExit(0 if F == 0 else 1)
