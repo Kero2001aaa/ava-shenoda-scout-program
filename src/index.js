@@ -486,6 +486,21 @@ async function rulesTableLoad(env) {
     return await rulesLoad(env);
   }
 }
+// ===== حالة الفرد: القواعد في الإعدادات مش في الكود =====
+// ثلاثة مفاتيح يتحكم فيهم الأدمن: العدّ · الفلوس والمستحقات · تنبيهات الغياب. الافتراضي: غير النشط مستبعد.
+var SI = { counts: false, money: false, absence: false };
+async function loadStatusFlags(env) {
+  try {
+    const r = await env.DB.prepare("SELECT key, value FROM rules WHERE key IN ('inactive_counts','inactive_money','inactive_absence')").all();
+    const m = {};
+    (r.results || []).forEach((x) => { m[x.key] = String(x.value == null ? "" : x.value).trim(); });
+    SI.counts = m.inactive_counts === "1";
+    SI.money = m.inactive_money === "1";
+    SI.absence = m.inactive_absence === "1";
+  } catch (e) {}
+}
+var stKeep = /* @__PURE__ */ __name((kind) => (m) => memberStatusOf(m) === "\u0646\u0634\u0637" || SI[kind] === true, "stKeep");
+
 var ruleVal = /* @__PURE__ */ __name(async (env, key, dflt2) => {
   try {
     const rt = await env.DB.prepare("SELECT value, enabled FROM rules WHERE key = ?").bind(key).first();
@@ -1318,10 +1333,11 @@ var feesSave = /* @__PURE__ */ __name(async (env, f) => {
   await env.SCOUT_KV.put(FEES_KEY, JSON.stringify(f));
 }, "feesSave");
 var feesRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
+  await loadStatusFlags(env);
   const f = await feesLoad(env);
   const doc = await docLoad(env);
   // المحذوف/المؤرشف مش بيتحسب في فئات الأسعار — بيظهر في الأرشيف بس.
-  const members = (Array.isArray(doc.members) ? doc.members : []).filter((m) => memberStatusOf(m) !== "محذوف");
+  const members = (Array.isArray(doc.members) ? doc.members : []).filter(stKeep("money"));
   const catById = (id) => f.cats.find((c) => Number(c.id) === Number(id)) || null;
   const priceOf = (catId, year) => {
     const r = f.prices.find((x) => Number(x.cat_id) === Number(catId) && String(x.year) === String(year));
@@ -1624,7 +1640,8 @@ var stageKnown = /* @__PURE__ */ __name((stg) => {
   return Object.keys(STAGE_BY_SECTOR).some((k) => (STAGE_BY_SECTOR[k] || []).indexOf(s) >= 0);
 }, "stageKnown");
 // خطوة ٤: حالة الفرد. الصفوف القديمة اللي جاية من الشيت ملهاش حالة، وبتتعامل نشطة لحد ما تتغير.
-var MEMBER_STATUS = ["نشط", "مجمد", "محذوف"];
+var MEMBER_STATUS = ["نشط", "غير نشط"];
+var MEMBER_STATUS_ALIAS = { "مجمد": "غير نشط", "محذوف": "غير نشط" };
 async function freezeHitFor(env, key) {
   try {
     const raw = await kvRawGet(env, "freezes");
@@ -1637,7 +1654,8 @@ async function freezeHitFor(env, key) {
 }
 var memberStatusOf = /* @__PURE__ */ __name((m) => {
   const s = String((m && m.status) || "").trim();
-  return MEMBER_STATUS.indexOf(s) >= 0 ? s : "نشط";
+  const t = MEMBER_STATUS_ALIAS[s] || s;
+  return MEMBER_STATUS.indexOf(t) >= 0 ? t : "نشط";
 }, "memberStatusOf");
 var signupCheck = /* @__PURE__ */ __name(async (env, d) => {
   const errs = {};
@@ -1673,7 +1691,13 @@ var MEMBER_FIELDS = {
   name: { max: 80, check: /* @__PURE__ */ __name((v) => nameCheck(v), "check") },
   nid: { max: 20, perm: "nid", check: /* @__PURE__ */ __name((v) => (!String(v || "").trim() ? "" : nidCheck(v)), "check") },
   birth: { max: 20, perm: "nid", check: /* @__PURE__ */ __name((v) => (birthOk(v) ? "" : "تاريخ الميلاد لازم يكون يوم/شهر/سنة صحيحين"), "check") },
-  status: { max: 10, check: /* @__PURE__ */ __name((v) => (MEMBER_STATUS.indexOf(String(v || "").trim()) >= 0 ? "" : "الحالة لازم تكون: نشط أو مجمد أو محذوف"), "check") },
+  status: { max: 20, check: /* @__PURE__ */ __name((v) => (MEMBER_STATUS.indexOf(String(v || "").trim()) >= 0 ? "" : "الحالة لازم تكون: نشط أو غير نشط"), "check") },
+  gender: { max: 20 },
+  school: { max: 120 },
+  confessor: { max: 80 },
+  area: { max: 80 },
+  address: { max: 400 },
+  location: { max: 400 },
   stage: { max: 20, check: /* @__PURE__ */ __name((v) => String(v || "").trim() ? "" : "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0645\u0637\u0644\u0648\u0628\u0629", "check") },
   phone1: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
   phone2: { max: 15, perm: "nid", check: /* @__PURE__ */ __name((v) => !v || /^01\d{9}$/.test(String(v)) ? "" : "\u0627\u0644\u062A\u0644\u064A\u0641\u0648\u0646 \u0644\u0627\u0632\u0645 \u0661\u0661 \u0631\u0642\u0645 \u0648\u064A\u0628\u062F\u0623 \u0628\u0640\u0660\u0661", "check") },
@@ -1990,7 +2014,7 @@ async function mapGraph(env) {
   const doc = await docLoad(env);
   const kv = doc && doc.kv && typeof doc.kv === "object" ? doc.kv : {};
   // خريطة العلاقات بتعد النشطين بس — المحذوف بيظهر في الأرشيف.
-  const mem = (Array.isArray(doc && doc.members) ? doc.members : []).filter((m) => memberStatusOf(m) !== "محذوف");
+  const mem = (Array.isArray(doc && doc.members) ? doc.members : []).filter(stKeep("money"));
   const sibN = mem.filter((m) => {
     const v = String((m && m.sib) || "").trim().toLowerCase();
     return v && v !== "no" && v !== "0" && v !== "false";
@@ -2551,6 +2575,8 @@ function docRowOut(m, doc) {
 }
 function docMemberOut(m, doc) {
   return { id: m.id, sector: m.sector, roster_no: m.roster_no, sheet_row: m.sheet_row, name: m.name, stage: m.stage,
+    gender: m.gender || "", school: m.school || "", confessor: m.confessor || "", area: m.area || "",
+    address: m.address || "", location: m.location || "",
     phone1: m.phone1, birth: m.birth || "", notes: m.notes || "", p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: docReq(m), camp_req: docCampCharge(m), left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid,
     overpaid: docReq(m) > 0 ? Math.max(0, Number((docPaid(m, doc) - docReq(m)).toFixed(2))) : 0,
     req_rows: docReqRows(m, doc).rows, req_year: docReqRows(m, doc).year, req_total: docReqRows(m, doc).total,
@@ -2757,11 +2783,12 @@ async function docRoute(p, req, env, sess, u) {
     return json(Object.assign({ ok: true, src: "kv-doc" }, outT));
   }
   if (p === "/api/data") {
+    await loadStatusFlags(env);
     const doc = await dataDoc(env);
     const stD = String(u.searchParams.get("status") || "").trim();
     let listD = scoped(doc.members);
     if (stD && stD !== "الكل") listD = listD.filter((m) => memberStatusOf(m) === stD);
-    else if (!stD) listD = listD.filter((m) => memberStatusOf(m) !== "محذوف");
+    else if (!stD) listD = listD.filter((m) => memberStatusOf(m) === "نشط");
     let rows = listD.map((m) => docRowOut(m, doc));
     if (!canSee(sess, "nid")) rows = rows.map((r) => Object.assign({}, r, { ph: "" }));
     if (!canSee(sess, "health")) rows = rows.map((r) => Object.assign({}, r, { h: "" }));
@@ -2769,18 +2796,21 @@ async function docRoute(p, req, env, sess, u) {
     return json({ season: doc.season, source: doc.source, rows, src: "kv-doc", at: doc.updated_at });
   }
   if (p === "/api/counts") {
+    await loadStatusFlags(env);
     const doc = await dataDoc(env);
-    const list = scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف");
+    const list = scoped(doc.members).filter(stKeep("counts"));
     const out = { members: list.length, paid_n: 0, req: 0, no_reg: 0, src: "kv-doc", at: doc.updated_at };
     list.forEach((m) => { if (docPaid(m, doc) > 0) out.paid_n++; out.req += docReq(m); });
     if (!paid) { out.paid_n = 0; out.req = 0; }
     return json(out);
   }
   if (p === "/api/summary") {
+    await loadStatusFlags(env);
     const doc = await dataDoc(env);
-    const secs = docSectorAgg(scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف"), doc);
+    const secs = docSectorAgg(scoped(doc.members).filter(stKeep("money")), doc);
     const tot = { n: 0, paid: 0, req: 0, left_amt: 0 };
     secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; });
+    tot.n = scoped(doc.members).filter(stKeep("counts")).length;  // العدّ بيتبع مفتاح العدّ، والفلوس بتتبع مفتاح الفلوس
     if (!paid) return json({ sectors: secs.map((x) => ({ sector: x.sector, n: x.n })), totals: { n: tot.n }, edits: 0, moneyHidden: true, src: "kv-doc" });
     return json({ sectors: secs, totals: tot, edits: 0, src: "kv-doc", at: doc.updated_at });
   }
@@ -2796,7 +2826,7 @@ async function docRoute(p, req, env, sess, u) {
     if (sec) list = list.filter((m) => m.sector === sec);
     if (stageQ) list = list.filter((m) => String(m.stage || "").trim() === stageQ);
     if (stq && stq !== "الكل") list = list.filter((m) => memberStatusOf(m) === stq);
-    else if (!stq) list = list.filter((m) => memberStatusOf(m) !== "محذوف");
+    else if (!stq) list = list.filter((m) => memberStatusOf(m) === "نشط");
     if (q) list = list.filter((m) => (m.name || "").indexOf(q) >= 0 || String(m.phone1 || "").indexOf(q) >= 0 || String(m.nid || "").indexOf(q) >= 0);
     const showHealth = !!(sess && sess.kind !== "public" && canSee(sess, "health"));
     const rows = list.slice(off, off + lim).map((m) => {
@@ -2983,7 +3013,7 @@ async function docRoute(p, req, env, sess, u) {
     else if (!stageKnown(stageN)) errsN.stage = "المرحلة دي مش من مراحل المجموعة";
     else if (sectorN && !stageAllowed(sectorN, stageN)) errsN.stage = "المرحلة دي مش من قطاع " + sectorN;
     if (notesN.length > 200) errsN.notes = "الملاحظات أقصى ٢٠٠ حرف";
-    if (MEMBER_STATUS.indexOf(statusN) < 0) errsN.status = "الحالة لازم تكون: نشط أو مجمد أو محذوف";
+    if (MEMBER_STATUS.indexOf(statusN) < 0) errsN.status = "الحالة لازم تكون: نشط أو غير نشط";
     if (nidN && doc.members.some((x) => nidDigits(x.nid || "") === nidN)) errsN.nid = "الرقم القومي ده مسجل بالفعل لفرد تاني";
     if (sc && sectorN && sectorN !== sc) errsN.sector = "ممنوع — بتضيف بره قطاعك";
     const reqN = Number(b.req == null || b.req === "" ? 0 : b.req);
@@ -2999,7 +3029,10 @@ async function docRoute(p, req, env, sess, u) {
     const mN = { id: idN, k: sectorN + "|" + rosterN, sector: sectorN, roster_no: String(rosterN), sheet_row: "",
       name: nameN, stage: stageN, ps: "", phone1: String(b.phone1 || ""), sib: String(b.has_sib || ""), sib_name: String(b.sib_name || ""),
       sib_sector: String(b.sib_sector || ""), p1: "0", p2: "0", p3: "0", sheet_paid: "0", lf: "", req: reqN,
-      birth: birthN, health: String(b.health || ""), notes: notesN, nid: nidN, status: statusN, created_at: nowN, created_by: whoN };
+      birth: birthN, health: String(b.health || ""), notes: notesN, nid: nidN, status: statusN,
+      gender: String(b.gender || ""), school: String(b.school || ""), confessor: String(b.confessor || ""),
+      area: String(b.area || ""), address: String(b.address || ""), location: String(b.location || ""),
+      created_at: nowN, created_by: whoN };
     doc.members.push(mN);
     doc.updated_at = nowN;
     docLog(doc, { at: nowN, actor: whoN, kind: "add", memberId: Number(idN), member: nameN, field: "فرد جديد",
@@ -3035,7 +3068,7 @@ async function docRoute(p, req, env, sess, u) {
     const qFam = String(u.searchParams.get("q") || "").trim();
     if (qFam) {
       // بحث الأسرة: بيدور في اسم الفرد وفي اسم الأخ/الأسرة وبيرجع كل مطابق.
-      const hitF = scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف" && ((m.name || "").indexOf(qFam) >= 0 || (m.sib_name || "").indexOf(qFam) >= 0));
+      const hitF = scoped(doc.members).filter((m) => memberStatusOf(m) === "نشط" && ((m.name || "").indexOf(qFam) >= 0 || (m.sib_name || "").indexOf(qFam) >= 0));
       const outF = hitF.slice(0, 200).map((m) => ({ id: m.id, key: m.k, name: m.name, sector: m.sector, stage: m.stage, roster_no: m.roster_no, sib_name: m.sib_name || "", status: memberStatusOf(m) }));
       return json({ q: qFam, total: hitF.length, rows: outF, src: "kv-doc" });
     }
@@ -3462,7 +3495,7 @@ async function docRoute(p, req, env, sess, u) {
     const streaks = [];
     // الغياب = اجتماع متسجل مفيش للفرد فيه حضور. بنعدّ الاجتماعات المتتالية الأخيرة اللي فاتته لحد أول حضور.
     if (datesC.length) doc.members.forEach((m) => {
-      if (memberStatusOf(m) !== "نشط") return;
+      if (memberStatusOf(m) !== "نشط" && !SI.absence) return;
       const pb = presentBy[m.k] || {};
       let run = 0;
       for (const d of datesC) { if (pb[d]) break; run++; }
@@ -3537,7 +3570,7 @@ async function docRoute(p, req, env, sess, u) {
     const stX = String(u.searchParams.get("status") || "").trim();
     let baseX = scoped(doc.members);
     if (stX && stX !== "الكل") baseX = baseX.filter((m) => memberStatusOf(m) === stX);
-    else if (!stX) baseX = baseX.filter((m) => memberStatusOf(m) !== "محذوف");
+    else if (!stX) baseX = baseX.filter((m) => memberStatusOf(m) === "نشط");
     const rowsX = baseX.slice().sort((a, b) => String(a.sector).localeCompare(String(b.sector)) || Number(a.roster_no || 0) - Number(b.roster_no || 0));
     const phX = canSee(sess, "nid");
     const pdX = canSee(sess, "paid");
@@ -3561,7 +3594,7 @@ async function docRoute(p, req, env, sess, u) {
       if (!m) return bad("الفرد مش موجود", 404);
       return json({ member: Object.assign(docMemberOut(m, doc), { req_sheet: m.req, reg: 0 }), rule, src: "kv-doc" });
     }
-    const secs = docSectorAgg(scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف"), doc);
+    const secs = docSectorAgg(scoped(doc.members).filter(stKeep("money")), doc);
     const tot = { n: 0, paid: 0, req: 0, left_amt: 0 };
     secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; });
     let split = null;
@@ -3677,10 +3710,10 @@ async function auditInsert(env, r) {
 }
 
 /* ===== المستند: أعضاء + دفعات + حضور + اجتماعات + تسجيل معسكرات ===== */
-var MEM_COLS = "id, k, name, sector, stage, group_id, roster_no, sheet_row, ps, phone1, phone2, phone3, birth, nid, sib, sib_name, sib_sector, fee_cat_id, p1, p2, p3, sheet_paid, lf, paid, req, left_amt, health, notes, status";
+var MEM_COLS = "id, k, name, sector, stage, group_id, roster_no, sheet_row, ps, phone1, phone2, phone3, birth, nid, sib, sib_name, sib_sector, fee_cat_id, p1, p2, p3, sheet_paid, lf, paid, req, left_amt, health, notes, status, gender, school, confessor, area, address, location";
 var MEM_NUM = ["p1", "p2", "p3", "sheet_paid", "lf", "paid", "req", "left_amt"];
 var MEM_INT = ["group_id", "roster_no", "sheet_row", "fee_cat_id"];
-var MEM_TXT = ["k", "name", "sector", "stage", "ps", "phone1", "phone2", "phone3", "birth", "nid", "sib", "sib_name", "sib_sector", "health", "notes", "status"];
+var MEM_TXT = ["k", "name", "sector", "stage", "ps", "phone1", "phone2", "phone3", "birth", "nid", "sib", "sib_name", "sib_sector", "health", "notes", "status", "gender", "school", "confessor", "area", "address", "location"];
 function memFromRow(r) {
   const o = { id: Number(r.id) };
   MEM_TXT.forEach((k) => { o[k] = r[k] == null ? "" : String(r[k]); });
@@ -3701,7 +3734,7 @@ function memRow(m) {
   const out = [n.id, n.k, n.name, n.sector, n.stage, n.group_id, n.roster_no, n.sheet_row, n.ps, n.phone1, n.phone2, n.phone3,
     n.birth, n.nid, n.sib, n.sib_name, n.sib_sector, n.fee_cat_id];
   MEM_NUM.forEach((k) => out.push(n[k]));
-  out.push(n.health, n.notes, n.status);
+  out.push(n.health, n.notes, n.status, n.gender, n.school, n.confessor, n.area, n.address, n.location);
   return out;
 }
 function memSame(r, m) {
@@ -3712,7 +3745,7 @@ function memSame(r, m) {
   return true;
 }
 var MEM_INS = "INSERT INTO members (" + MEM_COLS + ", updated_at) VALUES (" +
-  new Array(29).fill("?").join(",") + ", now()) ON CONFLICT (id) DO UPDATE SET " +
+  new Array(MEM_COLS.split(", ").length).fill("?").join(",") + ", now()) ON CONFLICT (id) DO UPDATE SET " +
   MEM_COLS.split(", ").filter((c) => c !== "id").map((c) => c + " = EXCLUDED." + c).join(", ") + ", updated_at = now()";
 
 async function tblDocLoad(env) {
@@ -3843,9 +3876,9 @@ async function tblDocSave(env, doc) {
     const old = curA.find((x) => Number(x.member_id) === mid && String(x.meeting_date || "").slice(0, 10) === dt);
     if (old && String(old.status || "") === String(a.status || "present")) continue;
     try {
-      await env.DB.prepare("INSERT INTO rel_attendance (id, meeting_id, meeting_date, member_id, name, sector, roster_no, status, recorded_by) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET meeting_id = EXCLUDED.meeting_id, meeting_date = EXCLUDED.meeting_date, member_id = EXCLUDED.member_id, status = EXCLUDED.status, recorded_by = EXCLUDED.recorded_by")
+      await env.DB.prepare("INSERT INTO rel_attendance (id, meeting_id, meeting_date, member_id, name, sector, status, recorded_by) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET meeting_id = EXCLUDED.meeting_id, meeting_date = EXCLUDED.meeting_date, member_id = EXCLUDED.member_id, status = EXCLUDED.status, recorded_by = EXCLUDED.recorded_by")
         .bind(Number(a.id || 0) || (Date.now() % 2000000000), intOrNull(meetId[String(a.event || "") + "|" + dt]), dt, mid,
-          String((m && m.name) || a.member || ""), String((m && m.sector) || ""), intOrNull(m && m.roster_no),
+          String((m && m.name) || a.member || ""), String((m && m.sector) || ""),
           String(a.status || "present"), String(a.by || "").slice(0, 60)).run();
     } catch (e) { throw e; }
   }
@@ -5323,6 +5356,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
 
       // ===== Layer 20: سلسلة الحضور → التنبيه → الإجراء =====
       if (p === "/api/att/chain") {
+        await loadStatusFlags(env);
         const limit = Number(await ruleVal(env, "absence_limit", 4)) || 4;
         if (req.method === "POST") {
           const b = await req.json().catch(() => ({}));
@@ -5355,11 +5389,12 @@ if (p === "/api/master-pass" && req.method === "POST") {
         let people = [];
         if (ids.length) {
           const qs = ids.map(() => "?").join(",");
-          people = (await env.DB.prepare(`SELECT id, name, sector, roster_no FROM members WHERE id IN (${qs})`).bind(...ids).all()).results || [];
+          people = (await env.DB.prepare(`SELECT id, name, sector, roster_no, status FROM members WHERE id IN (${qs})`).bind(...ids).all()).results || [];
         }
         const pMap = {};
         people.forEach((p) => { pMap[p.id] = p; });
-        const rows = flagged.slice(0, 40).map((x) => Object.assign({}, x, pMap[x.member_id] || {}, { contacted: cMap[x.member_id] || "" }));
+        const rows = flagged.slice(0, 40).map((x) => Object.assign({}, x, pMap[x.member_id] || {}, { contacted: cMap[x.member_id] || "" }))
+          .filter((r) => memberStatusOf(r) === "\u0646\u0634\u0637" || SI.absence);
         return json({ limit, meetings: dates, flagged: rows, streaks: streak.length, attendance_rows: att.length });
       }
 
@@ -5491,6 +5526,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
     }
     try {
       if (p === "/api/data") {
+        await loadStatusFlags(env);
         const raw = await env.SCOUT_KV.get("real_data");
         if (!raw) return bad("\u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A \u0645\u0634 \u0645\u0648\u062C\u0648\u062F\u0629", 404);
         if (sess.kind === "master") return new Response(raw, { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store, private" } });
@@ -5510,6 +5546,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return json({ ok: !!hDoc, members: hDoc ? hDoc.members.filter(function (m) { return memberStatusOf(m) !== "\u0645\u062D\u0630\u0648\u0641"; }).length : 0, src: hTbl ? "tables" : "kv-doc", mode: hTbl ? "tables" : "kv", at: hDoc ? hDoc.updated_at : "", ts: (/* @__PURE__ */ new Date()).toISOString() });
       }
       if (p === "/api/summary") {
+        await loadStatusFlags(env);
         const rows = await env.DB.prepare(
           `SELECT m.sector, COUNT(*) AS n, SUM(${MONEY_EXPR("m")}) AS paid, SUM(${MONEY_LEFT("m")}) AS left_amt, SUM(${REQ_EXPR("m")}) AS req, SUM(m.req) AS req_sheet, SUM(CASE WHEN ${MONEY_EXPR("m")} > 0 THEN 1 ELSE 0 END) AS paid_n FROM members m GROUP BY m.sector ORDER BY n DESC`
         ).all();
@@ -5629,6 +5666,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
       }
       if (p === "/api/counts") {
+        await loadStatusFlags(env);
         const t = await env.DB.prepare(`SELECT COUNT(*) AS n, SUM(CASE WHEN (${MONEY_EXPR("m")}) > 0 THEN 1 ELSE 0 END) AS paid_n, SUM(${REQ_EXPR("m")}) AS req, SUM(CASE WHEN ${CAMP_REG("m")} = 0 THEN 1 ELSE 0 END) AS no_reg FROM members m`).first();
         return json({ members: t ? t.n : 0, paid_n: t ? t.paid_n || 0 : 0, req: t ? t.req || 0 : 0, no_reg: t ? t.no_reg || 0 : 0, src: "d1", at: (/* @__PURE__ */ new Date()).toISOString() });
       }
@@ -7356,15 +7394,16 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const badStatus = [];
           for (const mr of marks) {
             const key = String(mr && mr.key || "");
+            const idK = /^\d+$/.test(key) ? Number(key) : 0;
             const secK = key.split("|")[0];
             const noK = Number(key.split("|")[1] || 0);
             const rawSt = String(mr && mr.status || "present").trim();
             const st = (rawSt === "present" || rawSt === "\u062D\u0636\u0631" || rawSt === "P") ? "present" : (rawSt === "absent" || rawSt === "\u063A\u0627\u064A\u0628" || rawSt === "A") ? "absent" : (rawSt === "excused" || rawSt === "\u0628\u0625\u0630\u0646" || rawSt === "E") ? "excused" : "";
             if (!st) { badStatus.push(key); continue; }
-            const mem = await env.DB.prepare("SELECT id, name, sector, roster_no FROM members WHERE sector = ? AND roster_no = ?").bind(secK, noK).first();
+            const mem = idK ? await env.DB.prepare("SELECT id, name, sector, roster_no FROM members WHERE id = ?").bind(idK).first() : await env.DB.prepare("SELECT id, name, sector, roster_no FROM members WHERE sector = ? AND roster_no = ?").bind(secK, noK).first();
             if (!mem) { unresolved.push(key); continue; }
             mids.push(mem.id);
-            stmts.push(env.DB.prepare("INSERT INTO rel_attendance(id, member_id, meeting_date, status, meeting_id, recorded_by, name, sector, roster_no) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_attendance),?,?,?,?,?,?,?,?) ON CONFLICT(member_id, meeting_date) DO UPDATE SET status = excluded.status, meeting_id = excluded.meeting_id, recorded_by = excluded.recorded_by").bind(mem.id, date, st, mk.id, who, mem.name, mem.sector, mem.roster_no));
+            stmts.push(env.DB.prepare("INSERT INTO rel_attendance(id, member_id, meeting_date, status, meeting_id, recorded_by, name, sector) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_attendance),?,?,?,?,?,?,?) ON CONFLICT(member_id, meeting_date) DO UPDATE SET status = excluded.status, meeting_id = excluded.meeting_id, recorded_by = excluded.recorded_by").bind(mem.id, date, st, mk.id, who, mem.name, mem.sector));
           }
           if (stmts.length) await env.DB.batch(stmts);
           for (const mid of mids) await cardDrop(env, mid);
