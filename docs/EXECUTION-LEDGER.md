@@ -36,6 +36,7 @@
 | S-08 | كيان النشاط | act_activity/price/plan/audience/reg/pay + lk_meeting.activity_id · عمليات: audience_preview/save/close/reopen/register/unregister/exempt/pay/meeting_link/attendance_sheet · منع التسجيل بعد الموعد · الملغي منفصل عن المسجل | activity_entity 20/20 | VERIFIED |
 | S-09 | شاشات النشاط والمراجعة | — | — | NOT STARTED |
 | S-10 | المخزن والعهدة على الجداول | lk_item + rel_custody مصدر وحيد · kv.store_items/store_moves اتشالوا · خروج/رجوع/رجوع جزئي/تأخير · migrations-store.sql (out_id) | store_custody 18/18 | VERIFIED |
+| S-11 | شكل المخزن والعهدة الكامل (هدف) | `docs/STORE-CUSTODY-SPEC.md` — حقول الصنف والوارد والعهدة وقواعد الإرجاع | — (مستني إجابات الاعتماد) | IN PROGRESS |
 
 ## مخاطر مفتوحة
 - الفحوصات القديمة (selftest/metatest/temptest) مش محدّثة وبتحسب على شاشات قديمة.
