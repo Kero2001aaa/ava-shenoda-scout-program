@@ -1533,6 +1533,8 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
   if (p !== "/api/act2") return null;
   if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
   const nextId = async (tbl) => Number((await env.DB.prepare("SELECT COALESCE(MAX(id),0) AS m FROM " + tbl).first() || {}).m || 0) + 1;
+  const CLOSED_MSG = "النشاط مقفول — مفيش تعديل بعد الإقفال";
+  const isOpen = async (id) => { const a = await env.DB.prepare("SELECT closed_at FROM act_activity WHERE id = ?").bind(Number(id)).first(); return !(a && a.closed_at); };
   const audWhere = (f) => {
     const w = [];
     const a = [];
@@ -1649,6 +1651,7 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
       const nid = await nextId("act_module");
       await env.DB.prepare("INSERT INTO act_module (id, activity_id, module, enabled) VALUES (?,?,?,?)").bind(nid, idM, mod, on).run();
     }
+    if (b.light) return json({ ok: true, activity_id: idM, module: mod, enabled: on });
     return json({ ok: true, activity_id: idM, module: mod, enabled: on, activity: await actOne(idM) });
   }
   if (op === "close" || op === "reopen") {
@@ -1708,6 +1711,7 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
   }
   if (op === "unregister") {
     const id = Number(b.activity_id || 0);
+    if (id && !(await isOpen(id))) return bad(CLOSED_MSG, 409);
     const ids = Array.isArray(b.member_ids) ? b.member_ids.map((x) => Number(x)).filter((x) => x > 0) : (b.member_id ? [Number(b.member_id)] : []);
     if (!id || !ids.length) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0646\u0634\u0627\u0637 \u0648\u0627\u0644\u0623\u0641\u0631\u0627\u062F");
     let n = 0;
@@ -1728,6 +1732,7 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
   }
   if (op === "exempt") {
     const id = Number(b.activity_id || 0);
+    if (id && !(await isOpen(id))) return bad(CLOSED_MSG, 409);
     const on = b.exempt !== false;
     const reason = String(b.reason || "").trim().slice(0, 200);
     const ids = Array.isArray(b.member_ids) ? b.member_ids.map((x) => Number(x)).filter((x) => x > 0) : (b.member_id ? [Number(b.member_id)] : []);
@@ -1761,6 +1766,7 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
     const amount = Number(b.amount || 0);
     if (!id || !mid) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0646\u0634\u0627\u0637 \u0648\u0627\u0644\u0641\u0631\u062F");
     if (!(amount > 0)) return bad("\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
+    if (!(await isOpen(id))) return bad(CLOSED_MSG, 409);
     const modsP = await tq(env, "SELECT module, enabled FROM act_module WHERE activity_id = ?", [id]);
     const payOnP = !modsP.length || modsP.some((x) => (x.module === "payment" || x.module === "reg_pay") && x.enabled !== false);
     if (!payOnP) return json({ error: "\u0648\u062D\u062F\u0629 \u0627\u0644\u062F\u0641\u0639 \u0645\u0634\u063A\u0651\u0644\u0629 \u0641\u064A \u0627\u0644\u0646\u0634\u0627\u0637 \u062F\u0647", code: 409 }, 409);

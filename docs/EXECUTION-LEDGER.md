@@ -8,7 +8,7 @@
 |---|---|---|
 | بنية المشروع والمفاتيح (server.js + src/index.js + public/*.js) | VERIFIED | جرد كامل اتسلم في تقرير منفصل |
 | قاعدة البيانات (39 جدول) وجرد الأعمدة | VERIFIED | schema من information_schema |
-| خط أساس الفحوصات | VERIFIED | attendance_invariants 13 PASS / 0 FAIL · store_custody 20/20 · badges_engine 19/19 · status_switches 6/6 · ledger_money 18/18 · fee_exempt 14/14 · fee_rollover 11/11 · activity_entity 20/20 |
+| خط أساس الفحوصات | VERIFIED | attendance_invariants 13 PASS / 0 FAIL · store_custody 20/20 · badges_engine 19/19 · act_modules 21/21 · act_modules_cycle 5/5 · status_switches 6/6 · ledger_money 18/18 · fee_exempt 14/14 · fee_rollover 11/11 · activity_entity 20/20 |
 | الفحوصات الموروثة (selftest/metatest/temptest) | BLOCKED | قديمة وبتقيس شاشات اتغيّرت — محتاجة إعادة كتابة |
 
 ## البوابات (Gates)
@@ -40,6 +40,7 @@
 | S-12 | حركة دخول (توريد) + تاريخ الرجوع المتوقع على الشاشة | — | — | NOT STARTED |
 | S-13 | الشارات والاجتياز: تعريف وأوزان ودرجة اجتياز كبيانات | badge_def/badge_weight/badge_att/badge_raw · ٥ شارات × ٦ قطاعات مبذورة من المرجع · أوزان 15/10/10/10/35/20 · تعطيل مكوّن · عدد مرات حضور متغير · مجموع ١٠٠ إجباري برسالة الفرق · درجة اجتياز متغيرة | badges_engine 19/19 | VERIFIED |
 
+| S-14 | نموذج قدرات النشاط (قواعد ٣٨–٤٢) | قايمة ١٥ قدرة ثابتة · act_module · تعطيل باحتفاظ بالبيانات · النشاط المفتوح يتعدل والمقفول يتقفل (save/register/pay/unregister/exempt/module_toggle كلهم 409) · عدادات بتصفّر مع تعطيل وحدة التسجيل/الدفع | act_modules 21/21 · act_modules_cycle 5/5 · activity_entity 20/20 | VERIFIED |
 ## مخاطر مفتوحة
 - الفحوصات القديمة (selftest/metatest/temptest) مش محدّثة وبتحسب على شاشات قديمة.
 - الشاشات الجديدة (المراجعة/النشاط) لسه مش مبنية بسبب إيقاف التصميم.
