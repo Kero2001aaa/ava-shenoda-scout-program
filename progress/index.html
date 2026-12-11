@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>متابعة تنفيذ برنامج أڤا شنودة</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F3F5FB;font-family:'Cairo',system-ui,Tahoma,sans-serif;color:#141A2E}
+header{background:linear-gradient(160deg,#1F2A63,#16204A);color:#fff;padding:18px 16px 22px;border-radius:0 0 22px 22px}
+h1{margin:0;font-size:17px;font-weight:800}
+.sub{font-size:12px;opacity:.75;margin-top:4px}
+.wrap{padding:14px;max-width:520px;margin:0 auto}
+.pct{font-size:34px;font-weight:800;line-height:1}
+.bar{height:14px;background:#E3E8F3;border-radius:9px;overflow:hidden;margin-top:10px}
+.bar>i{display:block;height:100%;background:linear-gradient(90deg,#2B41B8,#4C7BF3);border-radius:9px;transition:width .6s}
+.card{background:#fff;border-radius:16px;padding:14px;box-shadow:0 1px 2px rgba(20,26,46,.06);margin-bottom:12px}
+.lbl{font-size:11.5px;color:#6B7488}
+.now{background:#EEF2FF;border:1px solid #D6E0FF}
+.now b{font-size:14px}
+.chip{display:inline-block;font-size:10.5px;font-weight:700;padding:3px 9px;border-radius:20px;white-space:nowrap}
+.COMPLETED,.VERIFIED{background:#E4F6EE;color:#0F6B4F}
+.IN{background:#EEF2FF;color:#2B41B8}
+.NOT{background:#EEF1F6;color:#6B7488}
+.BLOCKED,.FAILED{background:#FDECEC;color:#B42318}
+.st{display:flex;gap:10px;align-items:flex-start;padding:11px 0;border-bottom:1px dashed #E3E8F3}
+.st:last-child{border:0}
+.num{width:26px;height:26px;border-radius:9px;background:#F0F3FA;color:#3A4560;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:0 0 26px}
+.st .t{font-size:13px;font-weight:600;line-height:1.35}
+.st .e{font-size:11px;color:#6B7488;margin-top:3px;line-height:1.45}
+.st .m{font-size:10.5px;color:#98A0B3;margin-top:3px}
+.prob{display:flex;gap:8px;align-items:flex-start;padding:9px 0;border-bottom:1px dashed #E3E8F3;font-size:12px;line-height:1.45}
+.prob:last-child{border:0}
+.sev{font-size:10px;font-weight:800;padding:2px 7px;border-radius:8px;flex:0 0 auto}
+.hi{background:#FDECEC;color:#B42318}.md{background:#FDF3DC;color:#9A6B00}.lo{background:#EEF1F6;color:#6B7488}
+.foot{text-align:center;font-size:11px;color:#98A0B3;padding:6px 0 24px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#22A06B;margin-inline-end:5px;vertical-align:middle}
+h2{font-size:13px;margin:0 0 8px;font-weight:800;color:#141A2E}
+</style>
+</head>
+<body>
+<header>
+  <h1>متابعة تنفيذ برنامج مجموعة أڤا شنودة الكشفية</h1>
+  <div class="sub">صفحة حية — بتتحدث لوحدها من غير ما تعمل تحديث</div>
+</header>
+<div class="wrap">
+  <div class="card">
+    <div class="lbl">نسبة الإنجاز الإجمالية</div>
+    <div class="pct" id="pct">—</div>
+    <div class="bar"><i id="bar" style="width:0%"></i></div>
+    <div class="lbl" style="margin-top:8px">الطريقة ثابتة: المراحل ١–١٤ وزنها متساوي، ونصيب المرحلة = الخطوات المتحققة ÷ خطواتها</div>
+  </div>
+
+  <div class="card now" id="now"></div>
+
+  <div class="card">
+    <h2>المراحل</h2>
+    <div id="stages"></div>
+  </div>
+
+  <div class="card">
+    <h2>مشاكل مفتوحة</h2>
+    <div id="problems"></div>
+  </div>
+
+  <div class="card">
+    <h2>مستني قرار</h2>
+    <div id="decisions"></div>
+  </div>
+
+  <div class="foot"><span class="dot"></span>آخر تحديث: <span id="upd">—</span></div>
+</div>
+<script>
+const CLS = s => s === 'COMPLETED' || s === 'VERIFIED' ? s : (s === 'IN PROGRESS' ? 'IN' : (s === 'NOT STARTED' ? 'NOT' : 'BLOCKED'));
+const AR = {'NOT STARTED':'لم تبدأ','IN PROGRESS':'جارية','BLOCKED':'متوقفة','FAILED':'فاشلة','COMPLETED':'مكتملة','VERIFIED':'متحققة'};
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function render(d) {
+  const work = d.stages.filter(s => s.n >= 1 && s.n <= 14);
+  const overall = work.reduce((a, s) => a + (s.total ? Math.min(1, s.done / s.total) : 0), 0) / work.length;
+  const pct = Math.round(overall * 1000) / 10;
+  document.getElementById('pct').textContent = pct + '%';
+  document.getElementById('bar').style.width = Math.max(1.5, pct) + '%';
+
+  const c = d.current || {};
+  document.getElementById('now').innerHTML =
+    '<div class="lbl">شغال دلوقتي</div>' +
+    '<div style="margin-top:4px"><b>المرحلة ' + esc(c.stage) + ' — ' + esc((d.stages.find(s => s.n === c.stage) || {}).title || '') + '</b></div>' +
+    '<div style="font-size:12.5px;margin-top:6px;line-height:1.5">' + esc(c.task) + '</div>' +
+    (c.note ? '<div class="lbl" style="margin-top:6px">' + esc(c.note) + '</div>' : '');
+
+  document.getElementById('stages').innerHTML = d.stages.map(s => {
+    const p = s.total ? Math.round(s.done / s.total * 100) : 0;
+    return '<div class="st"><div class="num">' + s.n + '</div><div style="flex:1;min-width:0">' +
+      '<div class="row" style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">' +
+      '<div class="t">' + esc(s.title) + '</div>' +
+      '<span class="chip ' + CLS(s.status) + '">' + (AR[s.status] || s.status) + '</span></div>' +
+      (s.evidence && s.evidence !== '—' ? '<div class="e">' + esc(s.evidence) + '</div>' : '') +
+      '<div class="m">' + (s.gate && s.gate !== '—' ? 'البوابة ' + esc(s.gate) + ' · ' : '') + p + '% من خطواتها' + (s.changed && s.changed !== '—' ? ' · آخر تغيير ' + esc(s.changed) : '') + '</div>' +
+      '</div></div>';
+  }).join('');
+
+  const probs = (d.problems || []);
+  document.getElementById('problems').innerHTML = probs.length ? probs.map(p => {
+    const sev = p.severity === 'عالية' ? 'hi' : (p.severity === 'متوسطة' ? 'md' : 'lo');
+    return '<div class="prob"><span class="sev ' + sev + '">' + esc(p.severity) + '</span><div style="flex:1">' +
+      '<div style="font-weight:600">' + esc(p.text) + '</div>' +
+      '<div class="lbl" style="margin-top:3px">' + (p.blocks ? 'بتمنع بوابة' : 'مش بتمنع بوابة') + ' · ' + (p.open ? 'مفتوحة' : 'مقفولة') + ' — ' + esc(p.state) + '</div></div></div>';
+  }).join('') : '<div class="lbl">مفيش</div>';
+
+  const decs = (d.decisions || []);
+  document.getElementById('decisions').innerHTML = decs.length ? decs.map(x =>
+    '<div class="prob"><span class="sev lo">' + esc(x.id) + '</span><div style="flex:1">' +
+    '<div>' + esc(x.text) + '</div><div class="lbl" style="margin-top:3px">' + esc(x.state) + '</div></div></div>').join('')
+    : '<div class="lbl">مفيش</div>';
+
+  const t = new Date(d.updated_at);
+  document.getElementById('upd').textContent = isNaN(t) ? d.updated_at : t.toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+function load() {
+  fetch('progress.json?t=' + Date.now(), { cache: 'no-store' })
+    .then(r => r.json()).then(render)
+    .catch(() => { document.getElementById('upd').textContent = 'مش قادر يجيب البيانات'; });
+}
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>
