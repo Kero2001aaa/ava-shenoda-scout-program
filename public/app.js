@@ -179,12 +179,15 @@ function headerFor(id) {
 function go(id) {
   CUR = id;
   window.__curScreen = id;
+  /* بصمة رسمة الصفحة: كل go بيزوّد الرقم وبيختمه على #page — الطبقات اللي بتضيف بعد انتظار بتقارن قبل ما تضيف، فمفيش تكرار من رسمة قديمة */
+  window.__pageTok = (window.__pageTok || 0) + 1;
   setActionBar('');
   renderTabs();
   headerFor(id);
   const fn = (window.SCREENS || {})[id];
   const page = $('#page');
   page.innerHTML = '';
+  page.dataset.tok = String(window.__pageTok);
   if (fn) fn(page);
   else page.innerHTML = '<div class="card"><div class="empty">الشاشة دي لسه مش مبنية</div></div>';
   window.scrollTo({ top: 0, behavior: 'auto' });

@@ -645,6 +645,8 @@
         }).join('') : '<div class="empty">مفيش معسكرات</div>') +
         '<div class="hint">إجمالي: مسجّل ' + nm(d.totals.regs) + ' · متوقع ' + nm(d.totals.expected) + ' · محصّل ' + nm(d.totals.paid) + ' · باقي ' + nm(d.totals.left) +
         ' · دفعات عامة مش مربوطة بمعسكر: ' + nm(d.general_payments.total) + '</div>', 'campTri');
+      /* إعادة فحص بعد الانتظار: لو رسمة تانية سبقت وأضافت الكارت، مفيش إضافة تانية */
+      if (page.querySelector('#campTri')) return;
       page.appendChild(wrap);
     }, 400);
   };
@@ -1199,6 +1201,10 @@
   if (typeof prevSplit !== 'function') return;
   const nmS = (v) => Number(v || 0).toLocaleString('en-US');
   S.money = function (root) {
+    /* الشاشة كانت بتترسم ٤ مرات ورا بعض فيتراكم كل كارت ٤ مرات — الرسمة الواحدة كفاية */
+    const tNow = Date.now();
+    if (window.__moneyPaintAt && tNow - window.__moneyPaintAt < 1500) return;
+    window.__moneyPaintAt = tNow;
     prevSplit(root);
     setTimeout(async function () {
       const page = document.getElementById('page');
