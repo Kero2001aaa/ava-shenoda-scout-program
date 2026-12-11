@@ -411,7 +411,18 @@
         use.map(function (x) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('');
     }
     box.querySelector('#aSec').onchange = function (e) { fillStages(e.target.value); };
-    fillStages(box.querySelector('#aSec').value);
+    const scopeAdd = (APP.me && APP.me.scope) ? String(APP.me.scope) : '';
+    if (scopeAdd) {
+      /* الدور المحدود بيضيف في قطاعه بس — القطاع مقفول ومكتوب جنبه ليه */
+      const selSec = box.querySelector('#aSec');
+      selSec.value = scopeAdd;
+      selSec.disabled = true;
+      const note = document.createElement('div');
+      note.className = 'hint';
+      note.textContent = 'القطاع مقفول على «' + scopeAdd + '» — دورك مالوش صلاحية يضيف بره قطاعه';
+      selSec.parentNode.insertBefore(note, selSec.nextSibling);
+    }
+    fillStages(scopeAdd || box.querySelector('#aSec').value);
     box.querySelector('#aCancel').onclick = function () { wrap.remove(); };
     box.querySelector('#aSave').onclick = async function () {
       const msg = box.querySelector('#aMsg');
