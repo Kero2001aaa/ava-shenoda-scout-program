@@ -355,3 +355,5 @@ textarea.in{width:100%;resize:none;line-height:1.7;font-family:inherit;color:var
 /* فورم الإضافة كطبقة فوق الشاشة — مايتشالش مع إعادة الرسم */
 .sheet-wrap{position:fixed;inset:0;background:rgba(10,16,38,.45);z-index:9999;display:flex;align-items:flex-end;justify-content:center;padding:10px}
 .sheet{background:#fff;border-radius:18px;width:100%;max-width:480px;padding:14px;max-height:88vh;overflow:auto;margin:0}
+
+#page:has(.nm-head) #filterBar{display:none!important}

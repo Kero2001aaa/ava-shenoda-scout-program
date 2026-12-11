@@ -5301,8 +5301,28 @@ window.BIRTH = (function () {
           '</div>'
         : '<div class="card"><div class="cardhead"><b>\u0627\u0644\u0645\u0628\u0644\u063a \u0627\u0644\u0645\u0637\u0644\u0648\u0628</b></div><div class="hint">\u0644\u0627 \u064a\u0648\u062c\u062f \u0645\u0628\u0627\u0644\u063a \u0645\u0637\u0644\u0648\u0628\u0629</div></div>';
 
+      /* بيانات الفرد: تليفونات وميلاد ورقم قومي وأخ وملاحظات وأقساط (المرحلة ٣) */
+      const telChip = function (v) {
+        const t = String(v || '').trim();
+        if (!t) return '';
+        return '<a class="chip on" style="text-decoration:none" href="tel:' + esc(t.replace(/[^0-9+]/g, '')) + '">' + esc(t) + '</a>';
+      };
+      const phoneList = [m.phone1, m.phone2, m.phone3].filter(function (x) { return String(x || '').trim(); });
+      const infoBlock = '<div class="card"><div class="cardhead"><b>بيانات الفرد</b></div>' +
+        (m.status ? '<div class="kv"><span>الحالة</span><b>' + esc(m.status) + '</b></div>' : '') +
+        (phoneList.length ? '<div class="chips" style="margin:2px 0 6px">' + phoneList.map(telChip).join('') + '</div>' : '<div class="hint">مفيش تليفون مسجّل</div>') +
+        (m.birth ? '<div class="kv"><span>تاريخ الميلاد</span><b dir="ltr">' + esc(m.birth) + '</b></div>' : '') +
+        (m.nid ? '<div class="kv"><span>الرقم القومي</span><b dir="ltr">' + esc(m.nid) + '</b></div>' : '') +
+        (m.sib_name ? '<div class="kv"><span>الأخ/الأخت</span><b>' + esc(m.sib_name) + (m.sib_sector ? ' · ' + esc(m.sib_sector) : '') + '</b></div>' : '') +
+        (m.health ? '<div class="kv"><span>الحالة الصحية</span><b>' + esc(m.health) + '</b></div>' : '') +
+        (m.notes ? '<div class="kv"><span>ملاحظات</span><b>' + esc(m.notes) + '</b></div>' : '') +
+        (moneySee() ? (['p1','p2','p3'].map(function (k, i) {
+          return '<div class="kv"><span>القسط ' + (i + 1) + '</span><b>' + money(m[k] || 0) + '</b></div>';
+        }).join('')) : '') +
+        '</div>';
       root.innerHTML =
         '<div class="card"><div class="cardhead nm-head"><b>' + esc(m.name || '') + '</b><span class="hint">' + esc(m.sector || '') + ' · ' + esc(m.stage || '') + '</span></div>' +
+        infoBlock +
         (m.num ? '<div class="kv"><span>\u0631\u0642\u0645 \u0627\u0644\u0639\u0636\u0648\u064a\u0629</span><b dir="ltr">' + esc(m.num) + '</b></div>' : '') +
         (moneySee() ? reqBlock : '<div class="card"><div class="cardhead"><b>المبلغ المطلوب</b></div><div class="hint">الأرقام المالية مش متاحة لصلاحيتك.</div></div>') +
         (Number(m.paid) > 0 ? '<div class="kv"><span>\u0627\u0644\u0645\u062f\u0641\u0648\u0639 (\u0627\u0644\u0645\u0633\u062c\u0651\u0644 \u0641\u064a \u0627\u0644\u0643\u0634\u0641)</span><b>' + money(m.paid) + '</b></div>' : '') +

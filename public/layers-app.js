@@ -546,6 +546,8 @@
   /* ---------------- الطبقة 13 + 18: الأسرة والإيصالات جوه كارت الفرد ---------------- */
   const prevCard = S.card;
   S.card = function (root) {
+    const fbC = document.getElementById('filterBar');
+    if (fbC && fbC.parentNode) fbC.parentNode.removeChild(fbC);
     if (typeof prevCard === 'function') prevCard(root);
     const p = hashParts();
     const id = p.q.id;
@@ -595,6 +597,29 @@
       } else {
         wrap.innerHTML = famHtml;
       }
+      /* الطبقة ١٩: بيانات الفرد الكاملة — تليفونات وميلاد ورقم قومي وأخ وملاحظات وأقساط */
+      try {
+        const m = d.member || {};
+        const tel = function (v) {
+          const t = String(v || '').trim();
+          if (!t) return '';
+          return '<a href="tel:' + esc(t.replace(/[^0-9+]/g, '')) + '" class="chip on" style="text-decoration:none">' + esc(t) + '</a>';
+        };
+        const rowD = function (k, v) { return v ? '<div class="row between" style="padding:6px 0"><span class="hint">' + k + '</span><b style="font-size:12.5px">' + v + '</b></div>' : ''; };
+        const phones = [m.phone1, m.phone2, m.phone3].filter(function (x) { return String(x || '').trim(); });
+        const inst = [['القسط الأول', m.p1], ['القسط التاني', m.p2], ['القسط التالت', m.p3]]
+          .map(function (x) { return '<div class="row between" style="padding:4px 0"><span class="hint">' + x[0] + '</span><b>' + nm(x[1] || 0) + ' ج.م</b></div>'; }).join('');
+        const det = document.createElement('div');
+        det.innerHTML = card('بيانات الفرد', esc(m.status || ''), 
+          (phones.length ? '<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px">' + phones.map(tel).join('') + '</div>' : '<div class="hint">مفيش تليفون مسجّل</div>') +
+          rowD('تاريخ الميلاد', esc(m.birth || '')) +
+          rowD('الرقم القومي', esc(m.nid || '')) +
+          (m.sib_name ? rowD('الأخ/الأخت', esc(m.sib_name) + (m.sib_sector ? ' · ' + esc(m.sib_sector) : '')) : '') +
+          rowD('الحالة الصحية', esc(m.health || '')) +
+          rowD('ملاحظات', esc(m.notes || '')) +
+          (money ? '<div style="margin-top:6px">' + inst + '</div>' : ''));
+        page.insertBefore(det, page.children[1] || null);
+      } catch (e) {}
       page.appendChild(wrap);
       const pr = document.getElementById('printRc');
       if (pr) pr.onclick = function () { if (typeof can === 'function' && !can('export')) { if (window.toast) window.toast('الطباعة مقفولة لصلاحيتك — محتاج صلاحية «تصدير» من الأدمن.', 'bad'); return; } window.print(); };
