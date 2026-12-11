@@ -1,4 +1,5 @@
 import json, subprocess, urllib.request, urllib.error, re, time
+import urllib.parse
 TEST = open('/tmp/test_uri.txt').read().strip()
 BASE = 'http://127.0.0.1:3999'
 ADMIN = open('/tmp/tok_test.txt').read().strip()
@@ -50,9 +51,9 @@ chk('the change log opens for the admin', st == 200 and isinstance(ROWS, list), 
 st, j, _ = req('GET', '/api/audit?limit=5', tok=ADMIN)
 R5 = (j or {}).get('rows') or (j or {}).get('audit') or []
 chk('the change log respects the limit', st == 200 and len(R5) <= 5, 'n=%d' % len(R5))
-st, j, _ = req('GET', '/api/audit?who=كيرلس&from=2026-12-01&to=2026-12-31', tok=ADMIN)
+st, j, _ = req('GET', '/api/audit?who=' + urllib.parse.quote('كيرلس') + '&from=2026-12-01&to=2026-12-31', tok=ADMIN)
 chk('the change log filters by person and date', st == 200, st)
-st, j, _ = req('GET', '/api/audit?q=دفعة', tok=ADMIN)
+st, j, _ = req('GET', '/api/audit?q=' + urllib.parse.quote('دفعة'), tok=ADMIN)
 chk('the change log search works', st == 200, st)
 st, j, _ = req('GET', '/api/audit', tok=T2)
 chk('a role without the accounts/audit permission is refused the change log (403)', st == 403, '%s %s' % (st, str(j)[:70]))

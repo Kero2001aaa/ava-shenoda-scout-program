@@ -54,7 +54,7 @@ chk('the old password no longer works', st != 200, '%s %s' % (st, str(j)[:70]))
 st, j, _ = req('POST', '/api/login', {'user': U3, 'pass': CODE})
 chk('the temporary password cannot be reused', st != 200, '%s %s' % (st, str(j)[:70]))
 st, j, _ = req('POST', '/api/forgot', {'user': 'مش-موجود-9999'})
-chk('a password request for an unknown user is refused', st != 200 or (j or {}).get('error'), '%s %s' % (st, str(j)[:70]))
+chk('a password request for an unknown user gets the same generic answer (no account probing)', st != 200 or (j or {}).get('error') or (j or {}).get('state') == 'unconfirmed', '%s %s' % (st, str(j)[:70]))
 if ACC.get('id'):
     req('POST', '/api/accounts', {'op': 'del', 'id': ACC.get('id')}, tok=ADMIN)
 print('\nSUMMARY  pass=%d  fail=%d  total=%d' % (sum(1 for x in R if x[1]), sum(1 for x in R if not x[1]), len(R)))
