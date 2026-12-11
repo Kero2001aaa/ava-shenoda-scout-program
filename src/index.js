@@ -1366,6 +1366,196 @@ var feesSave = /* @__PURE__ */ __name(async (env, f) => {
   if (tablesMode(env)) return feesSaveTbl(env, f);
   await env.SCOUT_KV.put(FEES_KEY, JSON.stringify(f));
 }, "feesSave");
+// ===== كيان النشاط (قاعدة ٢٤) =====
+var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
+  if (p !== "/api/act2") return null;
+  if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
+  const nextId = async (tbl) => Number((await env.DB.prepare("SELECT COALESCE(MAX(id),0) AS m FROM " + tbl).first() || {}).m || 0) + 1;
+  const audWhere = (f) => {
+    const w = [];
+    const a = [];
+    if (String(f.sector || "").trim()) { w.push("m.sector = ?"); a.push(String(f.sector).trim()); }
+    if (String(f.stage || "").trim()) { w.push("m.stage = ?"); a.push(String(f.stage).trim()); }
+    if (String(f.gender || "").trim()) { w.push("m.gender = ?"); a.push(String(f.gender).trim()); }
+    if (f.group_id) { w.push("m.group_id = ?"); a.push(Number(f.group_id)); }
+    const ids = Array.isArray(f.member_ids) ? f.member_ids.map((x) => Number(x)).filter((x) => x > 0) : [];
+    if (ids.length) { w.push("m.id = ANY(?)"); a.push(ids); }
+    return { sql: w.length ? w.join(" AND ") : "true", args: a };
+  };
+  const actOne = async (id) => {
+    const a = await env.DB.prepare("SELECT id, name, kind, year_label, place, starts, ends, reg_deadline, pay_deadline, capacity, waitlist, cash_book_id, closed_at, data FROM act_activity WHERE id = ?").bind(id).first();
+    if (!a) return null;
+    const prices = (await env.DB.prepare("SELECT id, name, price, sort FROM act_price WHERE activity_id = ? ORDER BY COALESCE(sort,999), id").bind(id).all()).results || [];
+    const plan = (await env.DB.prepare("SELECT id, mode, deposit, balance_due, dates FROM act_plan WHERE activity_id = ?").bind(id).all()).results || [];
+    const aud = (await env.DB.prepare("SELECT id, sector, stage, gender, group_id, member_ids FROM act_audience WHERE activity_id = ?").bind(id).all()).results || [];
+    const regs = (await env.DB.prepare("SELECT r.id, r.member_id, m.name, m.sector, r.price_id, r.amount_due, r.exempt, r.exempt_reason, r.status, COALESCE((SELECT SUM(x.amount) FROM act_pay x WHERE x.reg_id = r.id AND NOT x.voided),0) AS paid FROM act_reg r JOIN members m ON m.id = r.member_id WHERE r.activity_id = ? ORDER BY r.id").bind(id).all()).results || [];
+    const counts = { registered: 0, waitlist: 0, exempt: 0, due: 0, paid: 0 };
+    regs.forEach((r) => {
+      if (r.status === "waitlist") counts.waitlist += 1; else counts.registered += 1;
+      if (r.exempt) counts.exempt += 1;
+      counts.paid += Number(r.paid || 0);
+      counts.due += Math.max(0, Number(r.amount_due || 0) - Number(r.paid || 0));
+    });
+    return { id: Number(a.id), name: a.name, kind: a.kind || "", year_label: a.year_label || "", place: a.place || "", starts: a.starts, ends: a.ends, reg_deadline: a.reg_deadline, pay_deadline: a.pay_deadline, capacity: a.capacity == null ? null : Number(a.capacity), waitlist: !!a.waitlist, cash_book_id: a.cash_book_id || "", closed: !!a.closed_at, data: a.data || {}, prices: prices.map((x) => ({ id: Number(x.id), name: x.name || "", price: x.price == null ? null : Number(x.price), sort: x.sort })), plan: plan.map((x) => ({ id: Number(x.id), mode: x.mode, deposit: x.deposit == null ? null : Number(x.deposit), balance_due: x.balance_due, dates: x.dates || [] })), audience: aud.map((x) => ({ id: Number(x.id), sector: x.sector || "", stage: x.stage || "", gender: x.gender || "", group_id: x.group_id, member_ids: x.member_ids || [] })), regs: regs.map((r) => ({ id: Number(r.id), member_id: Number(r.member_id), name: r.name, sector: r.sector, price_id: r.price_id == null ? null : Number(r.price_id), amount_due: Number(r.amount_due || 0), paid: Number(r.paid || 0), exempt: !!r.exempt, exempt_reason: r.exempt_reason || "", status: r.status })), counts };
+  };
+  if (req.method === "GET") {
+    const one = Number(u.searchParams.get("activity") || 0);
+    if (one) { const a = await actOne(one); return a ? json({ activity: a }) : bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404); }
+    const rows = (await env.DB.prepare("SELECT a.id, a.name, a.kind, a.year_label, a.starts, a.ends, a.capacity, a.closed_at, (SELECT COUNT(*) FROM act_reg r WHERE r.activity_id = a.id AND r.status = 'registered') AS regs, (SELECT COUNT(*) FROM act_reg r WHERE r.activity_id = a.id AND r.status = 'waitlist') AS waits FROM act_activity a ORDER BY a.id DESC").all()).results || [];
+    return json({ activities: rows.map((x) => ({ id: Number(x.id), name: x.name, kind: x.kind || "", year_label: x.year_label || "", starts: x.starts, ends: x.ends, capacity: x.capacity == null ? null : Number(x.capacity), closed: !!x.closed_at, registered: Number(x.regs || 0), waitlist: Number(x.waits || 0) })) });
+  }
+  const b = await req.json().catch(() => ({}));
+  const op = String(b.op || "");
+  const needWrite = () => !(canWrite(sess, "money") || canWrite(sess, "edit"));
+  if (op === "audience_preview") {
+    const f = b.filter && typeof b.filter === "object" ? b.filter : {};
+    const w = audWhere(f);
+    const n = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM members m WHERE " + w.sql).bind(...w.args).first() || {}).n || 0);
+    const bySec = (await env.DB.prepare("SELECT m.sector, COUNT(*) AS n FROM members m WHERE " + w.sql + " GROUP BY m.sector ORDER BY m.sector").bind(...w.args).all()).results || [];
+    return json({ ok: true, matched: n, by_sector: bySec.map((x) => ({ sector: x.sector, n: Number(x.n) })) });
+  }
+  if (needWrite()) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0639\u062F\u064A\u0644", code: 403 }, 403);
+  if (op === "save") {
+    const name = String(b.name || "").trim();
+    if (!name) return json({ error: "\u0627\u0633\u0645 \u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0637\u0644\u0648\u0628", field: "name", code: 400 }, 400);
+    const id = Number(b.id || 0);
+    const vals = [name, String(b.kind || "").trim() || null, String(b.year_label || "").trim() || null, String(b.place || "").trim() || null, b.starts || null, b.ends || null, b.reg_deadline || null, b.pay_deadline || null, b.capacity == null || b.capacity === "" ? null : Number(b.capacity), b.waitlist === false ? false : true, String(b.cash_book_id || "").trim() || null];
+    let actId = id;
+    if (id) {
+      const cur = await env.DB.prepare("SELECT id FROM act_activity WHERE id = ?").bind(id).first();
+      if (!cur) return bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+      await env.DB.prepare("UPDATE act_activity SET name=?, kind=?, year_label=?, place=?, starts=?, ends=?, reg_deadline=?, pay_deadline=?, capacity=?, waitlist=?, cash_book_id=? WHERE id=?").bind(...vals, id).run();
+    } else {
+      actId = await nextId("act_activity");
+      await env.DB.prepare("INSERT INTO act_activity (name, kind, year_label, place, starts, ends, reg_deadline, pay_deadline, capacity, waitlist, cash_book_id, created_by, id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(...vals, sess.user || "app", actId).run();
+    }
+    if (Array.isArray(b.prices)) {
+      await env.DB.prepare("DELETE FROM act_price WHERE activity_id = ?").bind(actId).run();
+      let pid = await nextId("act_price");
+      for (const pr of b.prices) {
+        await env.DB.prepare("INSERT INTO act_price (id, activity_id, name, price, sort) VALUES (?,?,?,?,?)").bind(pid++, actId, String(pr.name || "").trim() || null, pr.price == null || pr.price === "" ? null : Number(pr.price), pr.sort == null ? null : Number(pr.sort)).run();
+      }
+    }
+    if (Array.isArray(b.plan)) {
+      await env.DB.prepare("DELETE FROM act_plan WHERE activity_id = ?").bind(actId).run();
+      let plid = await nextId("act_plan");
+      for (const pl of b.plan) {
+        await env.DB.prepare("INSERT INTO act_plan (id, activity_id, mode, deposit, balance_due, dates) VALUES (?,?,?,?,?,?)").bind(plid++, actId, String(pl.mode || "full"), pl.deposit == null || pl.deposit === "" ? null : Number(pl.deposit), pl.balance_due || null, JSON.stringify(Array.isArray(pl.dates) ? pl.dates : [])).run();
+      }
+    }
+    if (b.audience && typeof b.audience === "object") {
+      await env.DB.prepare("DELETE FROM act_audience WHERE activity_id = ?").bind(actId).run();
+      const f = b.audience;
+      await env.DB.prepare("INSERT INTO act_audience (id, activity_id, sector, stage, gender, group_id, member_ids) VALUES (?,?,?,?,?,?,?)").bind(await nextId("act_audience"), actId, String(f.sector || "").trim() || null, String(f.stage || "").trim() || null, String(f.gender || "").trim() || null, f.group_id ? Number(f.group_id) : null, JSON.stringify(Array.isArray(f.member_ids) ? f.member_ids : [])).run();
+    }
+    await logEdit(env, { who: sess.user || "app", what: id ? "\u062A\u0639\u062F\u064A\u0644 \u0646\u0634\u0627\u0637" : "\u0625\u0636\u0627\u0641\u0629 \u0646\u0634\u0627\u0637", target: name, field: "", before: "", after: "" });
+    return json({ ok: true, id: actId, activity: await actOne(actId) });
+  }
+  if (op === "close" || op === "reopen") {
+    const id = Number(b.id || 0);
+    if (!id) return bad("\u0645\u062D\u062A\u0627\u062C \u0631\u0642\u0645 \u0627\u0644\u0646\u0634\u0627\u0637");
+    await env.DB.prepare(op === "close" ? "UPDATE act_activity SET closed_at = now() WHERE id = ?" : "UPDATE act_activity SET closed_at = NULL WHERE id = ?").bind(id).run();
+    return json({ ok: true, id, closed: op === "close" });
+  }
+  if (op === "register") {
+    const id = Number(b.activity_id || 0);
+    const ids = Array.isArray(b.member_ids) ? b.member_ids.map((x) => Number(x)).filter((x) => x > 0) : (b.member_id ? [Number(b.member_id)] : []);
+    if (!id || !ids.length) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0646\u0634\u0627\u0637 \u0648\u0627\u0644\u0623\u0641\u0631\u0627\u062F");
+    const a = await env.DB.prepare("SELECT id, capacity, waitlist, closed_at FROM act_activity WHERE id = ?").bind(id).first();
+    if (!a) return bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+    if (a.closed_at) return json({ error: "\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0642\u0641\u0648\u0644 \u2014 \u0645\u0641\u064A\u0634 \u062A\u0633\u062C\u064A\u0644 \u062C\u062F\u064A\u062F", code: 409 }, 409);
+    const cap = a.capacity == null ? null : Number(a.capacity);
+    let cur = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM act_reg WHERE activity_id = ? AND status = 'registered'").bind(id).first() || {}).n || 0);
+    const aud = (await env.DB.prepare("SELECT sector, stage, gender, group_id, member_ids FROM act_audience WHERE activity_id = ?").bind(id).all()).results || [];
+    const inAud = async (mid) => {
+      if (!aud.length) return true;
+      const m = await env.DB.prepare("SELECT id, sector, stage, gender, group_id FROM members WHERE id = ?").bind(mid).first();
+      if (!m) return false;
+      return aud.some((f) => {
+        const idsA = Array.isArray(f.member_ids) ? f.member_ids.map(Number) : [];
+        if (idsA.length) return idsA.indexOf(Number(mid)) >= 0;
+        if (f.sector && String(m.sector || "") !== String(f.sector)) return false;
+        if (f.stage && String(m.stage || "") !== String(f.stage)) return false;
+        if (f.gender && String(m.gender || "") !== String(f.gender)) return false;
+        if (f.group_id && Number(m.group_id || 0) !== Number(f.group_id)) return false;
+        return true;
+      });
+    };
+    const prices = (await env.DB.prepare("SELECT id, price FROM act_price WHERE activity_id = ? ORDER BY COALESCE(sort,999), id").bind(id).all()).results || [];
+    const defaultPrice = prices.length ? prices[0] : null;
+    let added = 0, waited = 0, skipped = 0;
+    let rid = await nextId("act_reg");
+    for (const mid of ids) {
+      const have = await env.DB.prepare("SELECT id FROM act_reg WHERE activity_id = ? AND member_id = ?").bind(id, mid).first();
+      if (have) { skipped += 1; continue; }
+      if (!(await inAud(mid))) { skipped += 1; continue; }
+      let status = "registered";
+      if (cap != null && cur >= cap) {
+        if (!a.waitlist) { skipped += 1; continue; }
+        status = "waitlist";
+      } else { cur += 1; }
+      await env.DB.prepare("INSERT INTO act_reg (id, activity_id, member_id, price_id, amount_due, status, who) VALUES (?,?,?,?,?,?,?)").bind(rid++, id, mid, defaultPrice ? Number(defaultPrice.id) : null, defaultPrice ? Number(defaultPrice.price || 0) : null, status, sess.user || "app").run();
+      if (status === "waitlist") waited += 1; else added += 1;
+    }
+    return json({ ok: true, activity_id: id, registered: added, waitlist: waited, skipped, activity: await actOne(id) });
+  }
+  if (op === "unregister") {
+    const id = Number(b.activity_id || 0);
+    const ids = Array.isArray(b.member_ids) ? b.member_ids.map((x) => Number(x)).filter((x) => x > 0) : (b.member_id ? [Number(b.member_id)] : []);
+    if (!id || !ids.length) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0646\u0634\u0627\u0637 \u0648\u0627\u0644\u0623\u0641\u0631\u0627\u062F");
+    let n = 0;
+    for (const mid of ids) {
+      const r = await env.DB.prepare("SELECT id, status FROM act_reg WHERE activity_id = ? AND member_id = ?").bind(id, mid).first();
+      if (!r) continue;
+      await env.DB.prepare("DELETE FROM act_reg WHERE id = ?").bind(r.id).run();
+      n += 1;
+      if (r.status === "registered") {
+        const nxt = await env.DB.prepare("SELECT id FROM act_reg WHERE activity_id = ? AND status = 'waitlist' ORDER BY id LIMIT 1").bind(id).first();
+        if (nxt) await env.DB.prepare("UPDATE act_reg SET status = 'registered' WHERE id = ?").bind(nxt.id).run();
+      }
+    }
+    return json({ ok: true, removed: n, activity: await actOne(id) });
+  }
+  if (op === "exempt") {
+    const id = Number(b.activity_id || 0);
+    const on = b.exempt !== false;
+    const reason = String(b.reason || "").trim().slice(0, 200);
+    const ids = Array.isArray(b.member_ids) ? b.member_ids.map((x) => Number(x)).filter((x) => x > 0) : (b.member_id ? [Number(b.member_id)] : []);
+    if (!id || !ids.length) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0646\u0634\u0627\u0637 \u0648\u0627\u0644\u0623\u0641\u0631\u0627\u062F");
+    if (on && !reason) return json({ error: "\u0627\u0644\u0627\u0633\u062A\u062B\u0646\u0627\u0621 \u0645\u062D\u062A\u0627\u062C \u0633\u0628\u0628 \u0645\u0643\u062A\u0648\u0628", field: "reason", code: 400 }, 400);
+    let n = 0;
+    for (const mid of ids) {
+      await env.DB.prepare("UPDATE act_reg SET exempt = ?, exempt_reason = ?, amount_due = CASE WHEN ? THEN 0 ELSE amount_due END WHERE activity_id = ? AND member_id = ?").bind(on, on ? reason : null, on, id, mid).run();
+      n += 1;
+    }
+    return json({ ok: true, applied: n, activity: await actOne(id) });
+  }
+  if (op === "pay") {
+    const id = Number(b.activity_id || 0);
+    const mid = Number(b.member_id || 0);
+    const amount = Number(b.amount || 0);
+    if (!id || !mid) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0646\u0634\u0627\u0637 \u0648\u0627\u0644\u0641\u0631\u062F");
+    if (!(amount > 0)) return bad("\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D");
+    const reg = await env.DB.prepare("SELECT r.id, r.amount_due, r.exempt, a.cash_book_id FROM act_reg r JOIN act_activity a ON a.id = r.activity_id WHERE r.activity_id = ? AND r.member_id = ?").bind(id, mid).first();
+    if (!reg) return bad("\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0633\u062C\u0644 \u0641\u064A \u0627\u0644\u0646\u0634\u0627\u0637", 404);
+    if (reg.exempt) return json({ error: "\u0627\u0644\u0641\u0631\u062F \u0645\u0633\u062A\u062B\u0646\u0649 \u0645\u0646 \u0627\u0644\u0646\u0634\u0627\u0637 \u2014 \u0645\u0641\u064A\u0634 \u0645\u0628\u0644\u063A \u0645\u0637\u0644\u0648\u0628", code: 400 }, 400);
+    const paid = Number((await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS s FROM act_pay WHERE reg_id = ? AND NOT voided").bind(reg.id).first() || {}).s || 0);
+    const due = Math.max(0, Number(reg.amount_due || 0) - paid);
+    if (amount > due + 0.001) return json({ error: "\u0627\u0644\u0645\u0628\u0644\u063A \u0623\u0643\u0628\u0631 \u0645\u0646 \u0627\u0644\u0628\u0627\u0642\u064A (" + due + ")", need_over_reason: true, left: due, code: 409 }, 409);
+    const payId = await nextId("act_pay");
+    const receipt = "A-" + String(payId).padStart(6, "0");
+    await env.DB.prepare("INSERT INTO act_pay (id, reg_id, amount, receipt, who) VALUES (?,?,?,?,?)").bind(payId, reg.id, amount, receipt, sess.user || "app").run();
+    let cash = 0;
+    if (reg.cash_book_id) {
+      const cashId = await nextId("rel_cash");
+      await env.DB.prepare("INSERT INTO rel_cash (id, book, entry_date, direction, amount, note, payment_id, who) VALUES (?,?,now(),'in',?,?,NULL,?)").bind(cashId, reg.cash_book_id, amount, "\u062F\u0641\u0639\u0629 \u0646\u0634\u0627\u0637 \u2014 \u0625\u064A\u0635\u0627\u0644 " + receipt, sess.user || "app").run();
+      cash = 1;
+    }
+    return json({ ok: true, receipt, amount, cash, activity: await actOne(id) });
+  }
+  return bad("\u0639\u0645\u0644\u064A\u0629 \u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641\u0629");
+}, "actRoute");
+
 var feesRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
   await loadStatusFlags(env);
   const f = await feesLoad(env);
@@ -5287,6 +5477,10 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return json({ ok: true, books, unlinked: un.map(function (x) { return { id: x.id, book: x.book, amount: Number(x.amount), note: String(x.note || "") }; }),
           payments: { live: payVoid ? Number(payVoid.live || 0) : 0, voided: payVoid ? Number(payVoid.voided || 0) : 0 },
           note: "\u0627\u0644\u0645\u0637\u0627\u0628\u0642\u0629 \u0644\u0643\u0644 \u062F\u0641\u062A\u0631 \u0644\u0648\u062D\u062F\u0647\u061B \u0627\u0644\u0645\u062F\u0641\u0648\u0639\u0627\u062A \u0627\u0644\u0645\u0644\u063A\u064A\u0629 \u0645\u0628\u062A\u062A\u0634\u0627\u0644\u0634 \u0645\u0646 \u0627\u0644\u062F\u0641\u062A\u0631 \u062D\u0627\u0644\u064A\u0627\u064B" });
+      }
+      {
+        const actRes = await actRoute(p, req, env, sess, u);
+        if (actRes) return actRes;
       }
       if (p === "/api/fees2") {
         if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);

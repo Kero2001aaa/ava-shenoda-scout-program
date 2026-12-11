@@ -1,0 +1,42 @@
+# سجل التنفيذ (Execution Ledger) — برنامج مجموعة أڤا شنودة
+
+الحالة الحقيقية لآخر تحديث: ٢٠٢٦-١٢-١١ · الفرع `slice2-writes` · الحيّة `74ac08c` (مفيش نشر)
+البروتوكول الحاكم: `docs/PROTOCOL.md` (v2) · النسخة القديمة محفوظة في `docs/PROTOCOL-v1.md`
+
+## المرحلة ٠ — الاكتشاف والخط الأساسي
+| البند | الحالة | الدليل |
+|---|---|---|
+| بنية المشروع والمفاتيح (server.js + src/index.js + public/*.js) | VERIFIED | جرد كامل اتسلم في تقرير منفصل |
+| قاعدة البيانات (39 جدول) وجرد الأعمدة | VERIFIED | schema من information_schema |
+| خط أساس الفحوصات | VERIFIED | attendance_invariants 18/18 · status_switches 6/6 · ledger_money 18/18 · fee_exempt 14/14 · fee_rollover 11/11 · activity_entity 13/15 (قيد الإصلاح) |
+| الفحوصات الموروثة (selftest/metatest/temptest) | BLOCKED | قديمة وبتقيس شاشات اتغيّرت — محتاجة إعادة كتابة |
+
+## البوابات (Gates)
+| البوابة | الحالة | ملاحظة |
+|---|---|---|
+| GATE 1 Discovery | VERIFIED | المرحلة ٠ |
+| GATE 2 Planning | IN PROGRESS | خطة ١٥ مرحلة في شيت المتابعة |
+| GATE 3 Implementation | IN PROGRESS | شغل على الفرع بس |
+| GATE 4 Unit | VERIFIED | فحوصات لكل خطوة |
+| GATE 5 Integration | IN PROGRESS | مفيش اختبار تكامل شامل لسه |
+| GATE 6 Regression | IN PROGRESS | بيعاد تشغيل الفحوصات بعد كل خطوة |
+| GATE 7 End-to-End | NOT STARTED | محتاج شاشات + متصفح |
+| GATE 8 Milestone | NOT STARTED | بعد كل مرحلة |
+
+## الخطوات
+| ID | الهدف | التغييرات | الفحوصات | الحالة |
+|---|---|---|---|---|
+| S-01 | قوائم القطاعات والمراحل | lk_sector ١١ · lk_stage ١٨ · سلالم الكود | صفر خارج القوائم · تنبيه السلم = 0 | VERIFIED |
+| S-02 | تنضيف البيانات (مسافات/تليفونات) | ١٧٢٢ خانة · ٩٨ خانة اتشالت بأمر Kero | مقارنة الشيتات ٨ ضد القاعدة: صفر ناقص غير مفسّر | VERIFIED |
+| S-03 | المطلوب من الرسوم في كل الشاشات | FEE_REQ/REQ_DEFINED · empty_state | status_switches 6/6 | VERIFIED |
+| S-04 | رسم الاشتراك السنوي + ربط ٢٥٨١ | lk_fee fee-sub-2026 (100/2026) | المطلوب 258100 · مستثنى 0 | VERIFIED |
+| S-05 | تعديل الرسوم من جوه البرنامج | /api/fees2 list/save/link | تغيير السعر بيحرّك المطلوب فوراً | VERIFIED |
+| S-06 | الاستثناء فردي وجماعي بفلتر | exempt · exempt_bulk · undo_exempt · preview | fee_exempt 14/14 | VERIFIED |
+| S-07 | التجديد السنوي والاستثناءات المنتقلة | recurring · rollover · review_list/clear | fee_rollover 11/11 | VERIFIED |
+| S-08 | كيان النشاط | act_activity/price/plan/audience/reg/pay | activity_entity 13/15 — FAILED (عيب في الفحص) | IN PROGRESS |
+| S-09 | شاشات النشاط والمراجعة | — | — | NOT STARTED |
+
+## مخاطر مفتوحة
+- الفحوصات القديمة (selftest/metatest/temptest) مش محدّثة وبتحسب على شاشات قديمة.
+- الشاشات الجديدة (المراجعة/النشاط) لسه مش مبنية بسبب إيقاف التصميم.
+- مفيش اختبار تكامل شامل واحد بيربط كل المسارات.
