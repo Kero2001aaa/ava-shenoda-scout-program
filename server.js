@@ -5,7 +5,7 @@ import http from 'node:http';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import worker from './src/index.js';
+import worker, { tblDocLoad } from './src/index.js';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { zipStore, walk } from './src/archive.js';
@@ -26,6 +26,17 @@ let pool = null;
 const txCtx = new AsyncLocalStorage();
 const mem = new Map();          // used only when there is no DATABASE_URL
 const CACHE = new Map();        // key -> text, process memory
+/* كاش ردود الشاشات: كان بيتحفظ في جدول kv، فكان بيخلّي الجدول مليان صفوف مالهاش لازمة.
+   بقى في ذاكرة العملية بس — نفس السرعة، والجدول kv بيفضل فاضي. */
+const RCACHE = new Map();       // response cache: key -> text (process memory only)
+const RCACHE_MAX = 4000;        // سقف بسيط عشان الذاكرة ماتكبرش
+function isCacheKey(k) {
+  const s = String(k || '');
+  return s.indexOf('c:') === 0 || s.indexOf('last:') === 0;
+}
+function tablesMode() {
+  return String(process.env.DATA_MODE || '').toLowerCase() === 'tables';
+}
 const CACHE_TTL = 5000;         // ms between version checks
 let verLocal = 0;
 let verChecked = 0;
@@ -66,7 +77,7 @@ async function warmCache() {
   if (!pool) return;
   const r = await pool.query('SELECT k, v FROM kv');
   CACHE.clear();
-  for (const row of r.rows) CACHE.set(row.k, row.v);
+  for (const row of r.rows) { if (!isCacheKey(row.k)) CACHE.set(row.k, row.v); }
   verLocal = await dbVersion();
   verChecked = Date.now();
   const bytes = r.rows.reduce((a, x) => a + (x.v ? x.v.length : 0), 0);
@@ -87,6 +98,7 @@ async function refreshIfStale() {
 }
 
 async function kvGet(k) {
+  if (isCacheKey(k)) return RCACHE.has(k) ? RCACHE.get(k) : null;
   if (!pool) return mem.has(k) ? mem.get(k) : null;
   await refreshIfStale();
   if (CACHE.has(k)) { cacheHits++; return CACHE.get(k); }
@@ -98,6 +110,15 @@ async function kvGet(k) {
 }
 async function kvPut(k, v) {
   const text = typeof v === 'string' ? v : JSON.stringify(v);
+  if (isCacheKey(k)) {
+    if (RCACHE.size >= RCACHE_MAX) {
+      const drop = Math.floor(RCACHE_MAX / 4);
+      let i = 0;
+      for (const kk of RCACHE.keys()) { RCACHE.delete(kk); if (++i >= drop) break; }
+    }
+    RCACHE.set(k, text);
+    return;
+  }
   if (!pool) { mem.set(k, text); return; }
   await pool.query(
     'INSERT INTO kv (k, v, updated_at) VALUES ($1, $2, now()) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = now()',
@@ -108,6 +129,7 @@ async function kvPut(k, v) {
   await bumpVersion();
 }
 async function kvDelete(k) {
+  if (isCacheKey(k)) { RCACHE.delete(k); return; }
   if (!pool) { mem.delete(k); return; }
   await pool.query('DELETE FROM kv WHERE k = $1', [k]);
   CACHE.delete(k);
@@ -116,7 +138,7 @@ async function kvDelete(k) {
 async function kvList() {
   if (!pool) return { keys: [...mem.keys()].map((name) => ({ name })), list_complete: true };
   await refreshIfStale();
-  const r = await pool.query('SELECT k FROM kv ORDER BY k');
+  const r = await pool.query("SELECT k FROM kv WHERE k NOT LIKE 'c:%' AND k NOT LIKE 'last:%' ORDER BY k");
   return { keys: r.rows.map((x) => ({ name: x.k })), list_complete: true };
 }
 
@@ -281,6 +303,15 @@ function envFor() {
    التوقيع بمفتاح مشتق من هاش كلمة سر الأدمن في المخزن، والهاش نفسه مش بيتحط في الأرشيف. */
 const ARCHIVE_TTL_MS = 24 * 60 * 60 * 1000;
 async function archiveSecret() {
+  /* مفتاح توقيع لينك الأرشيف: في وضع الجداول بيتشقّق من هاش كلمة سر الأدمن المحفوظة،
+     فمفيش أي صف بيتكتب في kv. ولو مفيش حساب أدمن بعد، بنرجع للمخزن زي الأول. */
+  if (pool) {
+    try {
+      const r = await pool.query("SELECT hash FROM users WHERE role_id = 'r1' AND hash IS NOT NULL AND hash <> '' ORDER BY created LIMIT 1");
+      const h = r.rows[0] && r.rows[0].hash ? String(r.rows[0].hash) : '';
+      if (h) return 'u:' + h;
+    } catch (e) {}
+  }
   let v = await kvGet('archive_secret');
   if (!v) {
     v = crypto.randomBytes(24).toString('hex');
@@ -323,9 +354,14 @@ async function buildArchive() {
     if (/\.(bundle|pdf)$/i.test(rel)) continue;
     try { push(rel, await fsp.readFile(path.join(HERE, rel))); } catch {}
   }
-  const docRaw = await kvGet('db_v1');
   let doc = {};
-  try { doc = JSON.parse(docRaw || '{}'); } catch {}
+  if (tablesMode()) {
+    /* وضع الجداول: الأرشيف بياخد البيانات من الجداول نفسها، مش من المستند القديم في kv */
+    try { doc = await tblDocLoad(envFor()); } catch (e) { console.log('[archive] tables doc failed:', e && e.message); doc = {}; }
+  } else {
+    const docRaw = await kvGet('db_v1');
+    try { doc = JSON.parse(docRaw || '{}'); } catch {}
+  }
   /* المستند فيه نسخة من كل المفاتيح، فبنشيل منها كلمات السر والجلسات والنسخ الاحتياطية */
   const scrub = (o) => {
     if (Array.isArray(o)) return o.map(scrub);
@@ -347,7 +383,7 @@ async function buildArchive() {
   }
   push('data/document.json', JSON.stringify(doc, null, 1));
   const list = await kvList();
-  const kvNames = (list.keys || []).map((k) => k.name);
+  const kvNames = tablesMode() ? [] : (list.keys || []).map((k) => k.name);
   for (const k of kvNames) {
     if (SENSITIVE_KEY.test(k)) continue;
     if (k.startsWith('backup')) continue;
@@ -403,8 +439,8 @@ async function buildArchive() {
 - \`server.js\` — السيرفر بتاع Render (Node). بيقرا المستند من Postgres/Neon وبيقدّم الشاشات والـAPI.
 - \`src/\` — كود البرنامج: \`index.js\` فيه كل الراوتس والشاشات، و\`archive.js\` بيبني أرشيف ZIP من غير مكتبات.
 - \`public/\` — ملفات الواجهة اللي المتصفح بيحمّلها (index.html, app-live.js, layers-app.js, screens2.js, style.css ...).
-- \`data/document.json\` — المستند الكامل زي ما هو مخزّن (الأعضاء، المدفوعات، الإعدادات ...).
-- \`data/kv/\` — كل مفتاح في المخزن كملف JSON لوحده (من غير أي مفاتيح فيها جلسات أو كلمات سر أو توكنات).
+- \`data/document.json\` — المستند الكامل زي ما هو مخزّن (الأعضاء، المدفوعات، الإعدادات ...). في وضع الجداول بيتجاب من الجداول مباشرة.
+- \`data/kv/\` — كل مفتاح في المخزن كملف JSON لوحده (من غير أي مفاتيح فيها جلسات أو كلمات سر أو توكنات). في وضع الجداول الفولدر ده بيكون فاضي.
 - \`data/csv/\` — جداول CSV جاهزة تفتح في Excel: الأعضاء، المدفوعات، الحسابات، مسؤولو الموافقات، سجل التعديلات.
 - \`reference/reference.html\` — صفحة المرجع زي ما بتظهر في البرنامج.
 - \`reference/reference.md\` — نفس المرجع نص Markdown.

@@ -7912,7 +7912,8 @@ __name(runTests, "runTests");
 export {
   index_default as default,
   gateOf,
-  stripRow
+  stripRow,
+  tblDocLoad
 };
 
 /* ===== src/publicmap.js — خرائط العلاقات (HTML + SVG) ===== */
