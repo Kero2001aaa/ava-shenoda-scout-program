@@ -5155,6 +5155,18 @@ if (p === "/api/master-pass" && req.method === "POST") {
           installments: [Number(mS.p1 || 0), Number(mS.p2 || 0), Number(mS.p3 || 0)],
           rule: "\u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0645\u0646 \u0633\u0639\u0631 \u0627\u0644\u0641\u0626\u0629 \u0644\u0648 \u0645\u0648\u062C\u0648\u062F\u060C \u0648\u0625\u0644\u0627 \u0645\u0646 \u0642\u064A\u0645\u0629 \u0627\u0644\u0634\u064A\u062A \u0632\u064A \u0645\u0627 \u0647\u064A\u0629 \u2014 \u0645\u0641\u064A\u0634 \u0643\u062A\u0627\u0628\u0629 \u0641\u0648\u0642 \u0623\u064A \u0642\u064A\u0645\u0629" });
       }
+      /* ===== المرحلة ٥ / G7: مطابقة كل دفتر خزنة مع مدفوعاته — قراءة بس ===== */
+      if (p === "/api/books/recon" && req.method === "GET") {
+        if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
+        if (!(canSee(sess, "money") || canSee(sess, "paid"))) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \u0641\u0644\u0648\u0633" }, 403);
+        const rowsB = (await env.DB.prepare("SELECT c.book, COUNT(*) AS entries, COALESCE(SUM(c.amount),0) AS book_sum, COUNT(*) FILTER (WHERE c.payment_id IS NOT NULL) AS linked, COALESCE(SUM(c.amount) FILTER (WHERE c.payment_id IS NOT NULL),0) AS linked_sum, COUNT(*) FILTER (WHERE c.payment_id IS NULL) AS unlinked, COALESCE(SUM(c.amount) FILTER (WHERE c.payment_id IS NULL),0) AS unlinked_sum FROM rel_cash c GROUP BY c.book ORDER BY c.book").all()).results || [];
+        const un = (await env.DB.prepare("SELECT id, book, amount, note FROM rel_cash WHERE payment_id IS NULL ORDER BY book, id").all()).results || [];
+        const payVoid = await env.DB.prepare("SELECT COALESCE(SUM(amount) FILTER (WHERE COALESCE(voided,'0') <> '1'),0) AS live, COALESCE(SUM(amount) FILTER (WHERE COALESCE(voided,'0') = '1'),0) AS voided FROM rel_payment").first();
+        const books = rowsB.map(function (r) { return { book: r.book, entries: Number(r.entries), book_sum: Number(r.book_sum), linked: Number(r.linked), linked_sum: Number(r.linked_sum), unlinked: Number(r.unlinked), unlinked_sum: Number(r.unlinked_sum), diff_linked_vs_book: Number(r.book_sum) - Number(r.linked_sum) }; });
+        return json({ ok: true, books, unlinked: un.map(function (x) { return { id: x.id, book: x.book, amount: Number(x.amount), note: String(x.note || "") }; }),
+          payments: { live: payVoid ? Number(payVoid.live || 0) : 0, voided: payVoid ? Number(payVoid.voided || 0) : 0 },
+          note: "\u0627\u0644\u0645\u0637\u0627\u0628\u0642\u0629 \u0644\u0643\u0644 \u062F\u0641\u062A\u0631 \u0644\u0648\u062D\u062F\u0647\u061B \u0627\u0644\u0645\u062F\u0641\u0648\u0639\u0627\u062A \u0627\u0644\u0645\u0644\u063A\u064A\u0629 \u0645\u0628\u062A\u062A\u0634\u0627\u0644\u0634 \u0645\u0646 \u0627\u0644\u062F\u0641\u062A\u0631 \u062D\u0627\u0644\u064A\u0627\u064B" });
+      }
       if (p === "/api/fees") {
       if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644", code: 401 }, 401);
       const feeRes = await feesRoute(p, req, env, sess, u);
