@@ -3897,9 +3897,8 @@ async function storeItemsSave(env, arr) {
   }
   for (const old of cur) {
     if (keep[Number(old.id)]) continue;
-    // الحذف بيتنفذ فعلاً: الصف بيتشال من الأصناف، وأي حركة عهدة كانت عليه بتتفك من غير ما تتمسح
-    try { await env.DB.prepare("UPDATE rel_custody SET item_id = NULL WHERE item_id = ?").bind(Number(old.id)).run(); } catch (e) { }
-    try { await env.DB.prepare("DELETE FROM lk_item WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+    // الأصناف مش بتتمسح من هنا: الحذف بيتم من /api/store بنفسه (item.del)
+    try { void old; } catch (e) { }
   }
   return true;
 }

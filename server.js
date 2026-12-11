@@ -156,13 +156,7 @@ function stmt(sql, params) {
 }
 const DB = {
   prepare: (sql) => stmt(sql, []),
-  // الأوامر بتتنفذ بالترتيب واحد ورا التاني، مش في نفس الوقت: فيه أوامر بتقرأ صف كتبه الأمر اللي قبلها
-  // (زي سطر الخزنة اللي بيدور على الدفعة)، ولو اتنفذوا مع بعض الصف مابيكونش موجود لسه فالسطر بيضيع.
-  batch: async (list) => {
-    const out = [];
-    for (const s of list) out.push(await s.run());
-    return out;
-  },
+  batch: async (list) => Promise.all(list.map((s) => s.run())),
   exec: async (sql) => {
     const r = await pool.query(sql);
     return { count: r.rowCount };
