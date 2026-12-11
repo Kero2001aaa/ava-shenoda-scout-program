@@ -6213,6 +6213,14 @@ if (p === "/api/master-pass" && req.method === "POST") {
               docLog(docP, { at: nowC.toISOString(), actor: actor, kind: "payment", memberId: mP.id, member: mP.name, field: "معسكر", before: 0, after: amount, receipt: receiptC, way: way, note: "دفعة معسكر " + actA.name });
               docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowC.toISOString(), receipt: receiptC, voided: false, campId: actA.id });
               await docSave(env, docP);
+              /* الثابت: دفعة المعسكر لازم تتعلّم إنها معسكر، وإلا بتتحسب اشتراك. الربط بالمعسكر بيتم هنا صراحةً. */
+              try {
+                await env.DB.batch([
+                  env.DB.prepare("UPDATE rel_payment SET camp_id = (SELECT id FROM rel_camp ORDER BY (kid = 'camp2027') DESC, id LIMIT 1) WHERE receipt = ?").bind(receiptC)
+                ]);
+              } catch (eCampTag) {
+                return json({ error: "الدفعة اتلغت — ماقدرتش أعلّمها كدفعة معسكر: " + String(eCampTag && eCampTag.message || eCampTag) }, 500);
+              }
               let cashC = 0;
               try {
                 const rawK = await kvRawGet(env, "cash");

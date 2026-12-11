@@ -80,5 +80,29 @@ check("٤-ج دفتر الاشتراك ما اتغيرش بالقيد ده", sub
 check("٤-د فلوس اشتراك الفرد ما اتغيرتش", sql("select coalesce(paid::text,'0') from members where id = " + str(MEMBER)) == member_paid_before)
 check("٤-هـ دفتر المعسكر بيتطابق مع قيوده (القيد اليدوي بلا دفعة)", camp["diff_linked_vs_book"] == camp["unlinked_sum"], str(camp["diff_linked_vs_book"]) + " vs " + str(camp["unlinked_sum"]))
 
+# ===== مسار المعسكر الكامل: مفيش فلوس معسكر بلا تسجيل =====
+stc, cardd = api("/api/card?id=" + str(MEMBER))
+mkey = (cardd.get("member") or {}).get("k") or ""
+check("٥-أ مفتاح الفرد متاح للفحص", bool(mkey), mkey)
+camp_book_before = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "camp2027"][0]
+st, unr = api("/api/pay2", "POST", {"key": mkey, "amount": 30, "campId": "camp2027"})
+check("٥-ب دفعة معسكر لفرد مش مسجل مرفوضة", st == 400, str(st) + " " + str(unr.get("error", ""))[:40])
+camp_after_refuse = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "camp2027"][0]
+check("٥-ج المرفوض ماسابش قيد ولا فلوس", camp_after_refuse["entries"] == camp_book_before["entries"], str(camp_book_before["entries"]) + " → " + str(camp_after_refuse["entries"]))
+st, reg = api("/api/act", "POST", {"op": "register", "id": "camp2027", "key": mkey})
+check("٥-د التسجيل في المعسكر نجح", st == 200, st)
+reg_row = sql("select coalesce(amount::text,'0') from rel_camp_reg where member_id = " + str(MEMBER) + " and camp_id = (select id from rel_camp order by id limit 1)")
+check("٥-هـ التسجيل كتب صف بمبلغ المعسكر", reg_row not in ("", "0"), reg_row)
+st, sub_c = api("/api/sub?member=" + str(MEMBER))
+check("٥-و مطلوب المعسكر بقى ظاهر من مصدره", (sub_c.get("camp") or {}).get("required", 0) > 0, str((sub_c.get("camp") or {}).get("required")))
+st, paid_c = api("/api/pay2", "POST", {"key": mkey, "amount": 30, "campId": "camp2027"})
+check("٥-ز دفعة معسكر لفرد مسجل مقبولة", st == 200 and paid_c.get("receipt"), st)
+camp_book_after = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "camp2027"][0]
+check("٥-ح الدفعة دخلت دفتر المعسكر بس", abs(camp_book_after["book_sum"] - (camp_after_refuse["book_sum"] + 30)) < 0.01, str(camp_after_refuse["book_sum"]) + " → " + str(camp_book_after["book_sum"]))
+sub_after_camp = api("/api/sub?member=" + str(MEMBER))[1]
+check("٥-ط اشتراك الفرد ما اتأثرش بدفعة المعسكر", sub_after_camp.get("paid") == sub_c.get("paid"), str(sub_c.get("paid")) + " → " + str(sub_after_camp.get("paid")))
+api("/api/act", "POST", {"op": "unregister", "id": "camp2027", "key": mkey})
+check("٥-ي الإلغاء شال التسجيل", sql("select count(*) from rel_camp_reg where member_id = " + str(MEMBER)) == "0")
+
 print("SUMMARY pass=%d fail=%d" % (P, F))
 raise SystemExit(0 if F == 0 else 1)
