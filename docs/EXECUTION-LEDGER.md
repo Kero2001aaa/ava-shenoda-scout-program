@@ -8,7 +8,7 @@
 |---|---|---|
 | بنية المشروع والمفاتيح (server.js + src/index.js + public/*.js) | VERIFIED | جرد كامل اتسلم في تقرير منفصل |
 | قاعدة البيانات (39 جدول) وجرد الأعمدة | VERIFIED | schema من information_schema |
-| خط أساس الفحوصات | VERIFIED | attendance_invariants 18/18 · status_switches 6/6 · ledger_money 18/18 · fee_exempt 14/14 · fee_rollover 11/11 · activity_entity 20/20 |
+| خط أساس الفحوصات | VERIFIED | attendance_invariants 13 PASS / 0 FAIL · status_switches 6/6 · ledger_money 18/18 · fee_exempt 14/14 · fee_rollover 11/11 · activity_entity 20/20 |
 | الفحوصات الموروثة (selftest/metatest/temptest) | BLOCKED | قديمة وبتقيس شاشات اتغيّرت — محتاجة إعادة كتابة |
 
 ## البوابات (Gates)
