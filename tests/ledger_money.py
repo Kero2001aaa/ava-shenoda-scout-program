@@ -70,6 +70,7 @@ sql("delete from rel_payment where member_id = %d" % MEMBER)
 sql("delete from rel_member_fee where member_id = %d" % MEMBER)
 sql("delete from members where id = %d" % MEMBER)
 sql("delete from rel_cash where note like '%فحص الثوابت%'")
+check("عدد الأفراد رجع ٢٥٨١ بعد تنضيف صف الفحص", sql("select count(*) from members") == "2581", sql("select count(*) from members"))
 
 print("SUMMARY pass=%d fail=%d" % (C.P, C.F))
 raise SystemExit(0 if C.F == 0 else 1)

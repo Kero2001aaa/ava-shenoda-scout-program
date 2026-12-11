@@ -100,6 +100,7 @@ sql("delete from lk_fee where id = 'fee-sw'")
 sql("delete from members where name like 'فحص حالة%'")
 after = api("/api/counts")[1].get("members")
 check("بعد التنضيف العدد رجع زي الأول", after == base_counts, f"{after} vs {base_counts}")
+check("عدد الأفراد في القاعدة ٢٥٨١", sql("select count(*) from members") == "2581", sql("select count(*) from members"))
 
 print(f"\n{P} passed, {F} failed")
 raise SystemExit(1 if F else 0)
