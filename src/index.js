@@ -7068,7 +7068,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
         }, "overlayActs");
         const raw = await kvRawGet(env, "events");
         let list = raw ? JSON.parse(raw) : null;
-        if (!list) {
+        // القايمة الفاضية لازم تتعامل زي مفيش قايمة: من غير كده شاشة الفعاليات تفضل فاضية
+        // ومعسكر الموسم مايبانش خالص لو الجدول اتمسح أو اتقرا فاضي.
+        if (!Array.isArray(list) || !list.length) {
           const rawA = await kvRawGet(env, "acts");
           const acts = rawA ? JSON.parse(rawA) : [];
           const camp = acts.find((a) => a.id === "camp2027") || { regs: [], closed: false };
