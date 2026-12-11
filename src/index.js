@@ -528,13 +528,19 @@ var ruleVal = /* @__PURE__ */ __name(async (env, key, dflt2) => {
 //   PAID_MODE = "hybrid"    → المدفوع = قيمة الشيت + الدفعات اللي لسه مش منعكسة (الموديل القديم)
 // تغيير القرار = تغيير السطر اللي تحت وبس. كل الشاشات والتقارير والقواعد بتقرأ من هنا.
 var PAID_MODE = "payments";
-var PAY_SUM = /* @__PURE__ */ __name((m) => `COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = ${m}.id AND r.voided = 0), 0)`, "PAY_SUM");
+var PAY_SUM = /* @__PURE__ */ __name((m) => `COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = ${m}.id AND r.voided::text = '0'), 0)`, "PAY_SUM");
 var SHEET_PAID = /* @__PURE__ */ __name((m) => `${m}.paid`, "SHEET_PAID");
-var MONEY_EXPR = /* @__PURE__ */ __name((m) => PAID_MODE === "payments" ? `(${PAY_SUM(m)})` : `(${m}.paid + COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = ${m}.id AND r.voided = 0 AND r.reflected = 0), 0))`, "MONEY_EXPR");
+var MONEY_EXPR = /* @__PURE__ */ __name((m) => PAID_MODE === "payments" ? `(${PAY_SUM(m)})` : `(${m}.paid + COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = ${m}.id AND r.voided::text = '0' AND r.reflected = 0), 0))`, "MONEY_EXPR");
 var CAMP_REQ = /* @__PURE__ */ __name((m) => `COALESCE((SELECT SUM(c.price) FROM rel_camp_reg r JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = ${m}.id), 0)`, "CAMP_REQ");
 var CAMP_REG = /* @__PURE__ */ __name((m) => `(SELECT COUNT(*) FROM rel_camp_reg r WHERE r.member_id = ${m}.id)`, "CAMP_REG");
-// المطلوب = مطلوب الفرد المسجّل + سعر المعسكرات اللي هو مسجّل فيها
-var REQ_EXPR = /* @__PURE__ */ __name((m) => `(${m}.req + ${CAMP_REQ(m)})`, "REQ_EXPR");
+// المطلوب = سعر الرسم المرتبط بالفرد (ثابت أو فئة) + سعر المعسكرات اللي هو مسجّل فيها.
+// مفيش رقم مطلوب مخزّن على الفرد: المصدر الوحيد lk_fee / lk_fee_option عن طريق rel_member_fee.
+var FEE_REQ = /* @__PURE__ */ __name((m) => `COALESCE((SELECT CASE WHEN f.kind = 'fixed' THEN COALESCE(f.price, 0) ELSE COALESCE(o.price, 0) END
+  FROM rel_member_fee rf JOIN lk_fee f ON f.id = rf.fee_id LEFT JOIN lk_fee_option o ON o.id = rf.option_id
+  WHERE rf.member_id = ${m}.id AND COALESCE(f.active, true)
+    AND (f.year_label IS NULL OR f.year_label = (SELECT MAX(year_label) FROM lk_fee WHERE year_label IS NOT NULL))), NULL)`, "FEE_REQ");
+var REQ_DEFINED = /* @__PURE__ */ __name((m) => `(${FEE_REQ(m)} IS NOT NULL)`, "REQ_DEFINED");
+var REQ_EXPR = /* @__PURE__ */ __name((m) => `(COALESCE(${FEE_REQ(m)}, 0) + ${CAMP_REQ(m)})`, "REQ_EXPR");
 var MONEY_LEFT = /* @__PURE__ */ __name((m) => `MAX(${REQ_EXPR(m)} - ${MONEY_EXPR(m)}, 0)`, "MONEY_LEFT");
 var nextReceipt = /* @__PURE__ */ __name(async (env) => {
   const c = await kvRawGet(env, "seq");
@@ -1697,6 +1703,7 @@ var MEMBER_FIELDS = {
   birth_month: { max: 10 },
   birth_year: { max: 10 },
   stage_year: { max: 10 },
+  hobbies: { max: 300 },
   school: { max: 120 },
   confessor: { max: 80 },
   area: { max: 80 },
@@ -2582,6 +2589,7 @@ function docMemberOut(m, doc) {
     gender: m.gender || "", school: m.school || "", confessor: m.confessor || "", area: m.area || "",
     address: m.address || "", location: m.location || "",
     birth_day: m.birth_day || "", birth_month: m.birth_month || "", birth_year: m.birth_year || "", stage_year: m.stage_year || "",
+    hobbies: m.hobbies || "",
     phone1: m.phone1, birth: m.birth || "", notes: m.notes || "", p1: m.p1, p2: m.p2, p3: m.p3, paid: docPaid(m, doc), req: docReq(m), camp_req: docCampCharge(m), left_amt: docLeft(m, doc), sheet_paid: m.sheet_paid,
     overpaid: docReq(m) > 0 ? Math.max(0, Number((docPaid(m, doc) - docReq(m)).toFixed(2))) : 0,
     req_rows: docReqRows(m, doc).rows, req_year: docReqRows(m, doc).year, req_total: docReqRows(m, doc).total,
@@ -3013,7 +3021,6 @@ async function docRoute(p, req, env, sess, u) {
     if (nidN) { const eNid = nidCheck(nidN); if (eNid) errsN.nid = eNid; }
     if (!sectorN) errsN.sector = "اختار القطاع";
     else if (Object.keys(STAGE_BY_SECTOR).indexOf(sectorN) < 0) errsN.sector = "القطاع مش من قايمة القطاعات";
-    if (!stageN) errsN.stage = "اختار المرحلة";
     if (notesN.length > 200) errsN.notes = "الملاحظات أقصى ٢٠٠ حرف";
     if (MEMBER_STATUS.indexOf(statusN) < 0) errsN.status = "الحالة لازم تكون: نشط أو غير نشط";
     if (nidN && doc.members.some((x) => nidDigits(x.nid || "") === nidN)) errsN.nid = "الرقم القومي ده مسجل بالفعل لفرد تاني";
@@ -3035,6 +3042,7 @@ async function docRoute(p, req, env, sess, u) {
       gender: String(b.gender || ""), school: String(b.school || ""), confessor: String(b.confessor || ""),
       area: String(b.area || ""), address: String(b.address || ""), location: String(b.location || ""),
       birth_day: String(b.birth_day || ""), birth_month: String(b.birth_month || ""), birth_year: String(b.birth_year || ""), stage_year: String(b.stage_year || ""),
+      hobbies: String(b.hobbies || ""),
       created_at: nowN, created_by: whoN };
     doc.members.push(mN);
     doc.updated_at = nowN;
@@ -3163,7 +3171,7 @@ async function docRoute(p, req, env, sess, u) {
     let unavailable = [];
     let cashSrc = "d1";
     try {
-      const q1 = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_payment r WHERE r.voided = 0 AND NOT EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)").first();
+      const q1 = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_payment r WHERE r.voided::text = '0' AND NOT EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)").first();
       const q3 = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_payment r WHERE r.voided = 1 AND EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)").first();
       const qp = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS s FROM rel_payment WHERE voided = 0").first();
       const qc = await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN direction = 'in' THEN amount ELSE -amount END),0) AS s FROM rel_cash WHERE payment_id IS NOT NULL").first();
@@ -3596,25 +3604,30 @@ async function docRoute(p, req, env, sess, u) {
       "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="members.csv"', "cache-control": "no-store" } });
   }
   if (p === "/api/money") {
-    if (!money && !paid) return json({ error: "ممنوع — مالكش صلاحية" }, 403);
-    const doc = await dataDoc(env);
-    const rule = "المدفوع = مجموع الأقساط المسجلة على الفرد (أو قيمة الشيت لو مفيش أقساط)";
+    if (!money && !paid) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629" }, 403);
+    await loadStatusFlags(env);
+    const rule = "\u0627\u0644\u0645\u0637\u0644\u0648\u0628 = \u0633\u0639\u0631 \u0627\u0644\u0631\u0633\u0645 \u0627\u0644\u0645\u0631\u062A\u0628\u0637 \u0628\u0627\u0644\u0641\u0631\u062F + \u0633\u0639\u0631 \u0645\u0639\u0633\u0643\u0631\u0627\u062A\u0647";
+    const stWhere = SI.money ? "1=1" : "m.status = '\u0646\u0634\u0637'";
     const one = Number(u.searchParams.get("member") || 0);
     const byKey = String(u.searchParams.get("key") || "").trim();
     if (one || byKey) {
+      const doc = await dataDoc(env);
       const m = one ? doc.members.find((x) => x.id === one) : doc.members.find((x) => x.k === byKey);
-      if (!m) return bad("الفرد مش موجود", 404);
-      return json({ member: Object.assign(docMemberOut(m, doc), { req_sheet: m.req, reg: 0 }), rule, src: "kv-doc" });
+      if (!m) return bad("\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+      const q = await env.DB.prepare("SELECT " + REQ_EXPR("m") + " AS req, " + FEE_REQ("m") + " AS fee_req, " + MONEY_EXPR("m") + " AS paid, " + REQ_DEFINED("m") + " AS defined FROM members m WHERE m.id = ?").bind(m.id).first();
+      const feeReq = q && q.fee_req != null ? Number(q.fee_req) : null;
+      return json({ member: Object.assign(docMemberOut(m, doc), { req: q ? Number(q.req || 0) : 0, req_defined: !!(q && q.defined), req_display: feeReq == null ? "\u063A\u064A\u0631 \u0645\u062D\u062F\u062F" : String(feeReq), paid: q ? Number(q.paid || 0) : 0 }), rule, src: "tables" });
     }
-    const secs = docSectorAgg(scoped(doc.members).filter(stKeep("money")), doc);
-    const tot = { n: 0, paid: 0, req: 0, left_amt: 0 };
-    secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; });
-    let split = null;
-    try {
-      const spQ = sc ? await env.DB.prepare("SELECT COALESCE(SUM(m.req),0) AS sub_req, COALESCE(SUM(" + CAMP_REQ("m") + "),0) AS camp_req FROM members m WHERE m.status <> ? AND m.sector = ?").bind("\u0645\u062D\u0630\u0648\u0641", sc).first() : await env.DB.prepare("SELECT COALESCE(SUM(m.req),0) AS sub_req, COALESCE(SUM(" + CAMP_REQ("m") + "),0) AS camp_req FROM members m WHERE m.status <> ?").bind("\u0645\u062D\u0630\u0648\u0641").first();
-      if (spQ) split = { subscription_req: Number(spQ.sub_req || 0), camp_req: Number(spQ.camp_req || 0), total: Number(spQ.sub_req || 0) + Number(spQ.camp_req || 0), note: "\u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0641\u064A totals.req \u0647\u0648 \u0627\u0634\u062A\u0631\u0627\u0643 + \u0645\u0639\u0633\u0643\u0631 \u0645\u062F\u0645\u0648\u062C\u064A\u0646 \u2014 \u0627\u0644\u062A\u0641\u0635\u064A\u0644 \u0641\u064A split" };
-    } catch (eSp) { split = null; }
-    return json({ sectors: secs, totals: sc ? (secs[0] || {}) : tot, split, recon: null, rule, src: "kv-doc" });
+    const scArg = sc ? [sc] : [];
+    const rows = (await env.DB.prepare("SELECT m.sector AS sector, COUNT(*) AS n, COALESCE(SUM(" + MONEY_EXPR("m") + "),0) AS paid, COUNT(*) FILTER (WHERE " + MONEY_EXPR("m") + " > 0) AS paid_n, COALESCE(SUM(" + FEE_REQ("m") + "),0) AS sub_req, COALESCE(SUM(" + CAMP_REQ("m") + "),0) AS camp_req, COALESCE(SUM(" + REQ_EXPR("m") + "),0) AS req, COALESCE(SUM(GREATEST(" + REQ_EXPR("m") + " - " + MONEY_EXPR("m") + ", 0)),0) AS left_amt, COUNT(*) FILTER (WHERE NOT " + REQ_DEFINED("m") + ") AS undefined FROM members m WHERE " + stWhere + (sc ? " AND m.sector = ?" : "") + " GROUP BY m.sector ORDER BY m.sector").bind(...scArg).all()).results || [];
+    const secs = rows.map((r) => ({ sector: r.sector, n: Number(r.n || 0), paid: Number(r.paid || 0), paid_n: Number(r.paid_n || 0), req: Number(r.req || 0), left_amt: Number(r.left_amt || 0), undefined: Number(r.undefined || 0) }));
+    const tot = { n: 0, paid: 0, paid_n: 0, req: 0, left_amt: 0, undefined: 0 };
+    secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.paid_n += x.paid_n; tot.req += x.req; tot.left_amt += x.left_amt; tot.undefined += x.undefined; });
+    const subReq = secs.reduce((a, x) => a, 0);
+    const splitRow = (await env.DB.prepare("SELECT COALESCE(SUM(" + FEE_REQ("m") + "),0) AS sub_req, COALESCE(SUM(" + CAMP_REQ("m") + "),0) AS camp_req FROM members m WHERE " + stWhere + (sc ? " AND m.sector = ?" : "")).bind(...scArg).first()) || {};
+    const split = { subscription_req: Number(splitRow.sub_req || 0), camp_req: Number(splitRow.camp_req || 0), total: Number(splitRow.sub_req || 0) + Number(splitRow.camp_req || 0), undefined_members: tot.undefined, note: "\u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0645\u0646 \u0627\u0644\u0631\u0633\u0648\u0645 \u0627\u0644\u0645\u0639\u0631\u0651\u0641\u0629 \u0628\u0633" };
+    const noFees = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM lk_fee").first() || {}).n || 0);
+    return json({ sectors: secs, totals: sc ? (secs[0] || tot) : tot, split, undefined_members: tot.undefined, fees_defined: noFees, empty_state: noFees === 0 ? "\u0639\u0631\u0651\u0641 \u0627\u0644\u0631\u0633\u0648\u0645 \u0627\u0644\u0623\u0648\u0644 (\u0633\u0639\u0631 \u062b\u0627\u0628\u062a \u0623\u0648 \u0641\u0626\u0627\u062a) \u0648\u0627\u0631\u0628\u0637\u0647\u0627 \u0628\u0627\u0644\u0623\u0641\u0631\u0627\u062f \u2014 \u0645\u0646 \u063A\u064A\u0631 \u0643\u062F\u0647 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u063A\u064A\u0631 \u0645\u062D\u062F\u062F" : null, recon: null, rule, src: "tables" });
   }
   if (p === "/api/pays" && req.method === "GET") {
     const doc = await docLoad(env);
@@ -3722,10 +3735,10 @@ async function auditInsert(env, r) {
 }
 
 /* ===== المستند: أعضاء + دفعات + حضور + اجتماعات + تسجيل معسكرات ===== */
-var MEM_COLS = "id, k, name, sector, stage, group_id, roster_no, sheet_row, ps, phone1, phone2, phone3, birth, nid, sib, sib_name, sib_sector, fee_cat_id, p1, p2, p3, sheet_paid, lf, paid, req, left_amt, health, notes, status, gender, school, confessor, area, address, location, birth_day, birth_month, birth_year, stage_year";
+var MEM_COLS = "id, k, name, sector, stage, group_id, roster_no, sheet_row, ps, phone1, phone2, phone3, birth, nid, sib, sib_name, sib_sector, fee_cat_id, p1, p2, p3, sheet_paid, lf, paid, req, left_amt, health, notes, status, gender, school, confessor, area, address, location, birth_day, birth_month, birth_year, stage_year, hobbies";
 var MEM_NUM = ["p1", "p2", "p3", "sheet_paid", "lf", "paid", "req", "left_amt"];
 var MEM_INT = ["group_id", "roster_no", "sheet_row", "fee_cat_id"];
-var MEM_TXT = ["k", "name", "sector", "stage", "ps", "phone1", "phone2", "phone3", "birth", "nid", "sib", "sib_name", "sib_sector", "health", "notes", "status", "gender", "school", "confessor", "area", "address", "location", "birth_day", "birth_month", "birth_year", "stage_year"];
+var MEM_TXT = ["k", "name", "sector", "stage", "ps", "phone1", "phone2", "phone3", "birth", "nid", "sib", "sib_name", "sib_sector", "health", "notes", "status", "gender", "school", "confessor", "area", "address", "location", "birth_day", "birth_month", "birth_year", "stage_year", "hobbies"];
 function memFromRow(r) {
   const o = { id: Number(r.id) };
   MEM_TXT.forEach((k) => { o[k] = r[k] == null ? "" : String(r[k]); });
@@ -3747,7 +3760,7 @@ function memRow(m) {
     n.birth, n.nid, n.sib, n.sib_name, n.sib_sector, n.fee_cat_id];
   MEM_NUM.forEach((k) => out.push(n[k]));
   out.push(n.health, n.notes, n.status, n.gender, n.school, n.confessor, n.area, n.address, n.location,
-    n.birth_day, n.birth_month, n.birth_year, n.stage_year);
+    n.birth_day, n.birth_month, n.birth_year, n.stage_year, n.hobbies);
   return out;
 }
 function memSame(r, m) {
@@ -5774,10 +5787,10 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const byKey = (u2.searchParams.get("key") || "").trim();
         const rule = "\u0627\u0644\u0645\u062F\u0641\u0648\u0639 = \u0645\u062C\u0645\u0648\u0639 \u0627\u0644\u062F\u0641\u0639\u0627\u062A \u0627\u0644\u0633\u0627\u0631\u064A\u0629 (\u0645\u0635\u062F\u0631 \u0648\u0627\u062D\u062F) \u00B7 \u0642\u064A\u0645\u0629 \u0627\u0644\u0634\u064A\u062A \u062C\u0646\u0628\u0647 \u0644\u0644\u0645\u0642\u0627\u0631\u0646\u0629 \u00B7 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 = \u0645\u0637\u0644\u0648\u0628 \u0627\u0644\u0641\u0631\u062F + \u0633\u0639\u0631 \u0627\u0644\u0645\u0639\u0633\u0643\u0631\u0627\u062A \u0627\u0644\u0645\u0633\u062C\u0644\u0629 \u00B7 \u0627\u0644\u0628\u0627\u0642\u064A = \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u2212 \u0627\u0644\u0645\u062F\u0641\u0648\u0639";
         if (u2.searchParams.get("all")) {
-          const rows = await env.DB.prepare(`SELECT m.id, m.sector, m.sheet_row, m.roster_no, m.name, m.stage, ${CAMP_REQ("m")} AS req, m.req AS req_sheet, ${CAMP_REG("m")} AS reg, ${MONEY_EXPR("m")} AS paid, ${MONEY_LEFT("m")} AS left_amt, (SELECT COUNT(*) FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0) AS pays_n FROM members m`).all();
+          const rows = await env.DB.prepare(`SELECT m.id, m.sector, m.sheet_row, m.roster_no, m.name, m.stage, ${CAMP_REQ("m")} AS req, m.req AS req_sheet, ${CAMP_REG("m")} AS reg, ${MONEY_EXPR("m")} AS paid, ${MONEY_LEFT("m")} AS left_amt, (SELECT COUNT(*) FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0') AS pays_n FROM members m`).all();
           return json({ rows: (rows.results || []).map((r) => ({ id: r.id, key: r.sector + "|" + (r.roster_no == null ? r.sheet_row : r.roster_no), nk: r.sector + "|" + r.name, name: r.name, sector: r.sector, stage: r.stage || "", paid: r.paid, left: r.left_amt, req: r.req, pays: r.pays_n, reg: r.reg, req: r.req, req_sheet: r.req_sheet })).filter((r) => !sc || r.sector === sc), rule, src: "d1" });
         }
-        const MEMQ = `SELECT m.id, m.sector, m.name, ${CAMP_REQ("m")} AS req, m.req AS req_sheet, ${CAMP_REG("m")} AS reg, m.paid AS sheet_paid, ${MONEY_EXPR("m")} AS paid, ${MONEY_LEFT("m")} AS left_amt, (SELECT COUNT(*) FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0) AS pays_n FROM members m`;
+        const MEMQ = `SELECT m.id, m.sector, m.name, ${CAMP_REQ("m")} AS req, m.req AS req_sheet, ${CAMP_REG("m")} AS reg, m.paid AS sheet_paid, ${MONEY_EXPR("m")} AS paid, ${MONEY_LEFT("m")} AS left_amt, (SELECT COUNT(*) FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0') AS pays_n FROM members m`;
         if (one) {
           const r = await env.DB.prepare(MEMQ + " WHERE m.id = ?").bind(one).first();
           if (!r) return bad("\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
@@ -5795,9 +5808,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const tot = await env.DB.prepare(`SELECT COUNT(*) AS n, SUM(${MONEY_EXPR("m")}) AS paid, SUM(${MONEY_LEFT("m")}) AS left_amt, SUM(${REQ_EXPR("m")}) AS req, SUM(m.req) AS req_sheet, SUM(CASE WHEN ${CAMP_REG("m")} = 0 THEN 1 ELSE 0 END) AS no_reg, SUM(CASE WHEN ${MONEY_EXPR("m")} > 0 THEN 1 ELSE 0 END) AS paid_n FROM members m`).first();
         let recon = null;
         if (u2.searchParams.get("recon")) {
-          const both = await env.DB.prepare(`SELECT COUNT(*) AS n FROM members m WHERE m.paid > 0 AND EXISTS (SELECT 1 FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0)`).first();
+          const both = await env.DB.prepare(`SELECT COUNT(*) AS n FROM members m WHERE m.paid > 0 AND EXISTS (SELECT 1 FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0')`).first();
           const orphanPay = await env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM rel_payment WHERE voided = 0 AND member_id IS NULL`).first();
-          const sheetOnly = await env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(m.paid),0) AS total FROM members m WHERE m.paid > 0 AND NOT EXISTS (SELECT 1 FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0)`).first();
+          const sheetOnly = await env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(m.paid),0) AS total FROM members m WHERE m.paid > 0 AND NOT EXISTS (SELECT 1 FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0')`).first();
           recon = { both_sources: both ? both.n : 0, orphan_payments: orphanPay ? orphanPay.n : 0, orphan_total: orphanPay ? orphanPay.total : 0, sheet_only_people: sheetOnly ? sheetOnly.n : 0, sheet_only_total: sheetOnly ? sheetOnly.total : 0 };
         }
         const sl = (secs.results || []).filter((x) => !sc || x.sector === sc);
@@ -5808,8 +5821,8 @@ if (p === "/api/master-pass" && req.method === "POST") {
         if (!canSee(sess, "money") && !canSee(sess, "paid")) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \u0627\u0644\u0641\u0644\u0648\u0633", need: "money", code: 403 }, 403);
         const days = Number(await ruleVal(env, "custody_days", 14)) || 14;
         const alarms = [];
-        const a1 = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(r.amount),0) AS total FROM rel_payment r WHERE r.voided = 0 AND NOT EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)").first();
-        const a1s = await env.DB.prepare("SELECT r.receipt, r.amount FROM rel_payment r WHERE r.voided = 0 AND NOT EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id) ORDER BY r.id DESC LIMIT 10").all();
+        const a1 = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(r.amount),0) AS total FROM rel_payment r WHERE r.voided::text = '0' AND NOT EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)").first();
+        const a1s = await env.DB.prepare("SELECT r.receipt, r.amount FROM rel_payment r WHERE r.voided::text = '0' AND NOT EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id) ORDER BY r.id DESC LIMIT 10").all();
         alarms.push({ code: "pay_no_cash", go: "money", sample: a1s.results || [], title: "\u062F\u0641\u0639\u0629 \u0645\u0633\u062C\u0644\u0629 \u0645\u0646 \u063A\u064A\u0631 \u0642\u064A\u062F \u0641\u064A \u0627\u0644\u062E\u0632\u0646\u0629", count: a1 ? a1.n : 0, total: a1 ? a1.total : 0, hint: "\u0643\u0644 \u062F\u0641\u0639\u0629 \u0633\u0627\u0631\u064A\u0629 \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0645\u0639\u0627\u0647\u0627 \u062D\u0631\u0643\u0629 \u062E\u0632\u0646\u0629 \u0645\u0631\u0628\u0648\u0637\u0629 \u0628\u064A\u0647\u0627" });
         const a2 = await env.DB.prepare(`SELECT COUNT(*) AS n FROM members m WHERE ${CAMP_REQ("m")} > 0 AND ${MONEY_EXPR("m")} > ${CAMP_REQ("m")}`).first();
         const a2l = await env.DB.prepare(`SELECT m.id, m.name, m.sector, m.roster_no, ${CAMP_REQ("m")} AS req, ${MONEY_EXPR("m")} AS paid FROM members m WHERE ${CAMP_REQ("m")} > 0 AND ${MONEY_EXPR("m")} > ${CAMP_REQ("m")} LIMIT 10`).all();
@@ -5817,8 +5830,8 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const a8 = await env.DB.prepare(`SELECT COUNT(*) AS n FROM members m WHERE ${MONEY_EXPR("m")} > 0 AND ${REQ_EXPR("m")} = 0`).first();
         const a8l = await env.DB.prepare(`SELECT m.id, m.name, m.sector, m.roster_no, ${MONEY_EXPR("m")} AS paid FROM members m WHERE ${MONEY_EXPR("m")} > 0 AND ${REQ_EXPR("m")} = 0 LIMIT 10`).all();
         alarms.push({ code: "pay_no_req", go: "card", title: "\u062F\u0641\u0639\u0627\u062A \u0645\u0633\u062C\u0644\u0629 \u0639\u0644\u0649 \u0641\u0631\u062F \u0645\u0646 \u063A\u064A\u0631 \u0645\u0637\u0644\u0648\u0628 \u0645\u0633\u062C\u0651\u0644", count: a8 ? a8.n : 0, sample: a8l.results || [], hint: "\u0627\u0644\u0645\u062F\u0641\u0648\u0639 \u0645\u0648\u062C\u0648\u062F \u0648\u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0635\u0641\u0631 \u2014 \u064A\u0627 \u0625\u0645\u0627 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0646\u0627\u0642\u0635 \u064A\u0627 \u0625\u0645\u0627 \u0627\u0644\u062F\u0641\u0639\u0629 \u0645\u0634 \u0645\u0631\u0628\u0648\u0637\u0629 \u0628\u062D\u0642" });
-        const linked = await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN c.direction = 'in' THEN c.amount ELSE -c.amount END),0) AS net FROM rel_cash c JOIN rel_payment r ON r.id = c.payment_id WHERE r.voided = 0").first();
-        const pays = await env.DB.prepare("SELECT COALESCE(SUM(r.amount),0) AS total FROM rel_payment r WHERE r.voided = 0 AND EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)").first();
+        const linked = await env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN c.direction = 'in' THEN c.amount ELSE -c.amount END),0) AS net FROM rel_cash c JOIN rel_payment r ON r.id = c.payment_id WHERE r.voided::text = '0'").first();
+        const pays = await env.DB.prepare("SELECT COALESCE(SUM(r.amount),0) AS total FROM rel_payment r WHERE r.voided::text = '0' AND EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)").first();
         const diff = Number(linked && linked.net || 0) - Number(pays && pays.total || 0);
         alarms.push({ code: "cash_mismatch", go: "money", title: "\u062D\u0631\u0643\u0627\u062A \u0627\u0644\u062E\u0632\u0646\u0629 \u0627\u0644\u0645\u0631\u0628\u0648\u0637\u0629 \u0645\u0634 \u0645\u0633\u0627\u0648\u064A\u0629 \u0644\u0644\u062F\u0641\u0639\u0627\u062A", count: diff === 0 ? 0 : 1, diff, hint: "\u0641\u0631\u0642 \u0628\u064A\u0646 \u062D\u0631\u0643\u0627\u062A \u0627\u0644\u062E\u0632\u0646\u0629 \u0627\u0644\u0645\u0631\u0628\u0648\u0637\u0629 \u0628\u0627\u0644\u062F\u0641\u0639\u0627\u062A \u0627\u0644\u0633\u0627\u0631\u064A\u0629 \u0648\u0645\u062C\u0645\u0648\u0639\u0647\u0627" });
         const vc = await env.DB.prepare("SELECT COUNT(*) AS n FROM rel_payment r WHERE r.voided = 1 AND EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id) AND COALESCE((SELECT SUM(CASE WHEN c.direction = 'in' THEN c.amount ELSE -c.amount END) FROM rel_cash c WHERE c.payment_id = r.id),0) <> 0").first();
@@ -7862,7 +7875,7 @@ var TESTS = [
   // هـ. الدفعات
   { n: 45, t: "\u0627\u0644\u062F\u0641\u0639\u0629 \u0645\u0631\u0628\u0648\u0637\u0629 \u0628\u0641\u0631\u062F", q: "SELECT count(*) v FROM rel_payment WHERE voided = 0 AND member_id IS NULL" },
   { n: 46, t: "\u0631\u0642\u0645 \u0627\u0644\u0625\u064A\u0635\u0627\u0644 \u0641\u0631\u064A\u062F", q: "SELECT count(*) v FROM (SELECT receipt FROM rel_payment GROUP BY receipt HAVING count(*) > 1)" },
-  { n: 47, t: "مفيش دفعة أكبر من المطلوب المسجّل", q: "SELECT count(*) v FROM members m WHERE (COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0),0)) > (m.req + COALESCE((SELECT SUM(c.price) FROM rel_camp_reg r JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = m.id),0)) AND (m.req + COALESCE((SELECT SUM(c.price) FROM rel_camp_reg r JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = m.id),0)) > 0" },
+  { n: 47, t: "مفيش دفعة أكبر من المطلوب المسجّل", q: "SELECT count(*) v FROM members m WHERE (COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0'),0)) > (m.req + COALESCE((SELECT SUM(c.price) FROM rel_camp_reg r JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = m.id),0)) AND (m.req + COALESCE((SELECT SUM(c.price) FROM rel_camp_reg r JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = m.id),0)) > 0" },
   { n: 48, t: "\u0645\u0641\u064A\u0634 \u062F\u0641\u0639\u0629 \u0641\u064A \u0633\u0646\u0629 \u0645\u0642\u0641\u0648\u0644\u0629", q: "SELECT count(*) v FROM rel_payment p JOIN lk_year y ON y.id = p.year_id WHERE y.closed_at IS NOT NULL" },
   { n: 49, t: "\u0645\u0641\u064A\u0634 \u062F\u0641\u0639\u0629 \u0644\u0641\u0631\u062F \u0645\u062C\u0645\u0651\u062F \u0623\u0648 \u0645\u0646\u0633\u062D\u0628", pending: "\u0645\u0641\u064A\u0634 \u062D\u0627\u0644\u0629 \u062A\u062C\u0645\u064A\u062F/\u0627\u0646\u0633\u062D\u0627\u0628 \u0639\u0644\u0649 \u0627\u0644\u0641\u0631\u062F" },
   { n: 50, t: "\u0645\u0641\u064A\u0634 \u062F\u0641\u0639\u0629 \u0628\u062A\u0627\u0631\u064A\u062E \u0641\u064A \u0627\u0644\u0645\u0633\u062A\u0642\u0628\u0644", q: "SELECT count(*) v FROM rel_payment WHERE ts IS NOT NULL AND datetime(ts) > datetime('now')" },
@@ -7873,7 +7886,7 @@ var TESTS = [
   { n: 55, t: "دفعات المعسكر مش أكبر من إجمالي الدفعات", q: "SELECT count(*) v FROM (SELECT COALESCE((SELECT SUM(amount) FROM rel_payment WHERE voided=0 AND camp_id IS NOT NULL),0) a, COALESCE((SELECT SUM(amount) FROM rel_payment WHERE voided=0),0) b) WHERE a > b" },
   { n: 56, t: "\u0627\u0644\u062F\u0641\u0639\u0629 \u0627\u0644\u0643\u0628\u064A\u0631\u0629 \u0645\u062D\u062A\u0627\u062C\u0629 \u0645\u0648\u0627\u0641\u0642\u0629", pending: "\u0642\u0627\u0639\u062F\u0629 \u062D\u062F \u0627\u0644\u062F\u0641\u0639\u0629 \u0627\u0644\u0643\u0628\u064A\u0631\u0629 \u0644\u0633\u0647 \u0645\u0634 \u0645\u062A\u0639\u0645\u0644\u0629" },
   { n: 57, t: "\u0627\u0644\u0625\u064A\u0635\u0627\u0644 \u0628\u064A\u062A\u0648\u0644\u0651\u062F \u0645\u0646 \u0627\u0644\u0633\u064A\u0631\u0641\u0631", q: "SELECT count(*) v FROM rel_payment WHERE receipt IS NULL OR receipt = ''" },
-  { n: 58, t: "\u062F\u0641\u0639\u0629 \u0627\u0644\u0643\u0627\u0634 \u0644\u064A\u0647\u0627 \u062D\u0631\u0643\u0629 \u062E\u0632\u0646\u0629 \u0645\u0631\u0628\u0648\u0637\u0629", q: "SELECT count(*) v FROM rel_payment r WHERE r.voided = 0 AND NOT EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)" },
+  { n: 58, t: "\u062F\u0641\u0639\u0629 \u0627\u0644\u0643\u0627\u0634 \u0644\u064A\u0647\u0627 \u062D\u0631\u0643\u0629 \u062E\u0632\u0646\u0629 \u0645\u0631\u0628\u0648\u0637\u0629", q: "SELECT count(*) v FROM rel_payment r WHERE r.voided::text = '0' AND NOT EXISTS (SELECT 1 FROM rel_cash c WHERE c.payment_id = r.id)" },
   { n: 59, t: "\u062F\u0641\u0639\u0629 \u0648\u0644\u064A \u0627\u0644\u0623\u0645\u0631 \u0628\u062A\u062A\u0648\u0632\u0639 \u0639\u0644\u0649 \u0627\u0644\u0623\u062E\u0648\u0627\u062A", pending: "\u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u062A\u0648\u0632\u064A\u0639 \u0644\u0633\u0647 \u0645\u0634 \u0645\u062A\u0639\u0645\u0644\u0629" },
   { n: 60, t: "\u0627\u0644\u062F\u0641\u0639\u0629 \u0628\u062A\u0638\u0647\u0631 \u0628\u0646\u0641\u0633 \u0627\u0644\u0631\u0642\u0645 \u0641\u064A \u0627\u0644\u0643\u0634\u0641 \u0648\u0627\u0644\u062A\u0642\u0627\u0631\u064A\u0631", pending: "\u0645\u062D\u062A\u0627\u062C \u0645\u0642\u0627\u0631\u0646\u0629 \u0634\u0627\u0634\u062A\u064A\u0646 \u0622\u0644\u064A\u064B\u0627" },
   // و. الخزنة
@@ -7909,7 +7922,7 @@ var TESTS = [
   { n: 87, t: "\u0645\u0641\u064A\u0634 \u062D\u0630\u0641 \u0635\u0646\u0641 \u0639\u0644\u064A\u0647 \u062D\u0631\u0643\u0627\u062A", pending: "\u0645\u0641\u064A\u0634 \u062D\u0631\u0643\u0627\u062A \u0645\u062E\u0632\u0646" },
   { n: 88, t: "\u0643\u0644 \u062D\u0631\u0643\u0629 \u0645\u062E\u0632\u0646 \u0644\u0647\u0627 \u062A\u0648\u0642\u064A\u062A \u0648\u0645\u064A\u0646 \u0639\u0645\u0644\u0647\u0627", q: "SELECT count(*) v FROM rel_custody WHERE ts IS NULL OR coalesce(recorded_by,'') = ''" },
   // ي. التقارير
-  { n: 89, t: "كل رقم من دالة الحساب الواحدة (المطلوب ناقص المدفوع)", q: "SELECT count(*) v FROM members m WHERE m.left_amt <> MAX((m.req + COALESCE((SELECT SUM(c.price) FROM rel_camp_reg r JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = m.id),0)) - (COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0),0)), 0)" },
+  { n: 89, t: "كل رقم من دالة الحساب الواحدة (المطلوب ناقص المدفوع)", q: "SELECT count(*) v FROM members m WHERE m.left_amt <> MAX((m.req + COALESCE((SELECT SUM(c.price) FROM rel_camp_reg r JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = m.id),0)) - (COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0'),0)), 0)" },
   { n: 90, t: "\u0627\u0644\u0641\u0644\u0627\u062A\u0631 \u0645\u062A\u0631\u0627\u0628\u0637\u0629 \u0648\u0628\u062A\u062D\u062F\u0651\u062B \u0627\u0644\u0623\u0639\u062F\u0627\u062F", fn: "chain" },
   { n: 91, t: "\u0627\u0644\u062A\u0642\u0627\u0631\u064A\u0631 \u0648\u0627\u0644\u062A\u0635\u062F\u064A\u0631 \u0635\u0644\u0627\u062D\u064A\u0627\u062A \u0645\u062E\u062A\u0644\u0641\u0629", fn: "exportGate" },
   { n: 92, t: "\u0645\u0641\u064A\u0634 \u0623\u0633\u0645\u0627\u0621 \u0641\u064A \u0627\u0644\u062A\u0635\u062F\u064A\u0631 \u0628\u062F\u0648\u0646 \u0635\u0644\u0627\u062D\u064A\u0629", fn: "noNames" },
@@ -8003,8 +8016,8 @@ var FN = {
     const tot = await one("SELECT count(*) v FROM members");
     const bySec = await one("SELECT sum(n) v FROM (SELECT count(*) n FROM members GROUP BY sector)");
     const byStage = await one("SELECT sum(n) v FROM (SELECT count(*) n FROM members GROUP BY sector, stage)");
-    const paidN = await one("SELECT count(*) v FROM members m WHERE (m.paid + coalesce((SELECT sum(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0 AND r.reflected = 0),0)) > 0");
-    const unpaidN = await one("SELECT count(*) v FROM members m WHERE (m.paid + coalesce((SELECT sum(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided = 0 AND r.reflected = 0),0)) = 0");
+    const paidN = await one("SELECT count(*) v FROM members m WHERE (m.paid + coalesce((SELECT sum(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0' AND r.reflected = 0),0)) > 0");
+    const unpaidN = await one("SELECT count(*) v FROM members m WHERE (m.paid + coalesce((SELECT sum(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0' AND r.reflected = 0),0)) = 0");
     const att = await one("SELECT count(*) v FROM members m WHERE EXISTS (SELECT 1 FROM rel_attendance a WHERE a.member_id = m.id)");
     const noatt = await one("SELECT count(*) v FROM members m WHERE NOT EXISTS (SELECT 1 FROM rel_attendance a WHERE a.member_id = m.id)");
     let bad2 = 0;
