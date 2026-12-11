@@ -64,6 +64,10 @@ async function storeInit() {
     ssl: /sslmode=require|neon\.tech/.test(url) ? { rejectUnauthorized: false } : undefined,
     max: 4,
   });
+  // البحث في public صريح على كل اتصال: بولر Neon أحيانًا بيفتح الجلسة من غير search_path،
+  // وساعتها كل استعلام بيفشل بـ «relation does not exist». البولر بيرفض options في الاتصال،
+  // فبنضبطها بعد ما الاتصال يتفتح.
+  pool.on('connect', (client) => { client.query('SET search_path TO public').catch(() => {}); });
   await pool.query('CREATE TABLE IF NOT EXISTS kv (k text PRIMARY KEY, v text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())');
   await pool.query('CREATE TABLE IF NOT EXISTS kvver (id int PRIMARY KEY, v bigint NOT NULL DEFAULT 0)');
   await pool.query('INSERT INTO kvver (id, v) VALUES (1, 0) ON CONFLICT (id) DO NOTHING');
