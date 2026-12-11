@@ -1389,9 +1389,11 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
     const plan = (await env.DB.prepare("SELECT id, mode, deposit, balance_due, dates FROM act_plan WHERE activity_id = ?").bind(id).all()).results || [];
     const aud = (await env.DB.prepare("SELECT id, sector, stage, gender, group_id, member_ids FROM act_audience WHERE activity_id = ?").bind(id).all()).results || [];
     const regs = (await env.DB.prepare("SELECT r.id, r.member_id, m.name, m.sector, r.price_id, r.amount_due, r.exempt, r.exempt_reason, r.status, COALESCE((SELECT SUM(x.amount) FROM act_pay x WHERE x.reg_id = r.id AND NOT x.voided),0) AS paid FROM act_reg r JOIN members m ON m.id = r.member_id WHERE r.activity_id = ? ORDER BY r.id").bind(id).all()).results || [];
-    const counts = { registered: 0, waitlist: 0, exempt: 0, due: 0, paid: 0 };
+    const counts = { registered: 0, waitlist: 0, cancelled: 0, exempt: 0, due: 0, paid: 0 };
     regs.forEach((r) => {
-      if (r.status === "waitlist") counts.waitlist += 1; else counts.registered += 1;
+      if (r.status === "waitlist") counts.waitlist += 1;
+      else if (r.status === "cancelled") counts.cancelled += 1;
+      else counts.registered += 1;
       if (r.exempt) counts.exempt += 1;
       counts.paid += Number(r.paid || 0);
       counts.due += Math.max(0, Number(r.amount_due || 0) - Number(r.paid || 0));
@@ -1461,9 +1463,13 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
     const id = Number(b.activity_id || 0);
     const ids = Array.isArray(b.member_ids) ? b.member_ids.map((x) => Number(x)).filter((x) => x > 0) : (b.member_id ? [Number(b.member_id)] : []);
     if (!id || !ids.length) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0646\u0634\u0627\u0637 \u0648\u0627\u0644\u0623\u0641\u0631\u0627\u062F");
-    const a = await env.DB.prepare("SELECT id, capacity, waitlist, closed_at FROM act_activity WHERE id = ?").bind(id).first();
+    const a = await env.DB.prepare("SELECT id, capacity, waitlist, closed_at, reg_deadline FROM act_activity WHERE id = ?").bind(id).first();
     if (!a) return bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
     if (a.closed_at) return json({ error: "\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0642\u0641\u0648\u0644 \u2014 \u0645\u0641\u064A\u0634 \u062A\u0633\u062C\u064A\u0644 \u062C\u062F\u064A\u062F", code: 409 }, 409);
+    if (a.reg_deadline) {
+      const dl = await env.DB.prepare("SELECT (reg_deadline < CURRENT_DATE) AS late FROM act_activity WHERE id = ?").bind(id).first();
+      if (dl && (dl.late === true || String(dl.late) === "t")) return json({ error: "\u0645\u0648\u0639\u062F \u0627\u0644\u062A\u0633\u062C\u064A\u0644 \u0627\u0646\u062A\u0647\u0649", code: 409 }, 409);
+    }
     const cap = a.capacity == null ? null : Number(a.capacity);
     let cur = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM act_reg WHERE activity_id = ? AND status = 'registered'").bind(id).first() || {}).n || 0);
     const aud = (await env.DB.prepare("SELECT sector, stage, gender, group_id, member_ids FROM act_audience WHERE activity_id = ?").bind(id).all()).results || [];
@@ -1507,7 +1513,10 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
     for (const mid of ids) {
       const r = await env.DB.prepare("SELECT id, status FROM act_reg WHERE activity_id = ? AND member_id = ?").bind(id, mid).first();
       if (!r) continue;
-      await env.DB.prepare("DELETE FROM act_reg WHERE id = ?").bind(r.id).run();
+      // الفلوس ما بتتمسحش: لو على التسجيل دفعة، الصف بيفضل بحالة «ملغي» بدل الحذف
+      const paidN = Number((await env.DB.prepare("SELECT COUNT(*) AS n FROM act_pay WHERE reg_id = ?").bind(r.id).first() || {}).n || 0);
+      if (paidN > 0) await env.DB.prepare("UPDATE act_reg SET status = 'cancelled' WHERE id = ?").bind(r.id).run();
+      else await env.DB.prepare("DELETE FROM act_reg WHERE id = ?").bind(r.id).run();
       n += 1;
       if (r.status === "registered") {
         const nxt = await env.DB.prepare("SELECT id FROM act_reg WHERE activity_id = ? AND status = 'waitlist' ORDER BY id LIMIT 1").bind(id).first();
@@ -1529,6 +1538,21 @@ var actRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
       n += 1;
     }
     return json({ ok: true, applied: n, activity: await actOne(id) });
+  }
+  if (op === "meeting_link") {
+    const aid2 = Number(b.activity_id || 0);
+    const mid2 = Number(b.meeting_id || 0);
+    if (!aid2 || !mid2) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0646\u0634\u0627\u0637 \u0648\u0627\u0644\u0627\u062C\u062A\u0645\u0627\u0639");
+    await env.DB.prepare("UPDATE lk_meeting SET activity_id = ? WHERE id = ?").bind(aid2, mid2).run();
+    return json({ ok: true, activity_id: aid2, meeting_id: mid2 });
+  }
+  if (op === "attendance_sheet") {
+    const aid3 = Number(b.activity_id || 0);
+    const mid3 = Number(b.meeting_id || 0);
+    if (!aid3) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0644\u0646\u0634\u0627\u0637");
+    const rowsA = (await env.DB.prepare("SELECT r.member_id AS id, m.name, m.sector, r.status AS reg_status, (SELECT a.status FROM rel_attendance a WHERE a.meeting_id = ? AND a.member_id = r.member_id LIMIT 1) AS att FROM act_reg r JOIN members m ON m.id = r.member_id WHERE r.activity_id = ? AND r.status IN ('registered','waitlist') ORDER BY m.name").bind(mid3 || 0, aid3).all()).results || [];
+    const meetings = (await env.DB.prepare("SELECT id, sector, meeting_date, name FROM lk_meeting WHERE activity_id = ? ORDER BY meeting_date").bind(aid3).all()).results || [];
+    return json({ ok: true, activity_id: aid3, meeting_id: mid3 || null, meetings, rows: rowsA.map((x) => ({ member_id: Number(x.id), name: x.name, sector: x.sector, reg_status: x.reg_status, attendance: x.att || "" })) });
   }
   if (op === "pay") {
     const id = Number(b.activity_id || 0);

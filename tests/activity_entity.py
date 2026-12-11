@@ -47,14 +47,19 @@ def run():
 
     st, p1 = api("/api/act2", "POST", {"op": "pay", "activity_id": aid, "member_id": ids[1], "amount": 50})
     check("دفعة عربون اتسجلت بإيصال", st == 200 and str(p1.get("receipt", "")).startswith("A-"), p1.get("receipt"))
-    check("الدفعة دخلت الخزنة", sql("select count(*) from rel_cash where note like '%' || '%s' || '%'" % p1.get("receipt")) == "1", sql("select count(*) from rel_cash where note like '%' || '%s' || '%'" % p1.get("receipt")))
+    rcpt = p1.get("receipt") or ""
+    n_cash = sql("select count(*) from rel_cash where note like " + "'%" + rcpt + "%'")
+    check("الدفعة دخلت الخزنة", n_cash == "1", n_cash)
     st, p2 = api("/api/act2", "POST", {"op": "pay", "activity_id": aid, "member_id": ids[1], "amount": 200})
     check("دفعة أكبر من الباقي مرفوضة", st == 409, st)
     st, p3 = api("/api/act2", "POST", {"op": "pay", "activity_id": aid, "member_id": ids[1], "amount": 150})
     check("سداد الباقي تماماً", st == 200, st)
 
     st, un = api("/api/act2", "POST", {"op": "unregister", "activity_id": aid, "member_id": ids[1]})
-    check("الانسحاب بيرفع أول واحد من قائمة الانتظار", st == 200 and sql("select count(*) from act_reg where activity_id = %d and status = 'registered'" % aid) == "2" and sql("select count(*) from act_reg where activity_id = %d and status = 'waitlist'" % aid) == "1", (sql("select count(*) from act_reg where activity_id = %d and status='registered'" % aid), sql("select count(*) from act_reg where activity_id = %d and status='waitlist'" % aid)))
+    reg_after = sql("select count(*) from act_reg where activity_id = %d and status = 'registered'" % aid)
+    wait_after = sql("select count(*) from act_reg where activity_id = %d and status = 'waitlist'" % aid)
+    check("الانسحاب بيرفع أول واحد من قائمة الانتظار (٣ مسجل · ١ انتظار)", st == 200 and reg_after == "3" and wait_after == "1", (reg_after, wait_after))
+    check("دفعة المنسحب ما اتمسحتش — الصف بقى ملغي", sql("select count(*) from act_reg where activity_id = %d and member_id = %d and status = 'cancelled'" % (aid, ids[1])) == "1" and sql("select count(*) from act_pay p join act_reg r on r.id = p.reg_id where r.activity_id = %d and r.member_id = %d" % (aid, ids[1])) == "2", sql("select count(*) from act_pay p join act_reg r on r.id = p.reg_id where r.activity_id = %d and r.member_id = %d" % (aid, ids[1])))
 
     st, cl = api("/api/act2", "POST", {"op": "close", "id": aid})
     st2, rg2 = api("/api/act2", "POST", {"op": "register", "activity_id": aid, "member_ids": [ids[4]]})
@@ -62,7 +67,25 @@ def run():
 
     st, det = api("/api/act2?activity=%d" % aid, "GET")
     c = (det.get("activity") or {}).get("counts") or {}
-    check("ملخص النشاط متسق", c.get("registered") == 2 and c.get("waitlist") == 1 and c.get("exempt") == 1, c)
+    check("ملخص النشاط متسق", c.get("registered") == 3 and c.get("waitlist") == 1 and c.get("exempt") == 1, c)
+
+    check("الملغي مش محسوب مسجل", c.get("cancelled") == 1, c.get("cancelled"))
+
+    # موعد تسجيل انتهى
+    st, sv2 = api("/api/act2", "POST", {"op": "save", "name": "فحص نشاط منتهي", "year_label": "2026",
+                                        "reg_deadline": "2020-01-01", "capacity": 5, "audience": {"sector": "كشافة"}})
+    aid2 = (sv2.get("activity") or {}).get("id")
+    st, rg3 = api("/api/act2", "POST", {"op": "register", "activity_id": aid2, "member_ids": [ids[4]]})
+    check("بعد موعد التسجيل التسجيل مرفوض", st == 409, (st, rg3))
+
+    # ربط الحضور
+    mk = sql("select coalesce(max(id),0) + 1 from lk_meeting")
+    sql("insert into lk_meeting (id, sector, meeting_date, name) values (%s, 'كشافة', '2027-02-02', 'فحص نشاط اجتماع')" % mk)
+    st, ml = api("/api/act2", "POST", {"op": "meeting_link", "activity_id": aid, "meeting_id": int(mk)})
+    check("الاجتماع اتربط بالنشاط", st == 200 and sql("select activity_id from lk_meeting where id = %s" % mk) == str(aid), (st, sql("select activity_id from lk_meeting where id = %s" % mk)))
+    st, sh = api("/api/act2", "POST", {"op": "attendance_sheet", "activity_id": aid, "meeting_id": int(mk)})
+    check("كشف حضور النشاط فيه المسجلين والانتظار", st == 200 and len(sh.get("rows") or []) == 4 and len(sh.get("meetings") or []) == 1, (len(sh.get("rows") or []), len(sh.get("meetings") or [])))
+    sql("delete from lk_meeting where name = 'فحص نشاط اجتماع'")
 
     cleanup()
     check("التنضيف رجّع كل حاجة", sql("select count(*) from act_activity where name like 'فحص نشاط%'") == "0", sql("select count(*) from act_activity where name like 'فحص نشاط%'"))

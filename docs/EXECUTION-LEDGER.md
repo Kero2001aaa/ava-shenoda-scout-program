@@ -8,7 +8,7 @@
 |---|---|---|
 | بنية المشروع والمفاتيح (server.js + src/index.js + public/*.js) | VERIFIED | جرد كامل اتسلم في تقرير منفصل |
 | قاعدة البيانات (39 جدول) وجرد الأعمدة | VERIFIED | schema من information_schema |
-| خط أساس الفحوصات | VERIFIED | attendance_invariants 18/18 · status_switches 6/6 · ledger_money 18/18 · fee_exempt 14/14 · fee_rollover 11/11 · activity_entity 13/15 (قيد الإصلاح) |
+| خط أساس الفحوصات | VERIFIED | attendance_invariants 18/18 · status_switches 6/6 · ledger_money 18/18 · fee_exempt 14/14 · fee_rollover 11/11 · activity_entity 20/20 |
 | الفحوصات الموروثة (selftest/metatest/temptest) | BLOCKED | قديمة وبتقيس شاشات اتغيّرت — محتاجة إعادة كتابة |
 
 ## البوابات (Gates)
@@ -33,7 +33,7 @@
 | S-05 | تعديل الرسوم من جوه البرنامج | /api/fees2 list/save/link | تغيير السعر بيحرّك المطلوب فوراً | VERIFIED |
 | S-06 | الاستثناء فردي وجماعي بفلتر | exempt · exempt_bulk · undo_exempt · preview | fee_exempt 14/14 | VERIFIED |
 | S-07 | التجديد السنوي والاستثناءات المنتقلة | recurring · rollover · review_list/clear | fee_rollover 11/11 | VERIFIED |
-| S-08 | كيان النشاط | act_activity/price/plan/audience/reg/pay | activity_entity 13/15 — FAILED (عيب في الفحص) | IN PROGRESS |
+| S-08 | كيان النشاط | act_activity/price/plan/audience/reg/pay + lk_meeting.activity_id · عمليات: audience_preview/save/close/reopen/register/unregister/exempt/pay/meeting_link/attendance_sheet · منع التسجيل بعد الموعد · الملغي منفصل عن المسجل | activity_entity 20/20 | VERIFIED |
 | S-09 | شاشات النشاط والمراجعة | — | — | NOT STARTED |
 
 ## مخاطر مفتوحة
