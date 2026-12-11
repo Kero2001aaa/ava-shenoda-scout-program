@@ -46,6 +46,8 @@ def mk(name, status, nid):
 
 
 sql("delete from rel_attendance where member_id in (select id from members where name like 'فحص حالة%')")
+sql("delete from rel_member_fee where fee_id = 'fee-sw'")
+sql("delete from lk_fee where id = 'fee-sw'")
 sql("delete from members where name like 'فحص حالة%'")
 sql("delete from lk_meeting where name like 'فحص حالة%'")
 base_counts = api("/api/counts")[1].get("members")
@@ -69,7 +71,10 @@ rule("inactive_money", "1")
 m1 = api("/api/summary")[1].get("totals", {})
 rule("inactive_money", "0")
 m0 = api("/api/summary")[1].get("totals", {})
-inactive_req = float(sql("select coalesce(sum(req),0) from members where status = 'غير نشط'") or 0)
+# المطلوب بقى من الرسوم: نعرّف رسم ثابت ونربطه بالفرد غير النشط، فيبقى الفرق المتوقع = سعره
+sql("insert into lk_fee(id,name,kind,price,year_label,active,sort) values ('fee-sw','رسم فحص','fixed',700,'2026',true,9) on conflict (id) do nothing")
+sql("insert into rel_member_fee(id,member_id,fee_id,ts,who) select (select coalesce(max(id),0)+1 from rel_member_fee), %d, 'fee-sw', now(), 'test' where not exists (select 1 from rel_member_fee where member_id=%d and fee_id='fee-sw')" % (id_off, id_off))
+inactive_req = 700.0
 check("مفتاح الفلوس بيزود المطلوب بمقدار مستحقات غير النشط", float(m1.get("req", 0)) == float(m0.get("req", 0)) + inactive_req,
       f"off={m0.get('req')} on={m1.get('req')} inactive_req={inactive_req}")
 check("مفتاح الفلوس مش بيغيّر العدّ", m1.get("n") == m0.get("n"), f"{m0.get('n')} vs {m1.get('n')}")
@@ -90,6 +95,8 @@ for k in ("inactive_counts", "inactive_money", "inactive_absence"):
     rule(k, "0")
 sql("delete from rel_attendance where member_id in (select id from members where name like 'فحص حالة%')")
 sql("delete from lk_meeting where name like 'فحص حالة%'")
+sql("delete from rel_member_fee where fee_id = 'fee-sw'")
+sql("delete from lk_fee where id = 'fee-sw'")
 sql("delete from members where name like 'فحص حالة%'")
 after = api("/api/counts")[1].get("members")
 check("بعد التنضيف العدد رجع زي الأول", after == base_counts, f"{after} vs {base_counts}")
