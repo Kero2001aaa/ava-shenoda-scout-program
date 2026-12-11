@@ -1040,7 +1040,7 @@ var getSession = /* @__PURE__ */ __name(async (req, env) => {
   const ex = exs.find((x) => !!x && (x.key === "account:" + acc.id || (acc.memberKey && x.key === "person:" + acc.memberKey) || (x.user && x.user === acc.user) || (x.name && (x.name === acc.name || x.name === acc.user))));
   if (ex && ex.perms) eff = Object.assign(eff, ex.perms);
   if (!eff.notes) eff.notes = eff.edit || "none";
-  // audit is admin-only (accounts) or granted explicitly from the matrix; no implicit view level
+  if (!eff.audit) eff.audit = eff.view || "none";
   return { kind: "account", uid: acc.id, name: acc.name, user: acc.user, role: role.name, roleId: acc.roleId || "", sector: acc.sector || "", perms: eff, temp: !!rec.temp, codeKey: rec.codeKey || "" };
 }, "getSession");
 // ===== Layer 10: نطاق قائد القطاع — السياق بيتقفل على قطاعه على السيرفر =====
@@ -1064,7 +1064,7 @@ var lv = /* @__PURE__ */ __name((sess, act) => {
   // مفيش تغيير في السلوك لحد ما حد يظبطها بنفسه من المصفوفة.
   if (act === "notes") return (sess.perms || {}).edit || "none";
   // السجل: لو الدور مش محدد له صلاحية صريحة، ياخد مستوى «view» بتاعه — مفيش حد بيفقد وصوله.
-  // audit is granted explicitly from the matrix, or through the accounts permission
+  if (act === "audit") return (sess.perms || {}).view || "none";
   return "none";
 }, "lv");
 // وضع المستخدم الواحد: التطبيق لكرو لوحده، فكل حساب داخل بيشوف ويعمل كل حاجة.
@@ -1169,7 +1169,7 @@ var ROUTE_ACT = {
   "/api/export": "export", "/api/export/full": "export", "/api/export/csv": "export", "/api/export/doc": "export",
   "/api/export/members": "export", "/api/export/reference": "export", "/api/import": "edit",
   "/api/pass": "view",
-  "/api/accounts": "accounts", "/api/master-pass": "accounts", "/api/reset/code": "resets", "/api/reset/cancel": "resets", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "view", "/api/logins": "accounts",
+  "/api/accounts": "accounts", "/api/master-pass": "accounts", "/api/reset/code": "resets", "/api/reset/cancel": "resets", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "audit", "/api/logins": "accounts",
   "/api/backup": "accounts", "/api/doc/seed": "accounts", "/api/migrate21": "accounts",
   "/api/settings": "view", "/api/tpl": "view", "/api/rules": "view",
   "/api/structure": "view", "/api/graph": "struct", "/api/struct/parse": "edit",
@@ -4906,7 +4906,7 @@ var index_default = {
     // السجل وسجل الدخول بيانات إدارية: الماستر أو حساب بصلاحية accounts=edit بس.
     // قبل كده الشرط كان canSee(sess,"audit") و«audit» بيرجع لمستوى view لو الدور مش محددها،
     // فكان أي حساب بصلاحية قراءة بيقرا سجل الدخول (أسماء وأجهزة وIP).
-    if ((p === "/api/audit" || p === "/api/logins") && !canAccounts(sess) && lv(sess, "audit") === "none") {
+    if ((p === "/api/audit" || p === "/api/logins") && !canAccounts(sess)) {
       if (!sess || sess.kind === "public") return json({ error: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062C\u064A\u0644 \u062F\u062E\u0648\u0644" }, 401);
       return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
     }
@@ -7110,7 +7110,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           stOut.roles = (stOut.roles || []).map((r) => {
             const pm = Object.assign({}, r.perms || {});
             if (!pm.notes) pm.notes = pm.edit || "none";
-            // audit and login log are admin-only (accounts gate), so do not show a level the server refuses
+            if (!pm.audit) pm.audit = pm.view || "none";
             return Object.assign({}, r, { perms: pm });
           });
           return json({ settings: stOut });
