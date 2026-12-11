@@ -3649,90 +3649,126 @@ async function docRoute(p, req, env, sess, u) {
     return bad("عملية غير معروفة", 400);
   }
   if (p === "/api/store") {
-    const doc = await docLoad(env);
-    const items = await kvJson(env, "store_items", []);
-    const moves = await kvJson(env, "store_moves", []);
+    /* المخزن والعهدة على الجداول بس: lk_item + rel_custody هي المصدر الوحيد.
+       kv.store_items / kv.store_moves اتشالوا خلاص ومفيش قراءة ليهم هنا. */
     const daysS = Number(await ruleVal(env, "custody_days", 14)) || 14;
+    const whoS = String(sess.name || "النظام").slice(0, 40);
+    const scS = scopeSectorOf(sess);
+    let items = [];
+    let moves = [];
+    let outs = [];
+    let rets = [];
+    const reload = async () => {
+    const itemRows = await tq(env, "SELECT id, name, qty, type FROM lk_item ORDER BY id");
+    const mvRows = await tq(env, "SELECT id, item_id, member_id, direction, qty, type, state, activity, ts, return_ts, return_note, note, name, sector, item, recorded_by, out_id FROM rel_custody ORDER BY id");
+    items = itemRows.map((x) => ({ id: Number(x.id), name: x.name || "", qty: Number(x.qty || 0), type: x.type || "بيرجع" }));
+    moves = mvRows.map((x) => ({ id: Number(x.id), itemId: x.item_id == null ? null : Number(x.item_id), memberId: x.member_id == null ? null : Number(x.member_id),
+      direction: x.direction || "خروج", qty: Number(x.qty || 0), state: x.state || "", type: x.type || "", activity: x.activity || "",
+      ts: x.ts, returnTs: x.return_ts || "", returnNote: x.return_note || "", note: x.note || "", name: x.item || "",
+      member: x.name || "", sector: x.sector || "", who: x.recorded_by || "", outId: x.out_id == null ? null : Number(x.out_id) }));
+    outs = moves.filter((m) => m.direction === "خروج");
+    rets = moves.filter((m) => m.direction === "رجوع");
+    };
+    await reload();
+    const returnedOf = (oid) => rets.filter((r) => Number(r.outId) === Number(oid) && (r.state === "رجوع سليم" || r.state === "رجوع ناقص")).reduce((a, r) => a + Number(r.qty || 0), 0);
+    const remainingOf = (o) => Math.max(0, Number(o.qty || 0) - returnedOf(o.id));
+    const openOutOf = (iid) => outs.filter((o) => Number(o.itemId) === Number(iid) && o.state === "عهدة").reduce((a, o) => a + remainingOf(o), 0);
     const daysOutOf = (x) => { const t = x && x.ts ? new Date(x.ts).getTime() : 0; if (!t) return 0; return Math.max(0, Math.floor((Date.now() - t) / 86400000)); };
     const outS = () => ({
       items: items.map((x) => {
-        /* C6: رصيد العهد = داخل − خارج من حركاته هو، والرصيد ما ينفعش يبقى سالب */
-        const outNet = moves.filter((m) => String(m.itemId) === String(x.id)).reduce((a, m) => a + (m.state === "عهدة" ? Number(m.qty || 0) : -Number(m.qty || 0)), 0);
-        return { id: x.id, name: x.name, qty: Number(x.qty || 0), type: x.type || "بيرجع", out_net: outNet, balanced: (Number(x.qty || 0) - outNet) >= 0 };
+        const o = x.type === "مستهلك" ? 0 : openOutOf(x.id);
+        return { id: x.id, name: x.name, qty: x.qty, type: x.type, out_net: o, available: Math.max(0, x.qty - o), balanced: x.qty - o };
       }),
-      moves: moves.map((x) => ({ id: x.id, itemId: x.itemId, name: x.name || "", qty: Number(x.qty || 0), who: x.who || "", member: x.member || "",
-        sector: x.sector || "", activity: x.activity || "", note: x.note || "", ts: x.ts, state: x.state, type: x.type,
-        returnTs: x.returnTs || "", returnNote: x.returnNote || "",
-        daysOut: daysOutOf(x), overdue: x.state === "عهدة" && daysOutOf(x) >= daysS })),
-      days: daysS,
-      src: "kv-doc"
+      moves: moves.map((m) => Object.assign({}, m, { daysOut: daysOutOf(m), overdue: m.state === "عهدة" && daysOutOf(m) >= daysS, remaining: m.direction === "خروج" ? remainingOf(m) : 0 })),
+      days: daysS, src: "tables"
     });
     if (req.method === "GET") return json(outS());
     const bS = await req.json().catch(() => ({}));
     const opS = String(bS.op || "");
     const tsS = (new Date()).toISOString();
-    const whoS = String(sess.name || "النظام").slice(0, 40);
-    const nextId = () => { let mx = 0; items.forEach((x) => { if (Number(x.id) > mx) mx = Number(x.id); }); moves.forEach((x) => { if (Number(x.id) > mx) mx = Number(x.id); }); return mx + 1; };
-    const saveS = async () => {
-      const both = async () => { await kvPut(env, "store_items", items); await kvPut(env, "store_moves", moves); };
-      if (typeof env.__withTx === "function") await env.__withTx(both); else await both();
+    const nextIdOf = async (tbl) => Number((await env.DB.prepare("SELECT COALESCE(MAX(id),0) AS m FROM " + tbl).first() || {}).m || 0) + 1;
+    const findItem = (id) => items.find((x) => Number(x.id) === Number(id));
+    const addMove = async (row) => {
+      const idM = await nextIdOf("rel_custody");
+      await env.DB.prepare("INSERT INTO rel_custody (id, item_id, member_id, direction, qty, type, state, activity, ts, return_ts, return_note, note, name, sector, item, recorded_by, out_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(idM, row.item_id == null ? null : Number(row.item_id), row.member_id == null ? null : Number(row.member_id), row.direction, Number(row.qty || 0), row.type || null, row.state || null,
+          row.activity || null, row.ts || tsS, row.return_ts || null, row.return_note || null, row.note || null, row.name || null, row.sector || null, row.item || null, whoS, row.out_id == null ? null : Number(row.out_id)).run();
+      return idM;
     };
     if (opS === "item.add") {
       if (!bS.name) return bad("اسم الصنف ناقص", 400);
-      items.push({ id: nextId(), name: String(bS.name).slice(0, 60), qty: Number(bS.qty || 0), type: bS.type === "مستهلك" ? "مستهلك" : "بيرجع" });
+      const idI = await nextIdOf("lk_item");
+      const tyI = bS.type === "مستهلك" ? "مستهلك" : "بيرجع";
+      const qI = Number(bS.qty || 0);
+      if (!(qI >= 0)) return bad("كمية غير صحيحة", 400);
+      await env.DB.prepare("INSERT INTO lk_item (id, name, qty, type) VALUES (?,?,?,?)").bind(idI, String(bS.name).slice(0, 60), qI, tyI).run();
     } else if (opS === "item.edit") {
-      const it = items.find((x) => Number(x.id) === Number(bS.id));
+      const it = findItem(bS.id);
       if (!it) return bad("الصنف مش موجود", 404);
-      if (bS.name) it.name = String(bS.name).slice(0, 60);
-      if (bS.qty !== void 0) it.qty = Number(bS.qty);
-      if (bS.type) it.type = bS.type === "مستهلك" ? "مستهلك" : "بيرجع";
+      const nmI = bS.name ? String(bS.name).slice(0, 60) : it.name;
+      const tyI = bS.type ? (bS.type === "مستهلك" ? "مستهلك" : "بيرجع") : it.type;
+      const qI = bS.qty === void 0 ? it.qty : Number(bS.qty || 0);
+      if (!(qI >= 0)) return bad("كمية غير صحيحة", 400);
+      if (qI < openOutOf(it.id)) return bad("الكمية أقل من اللي برا عهدة", 409);
+      await env.DB.prepare("UPDATE lk_item SET name = ?, qty = ?, type = ? WHERE id = ?").bind(nmI, qI, tyI, Number(it.id)).run();
     } else if (opS === "item.del") {
-      const it = items.find((x) => Number(x.id) === Number(bS.id));
+      const it = findItem(bS.id);
       if (!it) return bad("الصنف مش موجود", 404);
-      const open = moves.filter((x) => Number(x.itemId) === Number(it.id) && x.state !== "رجوع سليم");
-      if (open.length) return bad("الصنف عليه عهدة مفتوحة — استلمها الأول", 400);
-      moves.forEach((x) => { if (Number(x.itemId) === Number(it.id)) x.itemId = null; });
-      items.splice(items.indexOf(it), 1);
+      const openN = it.type === "مستهلك" ? 0 : outs.filter((o) => Number(o.itemId) === Number(it.id) && o.state === "عهدة").length;
+      if (openN) return bad("الصنف عليه عهدة مفتوحة — استلمها الأول", 400);
+      await env.DB.prepare("DELETE FROM rel_custody WHERE item_id = ?").bind(Number(it.id)).run();
+      await env.DB.prepare("DELETE FROM lk_item WHERE id = ?").bind(Number(it.id)).run();
     } else if (opS === "out") {
-      const it = items.find((x) => Number(x.id) === Number(bS.id));
+      const it = findItem(bS.id);
       if (!it) return bad("الصنف مش موجود", 404);
       const q = Number(bS.qty || 0);
-      if (!(q > 0) || q > Number(it.qty || 0)) return bad("كمية غير صحيحة", 400);
-      let mm = null;
-      if (bS.key) mm = doc.members.find((x) => x.k === String(bS.key));
-
-      if (bS.key && sc && String(bS.key).split("|")[0] !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);      else if (bS.who) mm = doc.members.find((x) => x.name === String(bS.who));
-      it.qty = Number(it.qty || 0) - q;
-      moves.push({ id: nextId(), itemId: it.id, name: it.name, qty: q, memberId: mm ? mm.id : null, member: mm ? mm.name : String(bS.who || ""),
-        sector: mm ? mm.sector : "", activity: String(bS.activity || "").slice(0, 60), note: String(bS.note || "").slice(0, 120),
-        ts: tsS, state: "عهدة", type: it.type, who: whoS, returnTs: "", returnNote: "" });
+      if (!(q > 0)) return bad("كمية غير صحيحة", 400);
+      if (q > Math.max(0, it.qty - openOutOf(it.id))) return bad("الكمية أكبر من المتاح", 409);
+      let mM = null;
+      if (bS.member_id) mM = await env.DB.prepare("SELECT id, name, sector FROM members WHERE id = ?").bind(Number(bS.member_id)).first();
+      else if (bS.key) mM = await env.DB.prepare("SELECT id, name, sector FROM members WHERE k = ?").bind(String(bS.key)).first();
+      if (mM && scS && String(mM.sector || "") !== String(scS)) return bad("ممنوع — الفرد ده بره قطاعك", 403);
+      const nmM = mM ? String(mM.name || "") : String(bS.who || "").slice(0, 60);
+      const scM = mM ? String(mM.sector || "") : String(bS.sector || "").slice(0, 40);
+      await addMove({ item_id: it.id, member_id: mM ? mM.id : null, direction: "خروج", qty: q, type: it.type, state: "عهدة",
+        activity: String(bS.activity || "").slice(0, 60), note: String(bS.note || "").slice(0, 120), name: nmM, sector: scM, item: it.name, ts: tsS });
+      if (it.type === "مستهلك") await env.DB.prepare("UPDATE lk_item SET qty = ? WHERE id = ?").bind(Number(it.qty || 0) - q, Number(it.id)).run();
     } else if (opS === "return") {
-      const mv = moves.find((x) => Number(x.id) === Number(bS.moveId));
+      const mv = outs.find((x) => Number(x.id) === Number(bS.moveId));
       if (!mv) return bad("الحركة مش موجودة", 404);
-      mv.state = "مستني موافقة";
-      mv.returnTs = tsS;
-      mv.returnNote = String(bS.note || "").slice(0, 120);
+      if (mv.state !== "عهدة") return bad("العهدة دي متسجلة مرجوعة بالفعل", 409);
+      const q = bS.qty === void 0 ? remainingOf(mv) : Number(bS.qty || 0);
+      const rem = remainingOf(mv);
+      if (!(q > 0) || q > rem) return bad("كمية الرجوع غير صحيحة", 409);
+      const cond = bS.condition === "ناقص" ? "ناقص" : "سليم";
+      await addMove({ item_id: mv.itemId, member_id: mv.memberId, direction: "رجوع", qty: q, type: cond, state: "مستني موافقة",
+        activity: mv.activity, note: String(bS.note || "").slice(0, 120), return_note: String(bS.note || "").slice(0, 120),
+        name: mv.member, sector: mv.sector, item: mv.name, ts: tsS, return_ts: tsS, out_id: mv.id });
     } else if (opS === "approve") {
-      const mv = moves.find((x) => Number(x.id) === Number(bS.moveId));
-      if (!mv) return bad("الحركة مش موجودة", 404);
-      mv.state = "رجوع سليم";
-      const it = items.find((x) => Number(x.id) === Number(mv.itemId));
-      if (it && it.type !== "مستهلك") it.qty = Number(it.qty || 0) + Number(mv.qty || 0);
+      const rv = rets.find((x) => Number(x.id) === Number(bS.moveId));
+      if (!rv) return bad("الحركة مش موجودة", 404);
+      if (rv.state !== "مستني موافقة") return bad("الرجوع ده اتراجع بالفعل", 409);
+      const stR = rv.type === "ناقص" ? "رجوع ناقص" : "رجوع سليم";
+      await env.DB.prepare("UPDATE rel_custody SET state = ?, return_ts = now() WHERE id = ?").bind(stR, Number(rv.id)).run();
+      const oR = outs.find((o) => Number(o.id) === Number(rv.outId));
+      if (oR) {
+        const rest = Math.max(0, Number(oR.qty || 0) - (returnedOf(oR.id) + Number(rv.qty || 0)));
+        const anyShort = rets.some((r) => Number(r.outId) === Number(oR.id) && (Number(r.id) === Number(rv.id) ? rv.type === "ناقص" : r.state === "رجوع ناقص"));
+        const stO = rest > 0 ? "عهدة" : (anyShort ? "رجوع ناقص" : "رجوع سليم");
+        await env.DB.prepare("UPDATE rel_custody SET state = ? WHERE id = ?").bind(stO, Number(oR.id)).run();
+      }
     } else if (opS === "reject") {
+      const rv = rets.find((x) => Number(x.id) === Number(bS.moveId));
+      if (!rv) return bad("الحركة مش موجودة", 404);
+      if (rv.state !== "مستني موافقة") return bad("الرجوع ده اتراجع بالفعل", 409);
+      await env.DB.prepare("DELETE FROM rel_custody WHERE id = ?").bind(Number(rv.id)).run();
+    } else if (opS === "move.del") {
       const mv = moves.find((x) => Number(x.id) === Number(bS.moveId));
       if (!mv) return bad("الحركة مش موجودة", 404);
-      mv.state = "عهدة";
-      mv.returnTs = "";
-      mv.returnNote = "";
-    } else if (opS === "move.del") {
-      const i2 = moves.findIndex((x) => Number(x.id) === Number(bS.moveId));
-      if (i2 < 0) return bad("الحركة مش موجودة", 404);
-      moves.splice(i2, 1);
+      if (mv.direction === "خروج") await env.DB.prepare("DELETE FROM rel_custody WHERE out_id = ?").bind(Number(mv.id)).run();
+      await env.DB.prepare("DELETE FROM rel_custody WHERE id = ?").bind(Number(mv.id)).run();
     } else return bad("عملية غير معروفة", 400);
-    await saveS();
-    const doc2 = await docLoad(env);
-    docLog(doc2, { at: tsS, actor: whoS, kind: "store", field: "المخزن", before: "", after: opS + (bS.name ? " · " + String(bS.name).slice(0, 40) : ""), note: "حركة مخزن" });
-    await docSave(env, doc2);
+    await reload();
     return json(Object.assign({ ok: true }, outS()));
   }
   if (p === "/api/att/chain" && !tablesMode(env)) {
