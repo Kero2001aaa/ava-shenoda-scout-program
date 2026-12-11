@@ -287,41 +287,121 @@
   S.members = function (root) {
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل الأفراد…</div></div>';
     const f = readFilter();
-    const q = String(APP.memberQ || '').trim().toLowerCase();
-    Promise.all([membersData(APP.memberQ ? String(APP.memberQ).trim() : '', f.sector, f.stage), lookups(), APP.me ? Promise.resolve(APP.me) : loadMe()]).then(function (res) {
-      const rows = res[0];
-      const lk = res[1];
-      const money = can('paid');
-      const list = rows.filter(function (m) {
-        if (f.sector && m.sector !== f.sector) return false;
-        if (f.stage && String(m.stage || '').trim() !== f.stage) return false;
-        if (q && String(m.name || '').toLowerCase().indexOf(q) < 0) return false;
-        return true;
+    const q = String(APP.memberQ || '').trim();
+    const money = can('paid');
+    const mayEdit = canEdit('edit') || canEdit('people') || !!(APP.me && APP.me.kind === 'master');
+    const qs = 'all=1&limit=300' + (q ? '&q=' + encodeURIComponent(q) : '') +
+      (f.sector ? '&sector=' + encodeURIComponent(f.sector) : '') + (f.stage ? '&stage=' + encodeURIComponent(f.stage) : '');
+    Promise.all([
+      fetch('/api/members?' + qs, { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; }),
+      fetch('/api/sectors-public', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; })
+    ]).then(function (res) {
+      const data = res[0];
+      const lk = res[1] || { sectors: [], stagesBySector: {} };
+      if (!data || !data.rows) {
+        root.innerHTML = card('الأفراد', 'من قاعدة البيانات', '<div class="empty">مش قادر أجيب قائمة الأفراد — جرّب تاني</div>');
+        return;
+      }
+      const rows = data.rows.map(function (m) {
+        return { id: m.id, name: m.name, sector: m.sector, stage: m.stage || '', paid: m.paid, req: m.req, left: m.left_amt };
       });
-      const head = '<div class="row between" style="margin-bottom:6px"><b>' + nm(rows.total || list.length) + ' فرد</b>' +
-        '<span class="hint">' + (f.sector ? esc(f.sector) : 'كل القطاعات') + (f.stage ? ' · ' + esc(f.stage) : '') + '</span></div>' +
-        '<input class="in" id="mq" placeholder="دوّر بالاسم…" value="' + esc(APP.memberQ || '') + '" style="margin-bottom:8px">';
-      const body = head + '<div id="mlist">' + list.slice(0, 400).map(function (m) {
-        const moneyTxt = money ? '<span class="chip ' + (Number(m.paid || 0) > 0 ? 'paid' : 'none') + '">مدفوع ' + nm(m.paid) + '</span>' +
-          ' <span class="chip none">باقي ' + nm(m.left) + '</span>' : '';
-        return '<div class="v3" data-row="' + m.id + '">' +
-          '<div class="mhead"><a href="#/card?id=' + m.id + '" class="member-link"><b>' + esc(m.name) + '</b></a>' +
-          '<button class="chip" data-edit="' + m.id + '">✏</button></div>' +
-          '<div class="mrow-s">' + esc(m.sector) + (m.stage ? ' · ' + esc(m.stage) : '') + ' ' + moneyTxt + '</div>' +
-          '</div>';
-      }).join('') + '</div>' + ((rows.total || list.length) > list.length ? '<div class="hint">معروض أول ' + nm(list.length) + ' من ' + nm(rows.total) + ' — ضيّق بالفلتر أو البحث</div>' : '') + (false ? '<div class="hint">معروض أول ٤٠٠ من ' + nm(list.length) + ' — ضيّق بالفلتر أو البحث</div>' : '');
+      const sectors = (lk.sectors || []).map(function (x) { return typeof x === 'string' ? x : (x.name || x.sector || ''); }).filter(Boolean);
+      const stages = allStages(lk);
+      const head = '<div class="row between" style="margin:0 2px 8px">' +
+        '<b style="font-size:13.5px">' + nm(data.total || rows.length) + ' فرد</b>' +
+        (mayEdit ? '<button class="btn" id="mAdd" style="padding:6px 12px;font-size:12px">+ إضافة فرد</button>' : '<span class="hint">قراءة فقط</span>') +
+        '</div>' +
+        '<input class="in" id="mq" placeholder="دوّر بالاسم أو التليفون…" value="' + esc(q) + '" style="margin-bottom:8px">' +
+        '<div class="mchips">' +
+        '<button class="chip' + (!f.sector ? ' on' : '') + '" data-sec="">الكل</button>' +
+        sectors.map(function (x) { return '<button class="chip' + (f.sector === x ? ' on' : '') + '" data-sec="' + esc(x) + '">' + esc(x) + '</button>'; }).join('') +
+        '</div>' +
+        (stages.length ? '<select class="in" id="mStage" style="margin-bottom:8px"><option value="">كل المراحل</option>' +
+          stages.map(function (x) { return '<option value="' + esc(x) + '"' + (f.stage === x ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>' : '');
+      const listHtml = rows.length ? rows.map(function (m) {
+        const chips = money
+          ? '<span class="chip ' + (Number(m.paid || 0) > 0 ? 'paid' : 'none') + '">مدفوع ' + nm(m.paid) + '</span>' +
+            ' <span class="chip none">باقي ' + nm(m.left) + '</span>'
+          : '';
+        return '<button class="mrow" data-m="' + m.id + '">' +
+          '<span class="av">' + esc(String(m.name || '').trim().slice(0, 1)) + '</span>' +
+          '<span class="who"><b>' + esc(m.name) + '</b>' +
+          '<span class="hint">' + esc(m.sector) + (m.stage ? ' · ' + esc(m.stage) : '') + '</span>' +
+          (chips ? '<span class="mrow-m">' + chips + '</span>' : '') + '</span>' +
+          '<span class="chev">‹</span></button>';
+      }).join('') : '<div class="empty">مفيش نتايج للبحث ده</div>';
+      const body = head + '<div class="mlist2">' + listHtml + '</div>' +
+        ((data.total || 0) > rows.length ? '<div class="hint" style="margin-top:8px">معروض أول ' + nm(rows.length) + ' من ' + nm(data.total) + ' — ضيّق بالبحث أو الفلتر</div>' : '');
       root.innerHTML = card('الأفراد', 'من قاعدة البيانات', body);
+
       const qi = root.querySelector('#mq');
       if (qi) qi.oninput = function (e) {
         APP.memberQ = e.target.value;
         clearTimeout(S.members._t);
-        S.members._t = setTimeout(function () { refreshCurrent(); }, 300);
+        S.members._t = setTimeout(function () { refreshCurrent(); }, 350);
       };
-      root.querySelectorAll('[data-edit]').forEach(function (b) {
-        b.onclick = function () { openEdit(root, b.dataset.edit, rows, lk); };
+      root.querySelectorAll('[data-sec]').forEach(function (b) {
+        b.onclick = function () {
+          APP.filter.sector = b.dataset.sec || '';
+          saveFilter();
+          try { setHash({ sec: APP.filter.sector, stage: APP.filter.stage }); } catch (e) {}
+          refreshCurrent();
+        };
       });
+      const st = root.querySelector('#mStage');
+      if (st) st.onchange = function () {
+        APP.filter.stage = st.value || '';
+        saveFilter();
+        refreshCurrent();
+      };
+      root.querySelectorAll('[data-m]').forEach(function (b) {
+        b.onclick = function () { location.hash = '#/card?id=' + b.dataset.m; };
+      });
+      const add = root.querySelector('#mAdd');
+      if (add) add.onclick = function () { openAdd(root, sectors, stages, lk); };
+    }).catch(function () {
+      root.innerHTML = card('الأفراد', 'من قاعدة البيانات', '<div class="empty">حصل خطأ في التحميل — جرّب تاني</div>');
     });
   };
+
+  function openAdd(root, sectors, stages, lk) {
+    const box = document.createElement('div');
+    box.className = 'card';
+    box.id = 'mAddBox';
+    box.innerHTML =
+      '<div class="row between" style="margin-bottom:8px"><b style="font-size:13px">فرد جديد</b>' +
+      '<button class="chip" id="aCancel">إلغاء</button></div>' +
+      '<input class="in" id="aName" placeholder="الاسم بالكامل" style="margin-bottom:6px">' +
+      '<select class="in" id="aSec" style="margin-bottom:6px"><option value="">القطاع…</option>' +
+      sectors.map(function (x) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('') + '</select>' +
+      '<select class="in" id="aStage" style="margin-bottom:6px"><option value="">المرحلة…</option>' +
+      stages.map(function (x) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('') + '</select>' +
+      '<input class="in" id="aPhone" placeholder="تليفون (اختياري)" inputmode="tel" style="margin-bottom:6px">' +
+      '<button class="btn" id="aSave" style="width:100%">حفظ الفرد</button>' +
+      '<div class="hint" id="aMsg" style="margin-top:6px"></div>';
+    const page = document.getElementById('page') || root;
+    page.insertBefore(box, page.firstChild);
+    box.querySelector('#aCancel').onclick = function () { box.remove(); };
+    box.querySelector('#aSave').onclick = async function () {
+      const msg = box.querySelector('#aMsg');
+      const body = {
+        name: box.querySelector('#aName').value.trim(),
+        sector: box.querySelector('#aSec').value,
+        stage: box.querySelector('#aStage').value,
+        phone1: box.querySelector('#aPhone').value.trim()
+      };
+      if (!body.name) { msg.textContent = 'الاسم مطلوب'; return; }
+      if (!body.sector) { msg.textContent = 'القطاع مطلوب'; return; }
+      const btn = box.querySelector('#aSave');
+      btn.disabled = true;
+      try {
+        const r = await fetch('/api/member/add', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        const d = await r.json().catch(function () { return {}; });
+        if (r.ok && (d.ok || d.id)) { box.remove(); refreshCurrent(); }
+        else { msg.textContent = d.error || 'مقدرتش أحفظ'; btn.disabled = false; }
+      } catch (e) { msg.textContent = 'مشكلة في الاتصال'; btn.disabled = false; }
+    };
+  }
 
   function openEdit(root, id, rows, lk) {
     const m = rows.filter(function (x) { return String(x.id) === String(id); })[0];

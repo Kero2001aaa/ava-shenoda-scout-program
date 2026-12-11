@@ -336,3 +336,16 @@ textarea.in{width:100%;resize:none;line-height:1.7;font-family:inherit;color:var
 
 /* الرئيسية الجديدة مالهاش فلتر — شريط الفلتر بتاع الشاشات التانية بيتخفي هنا بس */
 #page:has(#hStats) #filterBar{display:none!important}
+
+/* ===== شاشة الأفراد (المرحلة ٣) ===== */
+.mchips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;-webkit-overflow-scrolling:touch}
+.mchips .chip{flex:0 0 auto;white-space:nowrap}
+.mlist2{display:flex;flex-direction:column}
+.mrow{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;border-bottom:1px dashed #E3E8F3;padding:11px 2px;text-align:start;font:inherit;color:inherit;cursor:pointer}
+.mrow:last-child{border-bottom:0}
+.mrow .av{width:38px;height:38px;flex:0 0 38px;border-radius:12px;background:#EEF2FF;color:#2B41B8;font-weight:800;font-size:16px;display:flex;align-items:center;justify-content:center}
+.mrow .who{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.mrow .who b{font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrow .who .hint{font-size:11.5px;color:#6B7488}
+.mrow-m{display:flex;gap:5px;margin-top:3px;flex-wrap:wrap}
+.mrow .chev{color:#B6BDCC;font-size:18px;flex:0 0 auto}
