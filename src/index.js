@@ -258,8 +258,6 @@ var accEffective = /* @__PURE__ */ __name(async (env, acc) => {
   // التجاوز في D1 هو الأحدث دايماً (الموافقة أو الإيقاف بيبان في نفس اللحظة)، وبعده KV
   const ov = await accOverride(env, acc.user);
   if (ov) return ov;
-  // حساب مستني موافقة: الرسالة اللي بتوصله لازم تقول كده، مش «موقوف»
-  if (String(acc.status || "") === "pending") return "pending";
   if (String(acc.status || "active") === "active" && acc.active !== false) return "active";
   return acc.active === false ? "off" : String(acc.status || "active");
 }, "accEffective");
@@ -4605,8 +4603,6 @@ var index_default = {
       const mineP = listP.filter((x) => (x.account_id && x.account_id === sessP.uid) || (!x.account_id && String(x.name || "").trim() && (x.name === sessP.name || x.name === sessP.user)));
       const coversP = (acc) => {
         if (masterP) return true;
-        // اللي معاه صلاحية الحسابات بيوافق على أي حساب — نفس اللي بيقدر يعمله من شاشة الحسابات
-        if (canAccounts(sessP)) return true;
         return mineP.some((x) => coversScope(x, acc.sector, acc.stage));
       };
       const pendP = accsP.filter((a) => String(a.status || "") === "pending" && coversP(a));
@@ -5246,10 +5242,6 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const name = String(b.name || "").trim().slice(0, 60);
         const pass = String(b.pass || "");
         const roleId = String(b.roleId || "").slice(0, 40);
-        if (roleId) {
-          const stR = await kvJson(env, "settings", {});
-          if (!(stR.roles || []).some((r) => r.id === roleId)) return bad("\u0627\u0644\u062F\u0648\u0631 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F \u2014 \u0627\u062E\u062A\u0627\u0631 \u062F\u0648\u0631 \u0645\u0646 \u0627\u0644\u0642\u0627\u064A\u0645\u0629");
-        }
         if (!user || !name || pass.length < 8) return bad("\u0645\u062D\u062A\u0627\u062C \u0627\u0633\u0645 \u0648\u0645\u0633\u062A\u062E\u062F\u0645 \u0648\u0643\u0644\u0645\u0629 \u0633\u0631 \u0668 \u062D\u0631\u0648\u0641 \u0639\u0644\u0649 \u0627\u0644\u0623\u0642\u0644");
         if (accounts.some((a) => a.user === user)) return bad("\u0627\u0633\u0645 \u0627\u0644\u0645\u0633\u062A\u062E\u062F\u0645 \u0645\u0633\u062A\u0639\u0645\u0644");
         const salt = randHex(16);
@@ -5272,7 +5264,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         accounts.splice(i2, 1);
         await kvPut(env, "accounts", accounts);
         await accSetOverride(env, delUser, "deleted");
-        await logEdit(env, { who: sess.name, what: "\u062D\u0630\u0641 \u062D\u0633\u0627\u0628", target: delUser, field: "", before: id, after: "" });
+        await logEdit(env, { who: sess.name, what: "\u062D\u0630\u0641 \u062D\u0633\u0627\u0628", target: accounts[i2] ? accounts[i2].user : id, field: "", before: id, after: "" });
         return json({ ok: true });
       }
       if (op === "pass") {
@@ -5301,12 +5293,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return json({ ok: true, perms: clean });
       }
       if (op === "role") {
-        const roleNew = String(b.roleId || "").slice(0, 40);
-        if (roleNew) {
-          const stR2 = await kvJson(env, "settings", {});
-          if (!(stR2.roles || []).some((r) => r.id === roleNew)) return bad("\u0627\u0644\u062F\u0648\u0631 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F \u2014 \u0627\u062E\u062A\u0627\u0631 \u062F\u0648\u0631 \u0645\u0646 \u0627\u0644\u0642\u0627\u064A\u0645\u0629");
-        }
-        accounts[i2].roleId = roleNew;
+        accounts[i2].roleId = String(b.roleId || "").slice(0, 40);
         await kvPut(env, "accounts", accounts);
         await logEdit(env, { who: sess.name, what: "\u062A\u063A\u064A\u064A\u0631 \u062F\u0648\u0631 \u062D\u0633\u0627\u0628", target: accounts[i2].user, field: "\u0627\u0644\u062F\u0648\u0631", before: "", after: accounts[i2].roleId });
         return json({ ok: true });
