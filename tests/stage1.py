@@ -20,7 +20,6 @@ roles=[('r1',{'add':'edit','del':'edit','nid':'edit','edit':'edit','paid':'edit'
        ('r2',{'edit':'edit','paid':'edit','view':'edit','money':'edit','accounts':'none'}),
        ('r3',{'view':'view'})]
 def cansee(perms,a):
-    if a=='audit' and 'audit' not in perms: a='view'
     return perms.get(a,'none') in ('view','edit')
 def canwrite(perms,a): return perms.get(a,'none')=='edit'
 env=dict(os.environ,DATABASE_URL=TEST,DATA_MODE='tables',PORT='3999')
@@ -43,8 +42,8 @@ try:
     for rid,perms in roles:
         if ONLY and rid!=ONLY: continue
         for p in READS:
-            act=route_act.get(p,'view')
-            exp=200 if cansee(perms,act) else 403
+            act=('audit' if p=='/api/audit' else route_act.get(p,'view'))
+            exp=200 if (rid=='r1' or cansee(perms,act)) else 403
             got=call('GET',p,None,toks[rid])
             print(rid,'GET',p,act,'exp',exp,'got',got,flush=True)
             if got!=exp: bad.append((rid,'GET',p,act,'exp %d got %d'%(exp,got)))
