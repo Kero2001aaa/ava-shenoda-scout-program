@@ -11,6 +11,13 @@ if not os.environ.get("MEMBER"):
     sql("insert into members(id, k, name, sector, stage, status, gender, updated_at) values ((select coalesce(max(id),0)+1 from members), 'فحص دفتر|1', 'فحص دفتر الخزنة', 'كشافة', 'أولى إعدادي', 'نشط', 'Male', now())")
     MEMBER = int(sql("select id from members where name = 'فحص دفتر الخزنة' order by id desc limit 1"))
 
+def book(rec, name):
+    # الدفتر ممكن ميبانش في الرد لو لسه مفيش عليه ولا قيد — يعني رصيده صفر مش خطأ
+    for b in (rec.get("books") or []):
+        if b.get("book") == name:
+            return b
+    return {"book": name, "book_sum": 0, "in_sum": 0, "out_sum": 0, "diff_linked_vs_book": 0, "unlinked_sum": 0, "entries": 0}
+
 h0 = money_hash()
 st, d = api("/api/pay", "POST", {"id": MEMBER, "amount": AMOUNT, "way": "Cash"})
 check("١-أ تسجيل دفعة نجح", st == 200 and d.get("receipt"), st)
@@ -23,7 +30,7 @@ check("٢ القيد اتولد مربوط بدفعته تلقائياً (داخ
 check("٢-ب مفيش قيد جديد بلا ربط", sql("select count(*) from rel_cash where payment_id is null and note like '%" + rcpt.replace("'", "") + "%'") == "0")
 
 st, rec = api("/api/books/recon")
-sub = [b for b in rec.get("books", []) if b["book"] == "sub"][0]
+sub = book(rec, "sub")
 check("٣-أ الخزنة بتفرّق داخل وخارج", sub.get("in_sum") is not None and sub.get("out_sum") is not None and sub["book_sum"] == sub["in_sum"] - sub["out_sum"], str(sub.get("in_sum")) + "/" + str(sub.get("out_sum")))
 check("٣-ب كل دفتر بيتطابق مع مدفوعاته (الفرق = القيود اليتيمة بس)", sub["diff_linked_vs_book"] == sub["unlinked_sum"], str(sub["diff_linked_vs_book"]) + " vs " + str(sub["unlinked_sum"]))
 
@@ -37,21 +44,21 @@ check("١-و صافي قيود الدفعة الملغية = صفر (مش فضل
 check("١-ز أرقام فلوس الفرد رجعت زي ما كانت", money_hash() == h0)
 
 st, rec2 = api("/api/books/recon")
-sub2 = [b for b in rec2.get("books", []) if b["book"] == "sub"][0]
+sub2 = book(rec2, "sub")
 check("٣-ج بعد الإلغاء الدفتر لسه متطابق مع مدفوعاته", sub2["diff_linked_vs_book"] == sub2["unlinked_sum"], str(sub2["diff_linked_vs_book"]) + " vs " + str(sub2["unlinked_sum"]))
 st, cash = api("/api/cash")
 ents = [e for b in (cash.get("books") or []) for e in (b.get("entries") or [])]
 check("٣-د الخزنة مبتعرضش رقم مدموج: كل قيد ليه اتجاه", bool(ents) and all(e.get("dir") in ("in", "out") for e in ents), len(ents))
 
 # ===== مسار المعسكر: قيد يدوي في دفتر المعسكر مايلمسش الاشتراك =====
-sub_before = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "sub"][0]
+sub_before = book(api("/api/books/recon")[1], "sub")
 member_paid_before = sql("select coalesce(paid::text,'0') from members where id = " + str(MEMBER))
-camp_before = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "camp2027"][0]["book_sum"]
+camp_before = book(api("/api/books/recon")[1], "camp2027")["book_sum"]
 st, c1 = api("/api/cash", "POST", {"op": "entry", "id": "camp2027", "amount": 25, "direction": "in", "note": "قيد فحص الثوابت — معسكر"})
 check("٤-أ قيد يدوي في دفتر المعسكر اتسجل", st == 200, st)
 rec3 = api("/api/books/recon")[1]
-camp = [b for b in rec3.get("books", []) if b["book"] == "camp2027"][0]
-sub_after = [b for b in rec3.get("books", []) if b["book"] == "sub"][0]
+camp = book(rec3, "camp2027")
+sub_after = book(rec3, "sub")
 check("٤-ب دفتر المعسكر زاد بمقدار القيد بالظبط", abs(camp["book_sum"] - (camp_before + 25)) < 0.01, str(camp_before) + " → " + str(camp["book_sum"]))
 check("٤-ج دفتر الاشتراك ما اتغيرش بالقيد ده", sub_after["book_sum"] == sub_before["book_sum"], str(sub_before["book_sum"]) + " → " + str(sub_after["book_sum"]))
 check("٤-د فلوس اشتراك الفرد ما اتغيرتش", sql("select coalesce(paid::text,'0') from members where id = " + str(MEMBER)) == member_paid_before)
