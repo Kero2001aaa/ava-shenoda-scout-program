@@ -2326,7 +2326,15 @@ async function docLoad(env) {
 }
 async function docSave(env, doc) {
   doc.updated_at = (/* @__PURE__ */ new Date()).toISOString();
-  if (tablesMode(env)) { await tblDocSave(env, doc); return; }
+  if (tablesMode(env)) {
+    // حفظ المستند بيمس أكتر من جدول (دفعة + سطر خزنة + رصيد الفرد + الحضور ...).
+    // بنلفّه في معاملة واحدة: يا كله يتحفظ يا مفيش حاجة، وأي غلط يطلع للطلب عشان يقول فشل
+    // بدل ما يسيب نصف الحفظ ويقول «تم».
+    const run = () => tblDocSave(env, doc);
+    if (typeof env.__withTx === "function") await env.__withTx(run);
+    else await run();
+    return;
+  }
   await env.SCOUT_KV.put(DOC_KEY, JSON.stringify(doc));
 }
 
@@ -3341,7 +3349,10 @@ async function docRoute(p, req, env, sess, u) {
     const tsS = (new Date()).toISOString();
     const whoS = String(sess.name || "النظام").slice(0, 40);
     const nextId = () => { let mx = 0; items.forEach((x) => { if (Number(x.id) > mx) mx = Number(x.id); }); moves.forEach((x) => { if (Number(x.id) > mx) mx = Number(x.id); }); return mx + 1; };
-    const saveS = async () => { await kvPut(env, "store_items", items); await kvPut(env, "store_moves", moves); };
+    const saveS = async () => {
+      const both = async () => { await kvPut(env, "store_items", items); await kvPut(env, "store_moves", moves); };
+      if (typeof env.__withTx === "function") await env.__withTx(both); else await both();
+    };
     if (opS === "item.add") {
       if (!bS.name) return bad("اسم الصنف ناقص", 400);
       items.push({ id: nextId(), name: String(bS.name).slice(0, 60), qty: Number(bS.qty || 0), type: bS.type === "مستهلك" ? "مستهلك" : "بيرجع" });
@@ -3736,7 +3747,7 @@ async function tblDocSave(env, doc) {
     if (!id) continue;
     const old = curMap[id];
     if (old && memSame(old, m)) continue;
-    try { await env.DB.prepare(MEM_INS).bind.apply(null, memRow(m)).run(); } catch (e) { }
+    try { await env.DB.prepare(MEM_INS).bind.apply(null, memRow(m)).run(); } catch (e) { throw e; }
   }
   const pays = Array.isArray(doc.payments) ? doc.payments : [];
   let curP = [];
@@ -3759,7 +3770,7 @@ async function tblDocSave(env, doc) {
         String(p.receipt || "").slice(0, 40), String(p.sector || ""), intOrNull(p.sheet_row),
         String(p.key || p.raw_key || "").slice(0, 120), String(p.actor || "").slice(0, 60),
         dOrNull(p.ts), "0", vd, p.voided ? String(p.voided_by || "").slice(0, 60) : null, p.voided ? dOrNull(p.voided_ts) : null).run();
-    } catch (e) { }
+    } catch (e) { throw e; }
   }
   const meetings = Array.isArray(doc.meetings) ? doc.meetings : [];
   let curMe = [];
@@ -3775,11 +3786,11 @@ async function tblDocSave(env, doc) {
     try {
       await env.DB.prepare("INSERT INTO lk_meeting (id, name, meeting_date, created_at, created_by) VALUES (?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, meeting_date = EXCLUDED.meeting_date")
         .bind(id, String(x.name || "").slice(0, 60), dt, dOrNull(x.ts) || (new Date()).toISOString(), String(x.by || "").slice(0, 60)).run();
-    } catch (e) { }
+    } catch (e) { throw e; }
   }
   for (const old of curMe) {
     if (keepMe[Number(old.id)]) continue;
-    try { if (doc.__del === true) await env.DB.prepare("DELETE FROM lk_meeting WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+    try { if (doc.__del === true) await env.DB.prepare("DELETE FROM lk_meeting WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { throw e; }
   }
   const att = Array.isArray(doc.att) ? doc.att : [];
   const byKey = {};
@@ -3802,13 +3813,13 @@ async function tblDocSave(env, doc) {
         .bind(Number(a.id || 0) || (Date.now() % 2000000000), intOrNull(meetId[String(a.event || "") + "|" + dt]), dt, mid,
           String((m && m.name) || a.member || ""), String((m && m.sector) || ""), intOrNull(m && m.roster_no),
           String(a.status || "present"), String(a.by || "").slice(0, 60)).run();
-    } catch (e) { }
+    } catch (e) { throw e; }
   }
   for (const old of curA) {
     if (old.member_id == null) continue;
     const kk = Number(old.member_id) + "|" + String(old.meeting_date || "").slice(0, 10);
     if (keepA[kk]) continue;
-    try { if (doc.__del === true) await env.DB.prepare("DELETE FROM rel_attendance WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+    try { if (doc.__del === true) await env.DB.prepare("DELETE FROM rel_attendance WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { throw e; }
   }
   let curR = [];
   try { curR = ((await env.DB.prepare("SELECT id, camp_id, member_id, amount FROM rel_camp_reg").all()).results) || []; } catch (e) { curR = []; }
@@ -3850,11 +3861,11 @@ async function tblDocSave(env, doc) {
     try {
       if (old) await env.DB.prepare("UPDATE rel_camp_reg SET amount = ? WHERE id = ?").bind(wantReg[key].amount, Number(old.id)).run();
       else await env.DB.prepare("INSERT INTO rel_camp_reg (id, camp_id, member_id, ts, amount) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_camp_reg), ?,?,?,?) ON CONFLICT (camp_id, member_id) DO UPDATE SET amount = EXCLUDED.amount").bind(cid, mid, (new Date()).toISOString(), wantReg[key].amount).run();
-    } catch (e) { }
+    } catch (e) { throw e; }
   }
   for (const old of curR) {
     if (wantReg[Number(old.member_id) + "|" + Number(old.camp_id)]) continue;
-    try { if (doc.__del === true) await env.DB.prepare("DELETE FROM rel_camp_reg WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+    try { if (doc.__del === true) await env.DB.prepare("DELETE FROM rel_camp_reg WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { throw e; }
   }
   const ch = Array.isArray(doc.changes) ? doc.changes : [];
   for (const c of ch) {
@@ -3901,13 +3912,13 @@ async function storeItemsSave(env, arr) {
     try {
       await env.DB.prepare("INSERT INTO lk_item (id, name, qty, type) VALUES (?,?,?,?) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, qty = EXCLUDED.qty, type = EXCLUDED.type")
         .bind(id, String(x.name || "").slice(0, 60), numOr0(x.qty), String(x.type || "بيرجع").slice(0, 20)).run();
-    } catch (e) { }
+    } catch (e) { throw e; }
   }
   for (const old of cur) {
     if (keep[Number(old.id)]) continue;
     // الحذف بيتنفذ فعلاً: الصف بيتشال من الأصناف، وأي حركة عهدة كانت عليه بتتفك من غير ما تتمسح
-    try { await env.DB.prepare("UPDATE rel_custody SET item_id = NULL WHERE item_id = ?").bind(Number(old.id)).run(); } catch (e) { }
-    try { await env.DB.prepare("DELETE FROM lk_item WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+    try { await env.DB.prepare("UPDATE rel_custody SET item_id = NULL WHERE item_id = ?").bind(Number(old.id)).run(); } catch (e) { throw e; }
+    try { await env.DB.prepare("DELETE FROM lk_item WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { throw e; }
   }
   return true;
 }
@@ -3929,11 +3940,11 @@ async function storeMovesSave(env, arr) {
           numOr0(x.qty), String(x.type || "").slice(0, 20), String(x.state || "عهدة").slice(0, 30), String(x.activity || "").slice(0, 60),
           dOrNull(x.ts), dOrNull(x.returnTs), String(x.returnNote || "").slice(0, 120), String(x.note || "").slice(0, 120),
           String(x.member || "").slice(0, 80), String(x.sector || ""), String(x.name || "").slice(0, 60), String(x.who || "").slice(0, 60)).run();
-    } catch (e) { }
+    } catch (e) { throw e; }
   }
   for (const old of cur) {
     if (keep[Number(old.id)]) continue;
-    try { await env.DB.prepare("DELETE FROM rel_custody WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+    try { await env.DB.prepare("DELETE FROM rel_custody WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { throw e; }
   }
   return true;
 }
@@ -3981,9 +3992,9 @@ async function cashSave(env, arr) {
       try {
         await env.DB.prepare("INSERT INTO cash_book (id, kid, name, kind, sort) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM cash_book), ?,?,?,?)")
           .bind(kid, String(b.name || "").slice(0, 60), String(b.kind || "عام").slice(0, 20), i).run();
-      } catch (e) { }
+      } catch (e) { throw e; }
     } else if (String(old.name || "") !== String(b.name || "") || String(old.kind || "") !== String(b.kind || "")) {
-      try { await env.DB.prepare("UPDATE cash_book SET name = ?, kind = ? WHERE id = ?").bind(String(b.name || "").slice(0, 60), String(b.kind || "عام").slice(0, 20), Number(old.id)).run(); } catch (e) { }
+      try { await env.DB.prepare("UPDATE cash_book SET name = ?, kind = ? WHERE id = ?").bind(String(b.name || "").slice(0, 60), String(b.kind || "عام").slice(0, 20), Number(old.id)).run(); } catch (e) { throw e; }
     }
     for (const e of (Array.isArray(b.entries) ? b.entries : [])) {
       const rid = String(e.id || "");
@@ -3994,13 +4005,13 @@ async function cashSave(env, arr) {
         await env.DB.prepare("INSERT INTO rel_cash (id, book, entry_date, direction, amount, note, raw_id, who, payment_id) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?,?,?, (SELECT id FROM rel_payment WHERE receipt = ? LIMIT 1))")
           .bind(kid, dOrNull(String(e.ts || "").slice(0, 10)) || (new Date()).toISOString().slice(0, 10), e.dir === "out" ? "out" : "in",
             numOr0(e.amount), String(e.note || "").slice(0, 120), rid, String(e.who || "").slice(0, 60), String(e.receipt || "")).run();
-      } catch (err) { }
+      } catch (err) { throw err; }
     }
   }
   for (const old of curE) {
     const kk = String(old.book || "") + "|" + String(old.raw_id || "");
     if (keepE[kk]) continue;
-    try { await env.DB.prepare("DELETE FROM rel_cash WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { }
+    try { await env.DB.prepare("DELETE FROM rel_cash WHERE id = ?").bind(Number(old.id)).run(); } catch (e) { throw e; }
   }
   return true;
 }
@@ -4233,7 +4244,12 @@ var index_default = {
       if (!res) {
         let failed = null;
         try {
-          res = await index_default.__fetch(req, env);
+          // مسارات الفلوس: الدفعة وسطر الخزنة والرصيد بيتكتبوا في أكتر من جدول.
+          // بنلف الطلب كله في معاملة واحدة عشان مايفضلش دفعة مسجلة من غير سطر خزنة،
+          // ولو أي كتابة فشلت الطلب يقول فشل بدل «تم».
+          const pTx = u2.pathname;
+          const inMoneyTx = isWrite && (pTx === "/api/pay" || pTx === "/api/pay2" || pTx === "/api/cash") && typeof env.__withTx === "function";
+          res = inMoneyTx ? await env.__withTx(() => index_default.__fetch(req, env)) : await index_default.__fetch(req, env);
         } catch (e) {
           failed = e;
         }
@@ -6060,6 +6076,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
               });
               if (reversed) await kvRawPut(env, "cash", JSON.stringify(booksV));
             } catch (e) {
+              throw e;
             }
             docLog(docV, { at: tsV, actor: actor, kind: "refund", memberId: pV.memberId, member: pV.name, field: "\u0625\u064a\u0635\u0627\u0644 \u0627\u0633\u062a\u0631\u062f\u0627\u062f", before: pV.receipt, after: refundReceipt, receipt: refundReceipt, amount: Number(pV.amount || 0), note: "\u0627\u0633\u062a\u0631\u062f\u0627\u062f \u062f\u0641\u0639\u0629 " + pV.receipt + " \u2014 " + Number(pV.amount || 0) + " \u062c.\u0645" + (clearedSlot ? " \u00b7 \u0641\u0636\u064a \u062e\u0627\u0646\u0629 \u0627\u0644\u0642\u0633\u0637 " + clearedSlot : "") });
             docLog(docV, { at: tsV, actor: actor, kind: "payvoid", memberId: pV.memberId, member: pV.name, field: "الإيصال", before: pV.receipt, after: "ملغي", receipt: pV.receipt, note: "إلغاء دفعة (الإيصال فاضل ظاهر ملغي)" });
@@ -6105,7 +6122,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
                 bkK.entries.push({ id: Date.now(), dir: "in", amount: amount, note: "دفعة معسكر " + mP.name + " — إيصال " + receiptC, who: actor, ts: nowC.toISOString(), receipt: receiptC, memberId: mP.id, campId: actA.id });
                 await kvRawPut(env, "cash", JSON.stringify(bks));
                 cashC = 1;
-              } catch (e) {}
+              } catch (e) { throw e; }
               return json({ ok: true, receipt: receiptC, camp: actA.id, memberId: mP.id, member: docMemberOut(mP, docP), cash: cashC, src: "kv-doc" });
             }
             // D5: مفيش دفع زيادة من غير تأكيد وسبب مكتوب. الباقي بيتحسب من نفس مصدر المطلوب.
@@ -6139,6 +6156,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
               await kvRawPut(env, "cash", JSON.stringify(booksC));
               cashAdded = 1;
             } catch (e) {
+              throw e;
             }
             return json({ ok: true, receipt: receiptP, slot: slotP, memberId: mP.id, member: docMemberOut(mP, docP), cash: cashAdded, src: "kv-doc" });
           }

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import worker from './src/index.js';
 import crypto from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { zipStore, walk } from './src/archive.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -20,6 +21,9 @@ const PORT = Number(process.env.PORT || 10000);
    at most every CACHE_TTL ms so a write from anywhere else is picked up.
    Neon is therefore touched rarely: no document read per request. */
 let pool = null;
+// سياق المعاملة: أي أمر بيتنفذ جوه withTx بيروح على نفس الاتصال ونفس المعاملة،
+// حتى لو الكود اللي جوه بيستخدم env.DB.prepare عادي.
+const txCtx = new AsyncLocalStorage();
 const mem = new Map();          // used only when there is no DATABASE_URL
 const CACHE = new Map();        // key -> text, process memory
 const CACHE_TTL = 5000;         // ms between version checks
@@ -100,6 +104,7 @@ async function kvPut(k, v) {
     [k, text]
   );
   CACHE.set(k, text);
+  try { const tx = txCtx.getStore(); if (tx && tx.dirty) tx.dirty.add(k); } catch (e) {}
   await bumpVersion();
 }
 async function kvDelete(k) {
@@ -132,10 +137,19 @@ function isMissing(e) {
 function stmt(sql, params) {
   const run = () => {
     if (!pool) throw new Error('no database configured');
-    return pool.query(toPg(sql), params);
+    const tx = txCtx.getStore();
+    const q = (tx ? tx.client : pool).query(toPg(sql), params);
+    // أي أمر بيفشل جوه معاملة بيلغي المعاملة كلها في Postgres. لو حد فوق سايب الغلط
+    // وعدّى (زي سجل التعديلات اللي مش المفروض يوقف الطلب)، لازم المعاملة ماتتحفظش
+    // وتقول فشل — مش تتحفظ فاضية والطلب يقول «تم».
+    return q.catch((e) => { if (tx) tx.failed = tx.failed || e; throw e; });
   };
   return {
     bind: (...p) => stmt(sql, p),
+    runTx: async (client) => {
+      const r = await client.query(toPg(sql), params);
+      return { success: true, meta: { changes: r.rowCount } };
+    },
     all: async () => {
       try { const r = await run(); return { results: r.rows, success: true }; }
       catch (e) { if (isMissing(e)) return { results: [], success: true }; throw e; }
@@ -158,16 +172,63 @@ const DB = {
   prepare: (sql) => stmt(sql, []),
   // الأوامر بتتنفذ بالترتيب واحد ورا التاني، مش في نفس الوقت: فيه أوامر بتقرأ صف كتبه الأمر اللي قبلها
   // (زي سطر الخزنة اللي بيدور على الدفعة)، ولو اتنفذوا مع بعض الصف مابيكونش موجود لسه فالسطر بيضيع.
+  // الدفعة كلها بتتنفذ في معاملة واحدة على اتصال واحد: يا كلها تتحفظ يا مفيش حاجة منها.
+  // لو أي أمر فشل بنرجّع اللي قبله (ROLLBACK) وبنرمي الغلط، فالطلب يقول فشل
+  // بدل ما يسيب دفعة نصها متسجل ونصها لا.
   batch: async (list) => {
     const out = [];
-    for (const s of list) out.push(await s.run());
-    return out;
+    if (!pool) return out;
+    const ambient = txCtx.getStore();
+    if (ambient) {
+      for (const s of list) out.push(await s.run());
+      return out;
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const s of list) {
+        if (s && typeof s.runTx === 'function') out.push(await s.runTx(client));
+        else out.push(await s.run());
+      }
+      await client.query('COMMIT');
+      return out;
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch (e2) {}
+      throw e;
+    } finally {
+      try { client.release(); } catch (e3) {}
+    }
   },
   exec: async (sql) => {
     const r = await pool.query(sql);
     return { count: r.rowCount };
   },
 };
+
+/* معاملة واحدة حوالين أي شغل بيكتب أكتر من صف: يا كله يتحفظ يا مفيش حاجة منه.
+   لو الكود جوه رمى غلط، بنرجّع كل حاجة (ROLLBACK) وبنرمي الغلط بره عشان الطلب يقول فشل. */
+async function withTx(fn) {
+  if (!pool) return await fn();
+  const ambient = txCtx.getStore();
+  if (ambient) return await fn();
+  const client = await pool.connect();
+  const ctx = { client, dirty: new Set(), failed: null };
+  try {
+    await client.query('BEGIN');
+    const out = await txCtx.run(ctx, fn);
+    if (ctx.failed) throw ctx.failed;
+    await client.query('COMMIT');
+    return out;
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch (e2) {}
+    // اللي اتكتب جوه معاملة اترجعت مبقاش في القاعدة، فلازم يتشال من الذاكرة كمان
+    // عشان القراءة اللي بعدها ماتجيبش قيمة اترجعت.
+    try { ctx.dirty.forEach((k) => CACHE.delete(k)); } catch (e4) {}
+    throw e;
+  } finally {
+    try { client.release(); } catch (e3) {}
+  }
+}
 
 /* ---------------- static files from public/ ---------------- */
 const MIME = {
@@ -209,6 +270,8 @@ function envFor() {
     /* وضع الجداول: كان ناقص هنا، فالمتغير على Render ما كانش بيوصل للكود
        وخيار القراءة من الجداول ما كانش بيشتغل أصلاً. */
     DATA_MODE: process.env.DATA_MODE || '',
+    /* معاملة واحدة للكتابات اللي بتلمس أكتر من جدول */
+    __withTx: withTx,
   };
 }
 
