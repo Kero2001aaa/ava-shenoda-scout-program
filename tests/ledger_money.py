@@ -3,6 +3,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _ledger_common as C
 from _ledger_common import api, sql, check, MEMBER, AMOUNT, money_hash, BASE, TOK, URI
 
+# الفحص بيعمل فرده بنفسه: بيانات Kero الحقيقية ما بتتلمسش ولا بتتكتب عليها دفعة
+if not os.environ.get("MEMBER"):
+    sql("delete from rel_cash where payment_id in (select id from rel_payment where member_id in (select id from members where name = 'فحص دفتر الخزنة'))")
+    sql("delete from rel_payment where member_id in (select id from members where name = 'فحص دفتر الخزنة')")
+    sql("delete from members where name = 'فحص دفتر الخزنة'")
+    sql("insert into members(id, k, name, sector, stage, status, gender, updated_at) values ((select coalesce(max(id),0)+1 from members), 'فحص دفتر|1', 'فحص دفتر الخزنة', 'كشافة', 'أولى إعدادي', 'نشط', 'Male', now())")
+    MEMBER = int(sql("select id from members where name = 'فحص دفتر الخزنة' order by id desc limit 1"))
+
 h0 = money_hash()
 st, d = api("/api/pay", "POST", {"id": MEMBER, "amount": AMOUNT, "way": "Cash"})
 check("١-أ تسجيل دفعة نجح", st == 200 and d.get("receipt"), st)
@@ -48,6 +56,13 @@ check("٤-ب دفتر المعسكر زاد بمقدار القيد بالظبط
 check("٤-ج دفتر الاشتراك ما اتغيرش بالقيد ده", sub_after["book_sum"] == sub_before["book_sum"], str(sub_before["book_sum"]) + " → " + str(sub_after["book_sum"]))
 check("٤-د فلوس اشتراك الفرد ما اتغيرتش", sql("select coalesce(paid::text,'0') from members where id = " + str(MEMBER)) == member_paid_before)
 check("٤-هـ دفتر المعسكر بيتطابق مع قيوده (القيد اليدوي بلا دفعة)", camp["diff_linked_vs_book"] == camp["unlinked_sum"], str(camp["diff_linked_vs_book"]) + " vs " + str(camp["unlinked_sum"]))
+
+# تنضيف: الفرد التجريبي وقيوده ودفعته
+sql("delete from rel_cash where payment_id in (select id from rel_payment where member_id = %d)" % MEMBER)
+sql("delete from rel_payment where member_id = %d" % MEMBER)
+sql("delete from rel_member_fee where member_id = %d" % MEMBER)
+sql("delete from members where id = %d" % MEMBER)
+sql("delete from rel_cash where note like '%فحص الثوابت%'")
 
 print("SUMMARY pass=%d fail=%d" % (C.P, C.F))
 raise SystemExit(0 if C.F == 0 else 1)
