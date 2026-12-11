@@ -1191,3 +1191,35 @@
     });
   };
 })();
+
+/* ===== المرحلة ٥ / G3: المطلوب بمصدرين (اشتراك · معسكر) في شاشة الفلوس — كارت مضاف فوق، مفيش رقم بيتغير ===== */
+(function () {
+  const S = (window.SCREENS = window.SCREENS || {});
+  const prevSplit = S.money;
+  if (typeof prevSplit !== 'function') return;
+  const nmS = (v) => Number(v || 0).toLocaleString('en-US');
+  S.money = function (root) {
+    prevSplit(root);
+    setTimeout(async function () {
+      const page = document.getElementById('page');
+      if (!page) return;
+      /* كارت واحد بس: لو موجود مفيش إضافة، ولو الشاشة اترسمت أكتر من مرة مفيش تكرار */
+      if (window.__splitLock || page.querySelector('#moneySplit')) return;
+      window.__splitLock = true;
+      let d = null;
+      try { d = await fetch('/api/money', { cache: 'no-store' }).then((r) => r.json()); } catch (e) { d = null; }
+      if (!d || !d.split) { window.__splitLock = false; return; }
+      const box = document.createElement('div');
+      box.id = 'moneySplit';
+      box.innerHTML = '<div class="card"><div class="cardhead"><b>المطلوب بمصدرين</b><span class="hint">اشتراك · معسكر</span></div>' +
+        '<div class="kv"><span>اشتراك البرنامج (فئة السعر)</span><b>' + nmS(d.split.subscription_req) + ' ج.م</b></div>' +
+        '<div class="kv"><span>المعسكر (دفتره لوحده)</span><b>' + nmS(d.split.camp_req) + ' ج.م</b></div>' +
+        '<div class="kv"><span>الإجمالي</span><b>' + nmS(d.split.total) + ' ج.م</b></div>' +
+        '<div class="hint">كل رقم من مصدره — فلوس المعسكر مش اشتراك.</div></div>';
+      const dup = page.querySelectorAll('#moneySplit');
+      for (let i = 1; i < dup.length; i++) dup[i].remove();
+      if (!page.querySelector('#moneySplit')) page.insertBefore(box, page.firstChild);
+      window.__splitLock = false;
+    }, 500);
+  };
+})();
