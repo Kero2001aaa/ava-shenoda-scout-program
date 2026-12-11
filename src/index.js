@@ -3554,7 +3554,12 @@ async function docRoute(p, req, env, sess, u) {
     const secs = docSectorAgg(scoped(doc.members).filter((m) => memberStatusOf(m) !== "محذوف"), doc);
     const tot = { n: 0, paid: 0, req: 0, left_amt: 0 };
     secs.forEach((x) => { tot.n += x.n; tot.paid += x.paid; tot.req += x.req; tot.left_amt += x.left_amt; });
-    return json({ sectors: secs, totals: sc ? (secs[0] || {}) : tot, recon: null, rule, src: "kv-doc" });
+    let split = null;
+    try {
+      const spQ = sc ? await env.DB.prepare("SELECT COALESCE(SUM(m.req),0) AS sub_req, COALESCE(SUM(" + CAMP_REQ("m") + "),0) AS camp_req FROM members m WHERE m.status <> ? AND m.sector = ?").bind("\u0645\u062D\u0630\u0648\u0641", sc).first() : await env.DB.prepare("SELECT COALESCE(SUM(m.req),0) AS sub_req, COALESCE(SUM(" + CAMP_REQ("m") + "),0) AS camp_req FROM members m WHERE m.status <> ?").bind("\u0645\u062D\u0630\u0648\u0641").first();
+      if (spQ) split = { subscription_req: Number(spQ.sub_req || 0), camp_req: Number(spQ.camp_req || 0), total: Number(spQ.sub_req || 0) + Number(spQ.camp_req || 0), note: "\u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0641\u064A totals.req \u0647\u0648 \u0627\u0634\u062A\u0631\u0627\u0643 + \u0645\u0639\u0633\u0643\u0631 \u0645\u062F\u0645\u0648\u062C\u064A\u0646 \u2014 \u0627\u0644\u062A\u0641\u0635\u064A\u0644 \u0641\u064A split" };
+    } catch (eSp) { split = null; }
+    return json({ sectors: secs, totals: sc ? (secs[0] || {}) : tot, split, recon: null, rule, src: "kv-doc" });
   }
   if (p === "/api/pays" && req.method === "GET") {
     const doc = await docLoad(env);
@@ -5132,6 +5137,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const priceS = prS && prS.price != null ? Number(prS.price) : null;
         const paidRow = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS s, COUNT(*) AS n FROM rel_payment WHERE member_id = ? AND COALESCE(voided,'0') <> '1' AND camp_id IS NULL").bind(midS).first();
         const paidS = paidRow ? Number(paidRow.s || 0) : 0;
+        const campRow = await env.DB.prepare("SELECT COALESCE(SUM(c.price),0) AS req, COALESCE(SUM(r.amount),0) AS paid, COUNT(*) AS n FROM rel_camp_reg r JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = ?").bind(midS).first();
+        const campReqS = campRow ? Number(campRow.req || 0) : 0;
+        const campPaidS = campRow ? Number(campRow.paid || 0) : 0;
         const storedS = Number(mS.req || 0);
         const reqS = priceS != null ? priceS : storedS;
         const srcS = priceS != null ? "fee_price" : (storedS > 0 ? "member_req" : "none");
@@ -5139,6 +5147,10 @@ if (p === "/api/master-pass" && req.method === "POST") {
           cat: catS ? { id: catS.id, name: catS.name, active: !!catS.active } : null, price: priceS,
           required: reqS, required_source: srcS, stored_required: storedS, diff: priceS != null ? priceS - storedS : 0,
           paid: paidS, paid_rows: paidRow ? Number(paidRow.n || 0) : 0, remaining: reqS - paidS,
+          camp: { required: campReqS, paid: campPaidS, remaining: campReqS - campPaidS, rows: campRow ? Number(campRow.n || 0) : 0, source: "rel_camp_reg + rel_camp" },
+          total_required: reqS + campReqS,
+          total_sources: { subscription: reqS, camp: campReqS },
+          total_rule: "\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A = \u0627\u0634\u062A\u0631\u0627\u0643 + \u0645\u0639\u0633\u0643\u0631\u060C \u0643\u0644 \u0648\u0627\u062D\u062F \u0645\u0646 \u0645\u0635\u062F\u0631\u0647 \u0648\u0645\u0641\u064A\u0634 \u0637\u0645\u0633 \u0644\u0623\u064A \u0645\u0646\u0647\u0645",
           installments: [Number(mS.p1 || 0), Number(mS.p2 || 0), Number(mS.p3 || 0)],
           rule: "\u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u0645\u0646 \u0633\u0639\u0631 \u0627\u0644\u0641\u0626\u0629 \u0644\u0648 \u0645\u0648\u062C\u0648\u062F\u060C \u0648\u0625\u0644\u0627 \u0645\u0646 \u0642\u064A\u0645\u0629 \u0627\u0644\u0634\u064A\u062A \u0632\u064A \u0645\u0627 \u0647\u064A\u0629 \u2014 \u0645\u0641\u064A\u0634 \u0643\u062A\u0627\u0628\u0629 \u0641\u0648\u0642 \u0623\u064A \u0642\u064A\u0645\u0629" });
       }
