@@ -5344,6 +5344,26 @@ window.BIRTH = (function () {
         '<div class="card"><div class="cardhead"><b>الحضور</b></div>' + (d.att ? '<div class="kv"><span>حضر</span><b>' + n(d.att.present) + ' من ' + n(d.att.total) + '</b></div>' : '<div class="hint">مفيش سجل حضور</div>') + '</div>' +
         '<div class="card"><div class="cardhead"><b>آخر التعديلات</b></div>' + auditRows + '</div>';
 
+      /* المرحلة ٥ / G4: الشيت مقابل المحسوب جنب بعض — عرض بس، مفيش أي كتابة فوق قيمة */
+      try {
+        if (moneySee() && !document.getElementById('cardSubBox')) {
+          const subBox = document.createElement('div');
+          subBox.id = 'cardSubBox';
+          const firstCard = root.querySelector('.card');
+          if (firstCard && firstCard.parentNode) firstCard.parentNode.insertBefore(subBox, firstCard.nextSibling);
+          fetch('/api/sub?member=' + encodeURIComponent(m.id), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (sb) {
+            if (!sb || !sb.ok) { subBox.remove(); return; }
+            const priceTxt = sb.price != null ? money(sb.price) : 'مفيش سعر للفئة';
+            const diffTxt = sb.price != null && Number(sb.diff) !== 0 ? ('<div class="kv"><span>الفرق</span><b>' + money(Math.abs(Number(sb.diff))) + (Number(sb.diff) > 0 ? ' زيادة على الشيت' : ' أقل من الشيت') + '</b></div>') : '';
+            subBox.innerHTML = '<div class="card"><div class="cardhead"><b>الشيت مقابل المحسوب</b><span class="hint">عرض بس</span></div>' +
+              '<div class="kv"><span>المطلوب في الشيت</span><b>' + money(sb.stored_required) + '</b></div>' +
+              '<div class="kv"><span>المطلوب من فئة السعر' + (sb.cat ? ' (' + esc(sb.cat.name) + ')' : '') + '</span><b>' + priceTxt + '</b></div>' +
+              '<div class="kv"><span>المدفوع (اشتراك)</span><b>' + money(sb.paid) + '</b></div>' +
+              '<div class="kv"><span>الباقي على المحسوب</span><b>' + money(sb.remaining) + '</b></div>' + diffTxt +
+              '<div class="hint">الرقمين معروضين جنب بعض — مفيش أي قيمة في الشيت اتغيرت.</div></div>';
+          }).catch(function () { subBox.remove(); });
+        }
+      } catch (eG4) {}
       const bSec = document.getElementById('cSec');
       if (bSec) bSec.onclick = function () {
         const sec = String(m.sector || '');
