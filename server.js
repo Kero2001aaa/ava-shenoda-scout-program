@@ -10,6 +10,14 @@ import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { zipStore, walk } from './src/archive.js';
 
+// عملية واحدة بتخدم الجميع: رفض غير ملتقط واحد (زي أمر تدقيق فشل ومحدش استناه) كان بيقفل السيرفر كله.
+// بنسجّله ونكمّل بدل ما الخدمة تقع.
+process.on('unhandledRejection', (e) => {
+  try { console.error('[unhandledRejection]', (e && e.message) || e); } catch (x) {}
+});
+process.on('uncaughtException', (e) => {
+  try { console.error('[uncaughtException]', (e && e.stack) || e); } catch (x) {}
+});
 let __writeChain = Promise.resolve();
 function withWriteLock(fn) {
   const run = __writeChain.then(fn, fn);
