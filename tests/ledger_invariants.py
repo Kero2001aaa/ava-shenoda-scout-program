@@ -10,7 +10,7 @@ BASE = os.environ.get("BASE", "http://127.0.0.1:3999")
 TOK = open("/tmp/tok_test.txt").read().strip()
 URI = open("/tmp/test_uri.txt").read().strip()
 # الفرد اللي الفحص بيشتغل عليه: أول فرد موجود فعلًا (الرقم ٣٥ كان من بيانات قديمة)
-MEMBER = int(os.environ.get("MEMBER", "0")) or int(sql("select min(id) from members"))
+MEMBER = int(os.environ.get("MEMBER", "0")) or int(subprocess.run(["psql", URI, "-tAc", "select min(id) from members"], capture_output=True, text=True).stdout.strip() or 0)
 AMOUNT = 50
 P = F = 0
 
@@ -70,11 +70,15 @@ check("٣-د الخزنة مبتعرضش رقم مدموج: كل قيد ليه �
 # ===== مسار المعسكر: قيد يدوي في دفتر المعسكر مايلمسش الاشتراك =====
 sub_before = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "sub"][0]
 member_paid_before = sql("select coalesce(paid::text,'0') from members where id = " + str(MEMBER))
-camp_before = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "camp2027"][0]["book_sum"]
+# دفتر المعسكر بيظهر في التقرير بس لو فيه قيود؛ لو مش موجود فمجموعه صفر
+camp_books = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "camp2027"]
+camp_before = camp_books[0]["book_sum"] if camp_books else 0
 st, c1 = api("/api/cash", "POST", {"op": "entry", "id": "camp2027", "amount": 25, "direction": "in", "note": "قيد فحص الثوابت — معسكر"})
 check("٤-أ قيد يدوي في دفتر المعسكر اتسجل", st == 200, st)
 rec3 = api("/api/books/recon")[1]
-camp = [b for b in rec3.get("books", []) if b["book"] == "camp2027"][0]
+camp_l = [b for b in rec3.get("books", []) if b["book"] == "camp2027"]
+check("٤-أ٢ دفتر المعسكر ظهر بعد القيد", bool(camp_l), len(rec3.get("books", [])))
+camp = camp_l[0] if camp_l else {"book_sum": 0}
 sub_after = [b for b in rec3.get("books", []) if b["book"] == "sub"][0]
 check("٤-ب دفتر المعسكر زاد بمقدار القيد بالظبط", abs(camp["book_sum"] - (camp_before + 25)) < 0.01, str(camp_before) + " → " + str(camp["book_sum"]))
 check("٤-ج دفتر الاشتراك ما اتغيرش بالقيد ده", sub_after["book_sum"] == sub_before["book_sum"], str(sub_before["book_sum"]) + " → " + str(sub_after["book_sum"]))
@@ -121,7 +125,7 @@ check("٦-هـ كل صنف ليه رصيد محسوب وحالة اتزان", bo
 if items:
     it0 = items[0]
     st, ref = api("/api/store", "POST", {"op": "out", "id": it0["id"], "qty": float(it0["qty"]) + 5, "who": "فحص"})
-    check("٦-و صرف أكبر من المتاح مرفوض", st == 400, st)
+    check("٦-و صرف أكبر من المتاح مرفوض (409 تعارض مع المتاح)", st == 409, st)
 
 # ===== C7 الصلاحيات + C4 التكاليف منفصلة =====
 import urllib.request as _u
