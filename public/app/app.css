@@ -17,7 +17,7 @@ body{font-family:'Tajawal',system-ui,sans-serif;background:var(--paper);color:va
 .appbar .row{display:flex;align-items:center;gap:10px;padding:12px 0 10px}
 .brand{display:flex;flex-direction:column;line-height:1.15;flex:1}
 .brand b{font-family:'Cairo';font-size:19px;font-weight:900;letter-spacing:-.2px}
-.brand span{font-size:11.5px;color:var(--ink3)}
+.brand span{font-size:12px;color:var(--ink3)}
 .iconbtn{width:40px;height:40px;border-radius:14px;border:1px solid var(--line);background:var(--card);display:grid;place-items:center;color:var(--ink2);text-decoration:none}
 .iconbtn svg{width:20px;height:20px}
 
@@ -29,7 +29,7 @@ body{font-family:'Tajawal',system-ui,sans-serif;background:var(--paper);color:va
 .chips::-webkit-scrollbar{display:none}
 .chip{flex:none;border:1px solid var(--line);background:var(--card);color:var(--ink2);border-radius:999px;padding:7px 14px;font-size:13.5px;font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer}
 .chip.on{background:var(--teal);border-color:var(--teal);color:#fff;font-weight:700}
-.chip .cn{font-family:'Cairo';font-size:11px;opacity:.7;margin-inline-start:3px}
+.chip .cn{font-family:'Cairo';font-size:12px;opacity:.7;margin-inline-start:3px}
 
 .sec-h{display:flex;align-items:baseline;justify-content:space-between;margin:10px 0 8px}
 .sec-h h2{font-size:13px;font-weight:700;color:var(--ink2);margin:0}
@@ -41,11 +41,11 @@ body{font-family:'Tajawal',system-ui,sans-serif;background:var(--paper);color:va
 .mi{flex:1;min-width:0}
 .mi b{display:block;font-family:'Cairo';font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mi small{display:block;color:var(--ink3);font-size:12px;margin-top:1px}
-.mi small.camp{color:var(--gold);font-size:11px;margin-top:0}
+.mi small.camp{color:var(--gold);font-size:12px;margin-top:0}
 .mend{text-align:left;flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:5px}
 .money{font-family:'Cairo';font-weight:900;font-size:14.5px}
-.money small{font-weight:600;font-size:10.5px;color:var(--ink3)}
-.pill{font-size:11.5px;font-weight:700;border-radius:999px;padding:3px 9px;font-family:'Cairo'}
+.money small{font-weight:600;font-size:12px;color:var(--ink3)}
+.pill{font-size:12px;font-weight:700;border-radius:999px;padding:3px 9px;font-family:'Cairo'}
 .p-ok{background:var(--teal-soft);color:var(--teal)}
 .p-due{background:var(--gold-soft);color:var(--gold)}
 .p-off{background:var(--red-soft);color:var(--red)}
@@ -65,7 +65,7 @@ body{font-family:'Tajawal',system-ui,sans-serif;background:var(--paper);color:va
 
 .tabs{position:fixed;bottom:0;right:0;left:0;z-index:40;background:rgba(255,255,255,.96);backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:8px 0 calc(8px + env(safe-area-inset-bottom))}
 .tabs .in{display:flex;max-width:520px;margin:0 auto;justify-content:space-around}
-.tab{display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--ink3);font-size:11.5px;font-weight:700;text-decoration:none;flex:1;padding:4px 0}
+.tab{display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--ink3);font-size:12px;font-weight:700;text-decoration:none;flex:1;padding:4px 0}
 .tab svg{width:22px;height:22px}
 .tab.on{color:var(--teal)}
 .tab.on .bub{background:var(--teal-soft);border-radius:12px;padding:3px 12px}
@@ -101,7 +101,7 @@ body{font-family:'Tajawal',system-ui,sans-serif;background:var(--paper);color:va
 .formmsg.bad{color:var(--red)}
 .primary{width:100%;padding:13px;border:0;border-radius:14px;background:var(--teal);color:#fff;font-family:'Cairo';font-weight:900;font-size:15px;margin-top:6px}
 
-.rolechip{font-size:11px;color:var(--ink3);padding:0 2px 8px}
+.rolechip{font-size:12px;color:var(--ink3);padding:0 2px 8px}
 .sorthint{font-size:12px;color:var(--ink3);font-weight:700}
 
 /* أهداف لمس ≥ 44 بكسل — قاعدة الموبايل أولًا (المرحلة ٦ · ٦.١.٣) */
