@@ -4554,6 +4554,11 @@ async function tblDocSave(env, doc) {
     const mid = intOrNull(m && m.id);
     const dt = dOrNull(String(a.ts || "").slice(0, 10));
     if (!mid || !dt) continue;
+    // D-24: صف بتاريخ بعد النهارده ما يتكتبش من المزامنة كمان
+    const dtD = new Date(String(dt).slice(0, 10) + "T00:00:00");
+    const tD = /* @__PURE__ */ new Date();
+    tD.setHours(23, 59, 59, 999);
+    if (!isNaN(dtD.getTime()) && dtD.getTime() > tD.getTime()) continue;
     keepA[mid + "|" + dt] = 1;
     const old = curA.find((x) => Number(x.member_id) === mid && String(x.meeting_date || "").slice(0, 10) === dt);
     if (old && String(old.status || "") === String(a.status || "present")) continue;
@@ -4838,8 +4843,11 @@ async function campSave(env, obj) {
   const cfg = Object.assign({}, c);
   delete cfg.price; delete cfg.days;
   try {
-    if (row) await env.DB.prepare("UPDATE rel_camp SET price = ?, days = ?, config = ?::jsonb WHERE id = ?").bind(numOr0(c.price) || 1800, intOrNull(c.days) || 5, JSON.stringify(cfg), Number(row.id)).run();
-    else await env.DB.prepare("INSERT INTO rel_camp (id, kid, name, price, days, config) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_camp), 'camp2027', 'معسكر ٢٠٢٧', ?,?,?::jsonb)").bind(numOr0(c.price) || 1800, intOrNull(c.days) || 5, JSON.stringify(cfg)).run();
+    // D-24: مفيش معسكر من غير سنة — بنربطه بالسنة الحالية وقت الحفظ
+    const yrCamp = await env.DB.prepare("SELECT id FROM lk_year ORDER BY id DESC LIMIT 1").first().catch(() => null);
+    const yrId = yrCamp ? Number(yrCamp.id) : null;
+    if (row) await env.DB.prepare("UPDATE rel_camp SET price = ?, days = ?, year_id = COALESCE(year_id, ?), config = ?::jsonb WHERE id = ?").bind(numOr0(c.price) || 1800, intOrNull(c.days) || 5, yrId, JSON.stringify(cfg), row.id).run();
+    else await env.DB.prepare("INSERT INTO rel_camp (id, kid, name, price, days, year_id, config) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM rel_camp), 'camp2027', 'معسكر ٢٠٢٧', ?,?,?,?::jsonb)").bind(numOr0(c.price) || 1800, intOrNull(c.days) || 5, yrId, JSON.stringify(cfg)).run();
   } catch (e) { }
   return true;
 }
@@ -8340,6 +8348,12 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const keys = Array.isArray(b.keys) ? b.keys.slice(0, 3e3) : [];
           const ev = String(b.event || "\u0627\u062C\u062A\u0645\u0627\u0639").slice(0, 60);
           const date = String(b.date || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)).slice(0, 20);
+          // D-24: ممنوع تسجيل حضور أو غياب بتاريخ بعد النهارده — والرفض مبيعملش أي صف
+          const dtMark = new Date(date + "T00:00:00");
+          if (isNaN(dtMark.getTime())) return bad("\u062A\u0627\u0631\u064A\u062E \u063A\u064A\u0631 \u0635\u062D\u064A\u062D", 400);
+          const todayMark = /* @__PURE__ */ new Date();
+          todayMark.setHours(23, 59, 59, 999);
+          if (dtMark.getTime() > todayMark.getTime()) return json({ error: "\u0645\u064A\u0646\u0641\u0639\u0634 \u062A\u0633\u062C\u0644 \u062D\u0636\u0648\u0631 \u0623\u0648 \u063A\u064A\u0627\u0628 \u0628\u062A\u0627\u0631\u064A\u062E \u0628\u0639\u062F \u0627\u0644\u0646\u0647\u0627\u0631\u062F\u0647 (" + date + ")", field: "date", code: 400 }, 400);
           let mk = await env.DB.prepare("SELECT id FROM lk_meeting WHERE name = ? AND meeting_date = ? AND COALESCE(sector,'') = ?").bind(ev, date, String(scopeSectorOf(sess) || b.sector || "")).first();
           if (!mk) {
             const ins = await env.DB.prepare("INSERT INTO lk_meeting(id, name, meeting_date, created_at, created_by, sector) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM lk_meeting),?,?,?,?,?)").bind(ev, date, (/* @__PURE__ */ new Date()).toISOString(), who, String(scopeSectorOf(sess) || b.sector || "")).run();

@@ -154,6 +154,18 @@ if mkey:
     detail = sql("select field from public.audit where what='استيراد ملف' order by id desc limit 1")
     chk('D-21: سطر التدقيق فيه عدد الصفوف والمطبق والمرفوض', ('صفوف' in detail and 'اتطبق' in detail and 'اترفض' in detail), detail[:90])
 
+# ===== D-24: ممنوع حضور أو غياب بتاريخ بعد النهارده =====
+import datetime as _dt
+_att0 = sql('select count(*) from public.rel_attendance')
+_future = (_dt.date.today() + _dt.timedelta(days=30)).isoformat()
+st, j = req('POST', '/api/att', {'op': 'mark', 'keys': ['كشافة|353'], 'event': 'اجتماع فحص', 'date': _future}, tok=ADMIN)
+chk('D-24: حضور بتاريخ مستقبلي مرفوض ٤٠٠', st == 400, '%s %s' % (st, str(j)[:110]))
+chk('D-24: الرفض ماغيّرش عدد صفوف الحضور', sql('select count(*) from public.rel_attendance') == _att0, '%s → %s' % (_att0, sql('select count(*) from public.rel_attendance')))
+_today = _dt.date.today().isoformat()
+st, j = req('POST', '/api/att', {'op': 'mark', 'keys': ['كشافة|353'], 'event': 'اجتماع فحص', 'date': _today}, tok=ADMIN)
+chk('D-24: حضور بتاريخ النهارده مقبول', st == 200 and (j or {}).get('ok') is True, '%s %s' % (st, str(j)[:110]))
+chk('D-24: النهارده زوّد صف حضور واحد', int(sql('select count(*) from public.rel_attendance')) == int(_att0) + 1, sql('select count(*) from public.rel_attendance'))
+
 ok = sum(1 for x in R if x[1])
 print('\n== %d/%d ==' % (ok, len(R)))
 raise SystemExit(0 if ok == len(R) else 1)
