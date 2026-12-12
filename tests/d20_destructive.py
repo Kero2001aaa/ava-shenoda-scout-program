@@ -69,10 +69,9 @@ for path, body, name in [
         st, j = req('POST', path, body, tok=LEAD)
         chk('%s مرفوض للقائد (غير مصرح)' % name, st in (401, 403), '%s %s' % (st, str(j)[:80]))
     elif LEAD:
-        # ملاحظة مسجلة: القائد عنده صلاحية edit، و/api/import محتاج edit، يعني القائد بيوصل للمسار.
-        # ده سلوك مقصود حاليًا ومحتاج قرار: هل الاستيراد يبقى محتاج صلاحية أعلى؟
+        # D-21: الاستيراد بقى محتاج صلاحية الحسابات، فالقائد (اللي عنده تعديل بس) بيترفض
         st, j = req('POST', path, body, tok=LEAD)
-        chk('import بيوصل للقائد اللي عنده تعديل (ملاحظة مفتوحة)', st == 400, '%s %s' % (st, str(j)[:80]))
+        chk('import مرفوض للقائد بعد D-21', st == 403, '%s %s' % (st, str(j)[:80]))
 
 st, j = req('POST', '/api/master-pass', {'old': '', 'next': 'yyyyyyyy'}, tok=ADMIN)
 chk('master-pass بدون كلمة السر الحالية مرفوض ٤٠٠', st == 400, '%s %s' % (st, str(j)[:90]))
@@ -109,6 +108,38 @@ chk('/api/version مش مسار متاح (٤٠٤ زي المتوقع)', st == 40
 
 after = state()
 chk('الأفراد والدفعات ما اتغيروش في الآخر', before[:2] == after[:2], '%s → %s' % (before[:2], after[:2]))
+
+# ===== D-21: الاستيراد مقفول على صلاحية الحسابات + مفيش كتابة قبل التأكيد =====
+if LEAD:
+    st, j = req('POST', '/api/import', {'op': 'apply', 'items': [{'key': 'كشافة|353', 'field': 'nt', 'value': 'x'}]}, tok=LEAD)
+    chk('D-21: الاستيراد مرفوض للقائد اللي عنده تعديل بس', st == 403, '%s %s' % (st, str(j)[:100]))
+
+st, j = req('POST', '/api/import', {'op': 'apply', 'items': [{'key': 'كشافة|353', 'field': ''}]}, tok=ADMIN)
+chk('D-21: صف ناقص يرفض الملف كله', st == 400 and isinstance(j, dict) and not j.get('ok'), '%s %s' % (st, str(j)[:110]))
+st, j = req('POST', '/api/import', {'op': 'apply', 'items': [{'key': 'كشافة|353', 'field': 'nt', 'value': 'a'},
+                                                             {'key': 'كشافة|353', 'field': 'nt', 'value': 'b'}]}, tok=ADMIN)
+chk('D-21: صف مكرر يرفض الملف كله', st == 400 and 'مكرر' in str((j or {}).get('refused', '')), '%s %s' % (st, str(j)[:110]))
+n_before = sql('select count(*) from public.members')
+st, j = req('POST', '/api/import', {'op': 'apply', 'items': [{'key': 'كشافة|999999', 'field': 'nt', 'value': 'x'}]}, tok=ADMIN)
+chk('D-21: فرد مش موجود → مفيش كتابة وطلب تأكيد', st == 400 and isinstance(j, dict) and j.get('needs_confirm') is True, '%s %s' % (st, str(j)[:110]))
+chk('D-21: الرفض ماغيّرش عدد الأفراد', sql('select count(*) from public.members') == n_before, n_before)
+
+# استيراد ناجح على فرد الاختبار: بيتكتب سطر تدقيق فيه الأعداد
+import random as _r, time as _t
+_sfx = str(int(_t.time()))[-6:]
+st, j = req('POST', '/api/member/add', {'name': _r.choice(['مينا', 'بطرس', 'كيرلس']) + ' ' + _r.choice(['سمير', 'رزق']),
+                                        'sector': 'كشافة', 'stage': 'أولى إعدادي', 'birth': '2012-05-04',
+                                        'gender': 'Male', 'phone1': '013' + _sfx + '11', 'school': 'ناصر'}, tok=ADMIN)
+mkey = (j or {}).get('key') if isinstance(j, dict) else ''
+chk('D-21: فرد للاستيراد اتعمل', bool(mkey), str(j)[:80])
+if mkey:
+    a0 = sql("select count(*) from public.audit where what='استيراد ملف'")
+    st, j = req('POST', '/api/import', {'op': 'apply', 'items': [{'key': mkey, 'field': 'nt', 'value': 'استيراد فحص'}]}, tok=ADMIN)
+    chk('D-21: استيراد سليم بينجح', st == 200 and (j or {}).get('ok') is True, '%s %s' % (st, str(j)[:110]))
+    a1 = sql("select count(*) from public.audit where what='استيراد ملف'")
+    chk('D-21: الاستيراد بيكتب سطر تدقيق', int(a1) == int(a0) + 1, '%s → %s' % (a0, a1))
+    detail = sql("select field from public.audit where what='استيراد ملف' order by id desc limit 1")
+    chk('D-21: سطر التدقيق فيه عدد الصفوف والمطبق والمرفوض', ('صفوف' in detail and 'اتطبق' in detail and 'اترفض' in detail), detail[:90])
 
 ok = sum(1 for x in R if x[1])
 print('\n== %d/%d ==' % (ok, len(R)))

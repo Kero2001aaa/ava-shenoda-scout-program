@@ -1246,7 +1246,7 @@ var ROUTE_ACT = {
   "/api/pays": "money", "/api/pay": "money", "/api/pay2": "money", "/api/cash": "money", "/api/money": "money",
   "/api/fees": "money", "/api/subs": "money", "/api/sub": "money", "/api/campfin": "money", "/api/camp": "money", "/api/events": "money",
   "/api/export": "export", "/api/export/full": "export", "/api/export/csv": "export", "/api/export/doc": "export",
-  "/api/export/members": "export", "/api/export/reference": "export", "/api/import": "edit",
+  "/api/export/members": "export", "/api/export/reference": "export", "/api/import": "accounts",
   "/api/pass": "view",
   "/api/accounts": "accounts", "/api/master-pass": "accounts", "/api/reset/code": "resets", "/api/reset/cancel": "resets", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "view", "/api/logins": "accounts",
   "/api/backup": "accounts", "/api/doc/seed": "accounts", "/api/migrate21": "accounts",
@@ -7810,13 +7810,40 @@ if (p === "/api/master-pass" && req.method === "POST") {
         }
         const b = await req.json().catch(() => ({}));
         if (b.op === "apply") {
-          const items = (Array.isArray(b.items) ? b.items : []).slice(0, 5e3).map((it) => ({ key: String(it.key || "").slice(0, 120), field: String(it.field || ""), value: it.value })).filter((it) => it.key && FIELDS.indexOf(it.field) >= 0);
+          const rawItems = (Array.isArray(b.items) ? b.items : []).slice(0, 5e3).map((it) => ({ key: String(it.key || "").slice(0, 120), field: String(it.field || ""), value: it.value }));
+          // D-21: خانة مش معروفة تترفض بسبب واضح بدل ما تتشال في صمت
+          const unknownFields = rawItems.filter((it) => it.key && it.field && FIELDS.indexOf(it.field) < 0).map((it) => ({ key: it.key, field: it.field, reason: "\u062E\u0627\u0646\u0629 \u0645\u0634 \u0645\u0639\u0631\u0648\u0641\u0629 \u2014 \u0627\u0644\u0645\u0633\u0645\u0648\u062D: " + FIELDS.join(" ") }));
+          if (unknownFields.length) return json({ ok: false, error: "\u0627\u0644\u0645\u0644\u0641 \u0641\u064A\u0647 \u0623\u0639\u0645\u062F\u0629 \u0645\u0634 \u0645\u0639\u0631\u0648\u0641\u0629 \u2014 \u0645\u0641\u064A\u0634 \u0623\u064A \u0643\u062A\u0627\u0628\u0629", refused: unknownFields, needs_confirm: false, code: 400 }, 400);
+          const items = rawItems.filter((it) => it.key && FIELDS.indexOf(it.field) >= 0);
           if (!items.length) return bad("\u0645\u0641\u064A\u0634 \u062A\u063A\u064A\u064A\u0631\u0627\u062A");
+          // D-21: صفوف ناقصة أو مكررة ترفض الملف كله، ومفيش أي كتابة
+          const badRows = [];
+          const seenSig = /* @__PURE__ */ new Set();
+          items.forEach((it, idx2) => {
+            if (!it.key || !it.field) {
+              badRows.push({ row: idx2 + 1, key: it.key || "", field: it.field || "", reason: "\u0635\u0641 \u0646\u0627\u0642\u0635 \u2014 \u0644\u0627\u0632\u0645 \u0631\u0642\u0645 \u0627\u0644\u0641\u0631\u062F \u0648\u0627\u0644\u062E\u0627\u0646\u0629" });
+              return;
+            }
+            const sig = it.key + "|" + it.field;
+            if (seenSig.has(sig)) badRows.push({ row: idx2 + 1, key: it.key, field: it.field, reason: "\u0635\u0641 \u0645\u0643\u0631\u0631 \u2014 \u0646\u0641\u0633 \u0627\u0644\u0641\u0631\u062F \u0648\u0627\u0644\u062E\u0627\u0646\u0629" });
+            seenSig.add(sig);
+          });
+          if (badRows.length) return json({ ok: false, error: "\u0627\u0644\u0645\u0644\u0641 \u0641\u064A\u0647 \u0635\u0641\u0648\u0641 \u0645\u0631\u0641\u0648\u0636\u0629 \u2014 \u0645\u0641\u064A\u0634 \u0623\u064A \u0643\u062A\u0627\u0628\u0629", refused: badRows, needs_confirm: false, code: 400 }, 400);
           // installments: the import logs the plan, and must also apply the installment change
           // to the member row, through the same gate as the member edit (money permission,
           // non-negative amount, audit entry).
           const instFields = ["p1", "p2", "p3"];
           const instItems = items.filter((it) => instFields.indexOf(it.field) >= 0);
+            const preRef = [];
+            for (const kk2 of Array.from(new Set(items.map((it) => it.key)))) {
+              const mrow2 = await env.DB.prepare("SELECT id FROM members WHERE k = ?").bind(String(kk2)).first();
+              if (!mrow2) items.filter((it) => it.key === kk2).forEach((it) => preRef.push({ key: kk2, field: it.field, reason: "\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }));
+            }
+            if (!canWrite(sess, "money")) {
+              instItems.forEach((it) => preRef.push({ key: it.key, field: it.field, reason: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u0623\u0642\u0633\u0627\u0637 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u0627\u0644\u0641\u0644\u0648\u0633" }));
+            }
+
+            if (preRef.length) return json({ ok: false, error: "\u0641\u064A \u0635\u0641\u0648\u0641 \u0647\u062a\u0631\u0641\u0636 \u2014 \u0645\u0641\u064A\u0634 \u0623\u064A \u0643\u062A\u0627\u0628\u0629 \u0644\u062d\u062f \u0645\u0627 \u062a\u0623\u0643\u062f", refused: preRef, needs_confirm: true, code: 400 }, 400);
           const applied = [];
           const refused = [];
           if (instItems.length) {
@@ -7847,7 +7874,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           log.push(rec);
           while (log.length > 60) log.shift();
           await env.SCOUT_KV.put("imports", JSON.stringify(log));
-          await logEdit(env, { who: rec.who, what: "\u0627\u0633\u062A\u064A\u0631\u0627\u062F \u0645\u0644\u0641", target: rec.people + " \u0641\u0631\u062F", field: rec.note, before: "", after: rec.count + " \u062A\u063A\u064A\u064A\u0631" });
+          await logEdit(env, { who: rec.who, what: "\u0627\u0633\u062A\u064A\u0631\u0627\u062F \u0645\u0644\u0641", target: rec.people + " \u0641\u0631\u062F", field: "\u0635\u0641\u0648\u0641 " + items.length + " \u00B7 \u0627\u062A\u0637\u0628\u0642 " + applied.length + " \u00B7 \u0627\u062A\u0631\u0641\u0636 " + refused.length + " \u00B7 " + rec.note, before: "", after: rec.count + " \u062A\u063A\u064A\u064A\u0631" });
           if (refused.length) {
             return json({
               ok: false, partial: applied.length > 0,
