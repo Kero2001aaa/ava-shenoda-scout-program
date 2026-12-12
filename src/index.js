@@ -2642,10 +2642,33 @@ function isDbLimit(e) {
   var m = String((e && e.message) || e || "");
   return m.indexOf("row read limit") >= 0;
 }
+/* كود قصير للخطأ: بيتطبع في اللوج وبيظهر للمستخدم، فأي حد يقول «كود ABC123» نلاقي السطر بالظبط */
+function errorRef() {
+  try {
+    return (Date.now().toString(36).slice(-4) + Math.floor(Math.random() * 1296).toString(36)).toUpperCase();
+  } catch (x) {
+    return "ERR000";
+  }
+}
+__name(errorRef, "errorRef");
 function dbFailResponse(e, req) {
   var path = "";
   try { path = new URL(req.url).pathname; } catch (x) { path = ""; }
   var isApi = path.indexOf("/api/") === 0;
+  /* ٨.٢.٢: كل خطأ بيتسجل سطر واحد مفهوم فيه الكود والمسار والسبب — قبل كده كان بيتبلع في صمت */
+  var ref = errorRef();
+  try {
+    var kindL = isDbLimit(e) ? "db-limit" : "unexpected";
+    var msgL = String((e && e.message) || e || "").replace(/\s+/g, " ").slice(0, 300);
+    console.log("[error] " + JSON.stringify({
+      ref,
+      kind: kindL,
+      method: String((req && req.method) || ""),
+      path,
+      msg: msgL,
+      ts: (/* @__PURE__ */ new Date()).toISOString()
+    }));
+  } catch (x) {}
   var limit = isDbLimit(e);
   var isWrite = req && req.method && req.method !== "GET" && req.method !== "HEAD";
   var msg = limit
@@ -2655,7 +2678,7 @@ function dbFailResponse(e, req) {
     : "حصل خطأ غير متوقع في السيرفر والصفحة مش قادرة تكمل. جرّب تحديث الصفحة بعد شوية.";
   var code = limit ? 503 : 500;
   if (isApi) {
-    return json({ error: msg, dbLimit: limit, writeBlocked: limit && isWrite, retryAfter: limit ? "midnight UTC (02:00 Cairo)" : "" }, code);
+    return json({ error: msg, dbLimit: limit, writeBlocked: limit && isWrite, retryAfter: limit ? "midnight UTC (02:00 Cairo)" : "", ref, code }, code);
   }
   var title = limit ? "قاعدة البيانات وصلت حدها اليومي" : "حصل خطأ مؤقت";
   var html = '<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -2669,7 +2692,7 @@ function dbFailResponse(e, req) {
     + 'a.btn{display:inline-block;background:#16237C;color:#fff;text-decoration:none;padding:12px 22px;border-radius:12px;font-size:15px;font-weight:600}'
     + 'a.lnk{display:inline-block;margin-top:16px;color:#16237C;font-size:14px;text-decoration:none}'
     + '</style></head><body><div class="box"><div class="ic">!</div><h1>' + title + '</h1><p>' + msg + '</p>'
-    + '<p class="meta">الصفحة: ' + (path || "/") + '</p>'
+    + '<p class="meta">الصفحة: ' + (path || "/") + ' · كود المشكلة: ' + ref + '</p>'
     + '<a class="btn" href="' + (path || "/") + '">جرّب تاني</a><br><a class="lnk" href="/">الرجوع للتطبيق</a></div></body></html>';
   return new Response(html, { status: code, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "retry-after": limit ? "21600" : "60" } });
 }
@@ -9641,6 +9664,8 @@ export {
   dailyBackupIfDue,
   dumpTables,
   restoreSnapshot,
+  errorRef,
+  dbFailResponse,
   BACKUP_KEEP
 };
 
