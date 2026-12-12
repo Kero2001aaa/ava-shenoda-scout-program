@@ -4268,18 +4268,24 @@ async function docRoute(p, req, env, sess, u) {
     const overP = String(b.over_reason || "").trim().slice(0, 200);
     const isOver = feeDefined(m) && amount > leftP + 0.001;
     if (isOver && !overP) return json({ error: "المبلغ أكبر من الباقي (" + leftP + " ج.م) — محتاج تأكيد وسبب مكتوب", need_over_reason: true, left: leftP, over: Number((amount - leftP).toFixed(2)), code: 409 }, 409);
-    const slot = !(m.p1 > 0) ? 1 : !(m.p2 > 0) ? 2 : !(m.p3 > 0) ? 3 : 0;
-    if (!slot) return bad("التلاتة أقساط مليانين — محتاج مبلغ زيادة");
+    let slot = !(m.p1 > 0) ? 1 : !(m.p2 > 0) ? 2 : !(m.p3 > 0) ? 3 : 0;
+    // D-15: لو الأقساط التلاتة مليت، المبلغ بيتسجل «دفعة إضافية» بسبب إلزامي — مش قسط رابع
+    const isExtra = !slot;
+    if (isExtra && !overP) return json({ error: "التلاتة أقساط مليانين — الدفعة الإضافية محتاجة سبب مكتوب", need_over_reason: true, extra: true, code: 409 }, 409);
     const now = (/* @__PURE__ */ new Date());
     const dateStr = String(now.getDate()).padStart(2, "0") + "/" + String(now.getMonth() + 1).padStart(2, "0") + "/" + now.getFullYear();
-    m["p" + slot] = amount;
-    m["p" + slot + "w"] = way;
-    m["p" + slot + "d"] = dateStr;
+    if (!isExtra) {
+      m["p" + slot] = amount;
+      m["p" + slot + "w"] = way;
+      m["p" + slot + "d"] = dateStr;
+    }
     const receipt = "R" + String(++doc.seq);
     docLog(doc, { at: now.toISOString(), actor: String(sess.name || "أدمن"), kind: "payment", memberId: id, member: m.name,
-      field: "p" + slot, before: 0, after: amount, receipt, way, note: "دفعة مسجلة من التطبيق" });
+      field: isExtra ? "دفعة إضافية" : "p" + slot, before: 0, after: amount, receipt, way,
+      note: isExtra ? ("دفعة إضافية — السبب: " + overP) : "دفعة مسجلة من التطبيق" });
     const pay = { id: ++doc.seq, key: m.k, memberId: id, name: m.name, sector: m.sector, amount, way,
       actor: String(sess.name || "أدمن"), ts: now.toISOString(), receipt, voided: false,
+      slot: isExtra ? 0 : slot, extra: isExtra, extra_reason: isExtra ? overP : "",
       over_reason: isOver ? overP : "", over_amount: isOver ? Number((amount - leftP).toFixed(2)) : 0 };
     if (isOver) docLog(doc, { at: now.toISOString(), actor: String(sess.name || "أدمن"), kind: "overpay", memberId: id, member: m.name,
       field: "دفعة أكبر من الباقي", before: leftP, after: amount, receipt, note: "سبب الزيادة: " + overP });
@@ -4290,13 +4296,13 @@ async function docRoute(p, req, env, sess, u) {
     try {
       await env.DB.batch([
         env.DB.prepare("INSERT INTO rel_cash(id, book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT (SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE receipt = ?")
-          .bind("sub", now.toISOString().slice(0, 10), "in", amount, "قسط " + String(slot) + " — " + String(m.name || ""), String(now.getTime()), String(sess.name || "أدمن"), receipt)
+          .bind("sub", now.toISOString().slice(0, 10), "in", amount, (isExtra ? "دفعة إضافية" : "قسط " + String(slot)) + " — " + String(m.name || ""), String(now.getTime()), String(sess.name || "أدمن"), receipt)
       ]);
     } catch (eLed) {
       try { doc.payments.pop(); await docSave(env, doc); } catch (e2) {}
       return json({ error: "الدفعة اتلغت — قيد الخزنة ماتكتبش: " + String(eLed && eLed.message || eLed) }, 500);
     }
-    return json({ ok: true, member: docMemberOut(m, doc), receipt, slot, memberId: id, src: "kv-doc" });
+    return json({ ok: true, member: docMemberOut(m, doc), receipt, slot: isExtra ? 0 : slot, extra: isExtra, extra_reason: isExtra ? overP : "", memberId: id, src: "kv-doc" });
   }
   return null;
 }
