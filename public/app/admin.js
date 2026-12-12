@@ -109,6 +109,7 @@
       /* من غير صلاحية فلوس مفيش أرقام قطاعات، فالقسم كله بيتشال بدل ما يفضل فاضي */
       el('secsech').style.display = 'none';
       el('sectors').innerHTML = '';
+      el('meta').textContent = '';
     }
     if (state.canSee.money) {
       jobs.push(api('/api/alarms').then(function (j) { state.alarms = j.alarms || []; renderAlarms(); }).catch(function () {
