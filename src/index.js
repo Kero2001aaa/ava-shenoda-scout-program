@@ -627,7 +627,7 @@ var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
   const note = String(o.note || "\u062F\u0641\u0639\u0629 " + who).slice(0, 120);
   const rawId = String(Date.now());
   const stmts = [
-    env.DB.prepare("INSERT INTO rel_payment(id, member_id, amount, kind, receipt, ts, voided, raw_key, actor, reflected, camp_id, year_id) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_payment),?,?,?,?,?,0,?,?,1, (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?), (SELECT c.year_id FROM rel_camp c WHERE c.id = (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?)))").bind(mem ? mem.id : null, amount, way, receipt, ts, String(o.key || "").slice(0, 120), actor, mem ? mem.id : -1, mem ? mem.id : -1),
+    env.DB.prepare("INSERT INTO rel_payment(id, member_id, amount, kind, receipt, ts, voided, raw_key, actor, reflected, camp_id, year_id, extra, extra_reason) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_payment),?,?,?,?,?,0,?,?,1, (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?), (SELECT c.year_id FROM rel_camp c WHERE c.id = (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?)), ?, ?)").bind(mem ? mem.id : null, amount, way, receipt, ts, String(o.key || "").slice(0, 120), actor, mem ? mem.id : -1, mem ? mem.id : -1, o.extra ? true : false, String(o.extra_reason || "").slice(0, 200)),
     env.DB.prepare("INSERT INTO rel_cash(id, book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT (SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE receipt = ?").bind(o.book || "camp2027", ts, "in", amount, note, rawId, actor, receipt)
   ];
   let yearId = null;
@@ -2855,10 +2855,25 @@ async function docSave(env, doc) {
   await env.SCOUT_KV.put(DOC_KEY, JSON.stringify(doc));
 }
 
+var extraColsDone = false;
+var ensureExtraCols = /* @__PURE__ */ __name(async (env) => {
+  if (extraColsDone) return;
+  extraColsDone = true;
+  try {
+    await env.DB.prepare("ALTER TABLE rel_payment ADD COLUMN IF NOT EXISTS extra boolean NOT NULL DEFAULT false").run();
+  } catch (e) {
+  }
+  try {
+    await env.DB.prepare("ALTER TABLE rel_payment ADD COLUMN IF NOT EXISTS extra_reason text DEFAULT ''").run();
+  } catch (e) {
+  }
+}, "ensureExtraCols");
+
 // ===== وضع الجداول: الشاشات بتقرا من الجداول العلائقية بدل صف JSON واحد =====
 // env.DATA_MODE = "tables" بيشغل القراءة من الجداول، وأي قيمة تانية (أو مفيش) بيرجع للمستند.
 // الشكل اللي بيرجع هو نفس شكل المستند بالظبط، فكل الشاشات بتكمل من غير أي تغيير.
 async function tableDoc(env) {
+  await ensureExtraCols(env);
   const out = { v: 2, season: "", source: "tables", members: [], payments: [], seq: 1000, updated_at: (/* @__PURE__ */ new Date()).toISOString() };
   try {
     const rm = await env.DB.prepare("SELECT id, k, name, sector, stage, group_id, roster_no, sheet_row, ps, phone1, phone2, phone3, birth, nid, sib, sib_name, sib_sector, fee_cat_id, p1, p2, p3, sheet_paid, lf, paid, req, left_amt, health, notes, status, updated_at FROM members").all();
@@ -2870,9 +2885,10 @@ async function tableDoc(env) {
     });
   } catch (e) {}
   try {
-    const rp = await env.DB.prepare("SELECT id, member_id, amount, voided, ts, receipt, kind, camp_id, camp_key FROM rel_payment").all();
+    const rp = await env.DB.prepare("SELECT id, member_id, amount, voided, ts, receipt, kind, camp_id, camp_key, extra, extra_reason FROM rel_payment").all();
     out.payments = (rp.results || []).map((p) => ({
       id: Number(p.id), memberId: Number(p.member_id), amount: Number(p.amount || 0),
+      extra: p.extra === true || String(p.extra) === "true" || String(p.extra) === "1", extra_reason: p.extra_reason || "",
       voided: p.voided === true || String(p.voided == null ? "" : p.voided) === "1" || String(p.voided) === "true",
       ts: p.ts, receipt: p.receipt, kind: p.kind, camp_id: p.camp_id, campId: p.camp_key || (p.camp_id == null ? "" : String(p.camp_id))
     }));
@@ -3773,7 +3789,7 @@ async function docRoute(p, req, env, sess, u) {
     if (!m) return bad("مش موجود", 404);
     if (sc && m.sector !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);
     const myPays = (doc.payments || []).filter((x) => x.memberId === m.id && !x.voided);
-    const pays = myPays.slice(-12).reverse().map((x) => ({ id: x.id, receipt: x.receipt, amount: x.amount, ts: x.ts, kind: x.way || "" }));
+    const pays = myPays.slice(-12).reverse().map((x) => ({ id: x.id, receipt: x.receipt, amount: x.amount, ts: x.ts, kind: x.way || "", extra: !!x.extra, extra_reason: x.extra_reason || "" }));
     const paySum = myPays.reduce((a, x) => a + Number(x.amount || 0), 0);
     const myAtt = (doc.att || []).filter((a) => a.key === m.k);
     // D-14: تفاصيل الحضور والعهدة على الكارت (حقول مضافة، مفيش حقل قديم بيتغير)
@@ -4412,6 +4428,7 @@ var MEM_INS = "INSERT INTO members (" + MEM_COLS + ", updated_at) VALUES (" +
   MEM_COLS.split(", ").filter((c) => c !== "id").map((c) => c + " = EXCLUDED." + c).join(", ") + ", updated_at = now()";
 
 async function tblDocLoad(env) {
+  await ensureExtraCols(env);
   const doc = { v: 2, season: "", source: "tables", members: [], payments: [], att: [], meetings: [], changes: [], seq: 1000, updated_at: (new Date()).toISOString() };
   let maxId = 1000;
   try {
@@ -4420,11 +4437,12 @@ async function tblDocLoad(env) {
     doc.members.forEach((m) => { if (m.id > maxId) maxId = m.id; });
   } catch (e) {}
   try {
-    const rp = await env.DB.prepare("SELECT id, member_id, camp_id, camp_key, amount, kind, receipt, sector, raw_key, actor, ts, voided, voided_by, voided_ts FROM rel_payment").all();
+    const rp = await env.DB.prepare("SELECT id, member_id, camp_id, camp_key, amount, kind, receipt, sector, raw_key, actor, ts, voided, voided_by, voided_ts, extra, extra_reason FROM rel_payment").all();
     doc.payments = (rp.results || []).map((p) => {
       const o = {
         id: Number(p.id), memberId: Number(p.member_id), campId: p.camp_key ? String(p.camp_key) : (p.camp_id == null ? null : Number(p.camp_id)),
         amount: Number(p.amount || 0), way: p.kind || "", receipt: p.receipt || "", sector: p.sector || "",
+        extra: p.extra === true || String(p.extra) === "true" || String(p.extra) === "1", extra_reason: p.extra_reason || "",
         key: p.raw_key || "", actor: p.actor || "", ts: p.ts ? new Date(p.ts).toISOString() : "",
         voided: String(p.voided == null ? "0" : p.voided) === "1" || p.voided === true
       };
@@ -4484,7 +4502,7 @@ async function tblDocSave(env, doc) {
   try { curP = ((await env.DB.prepare("SELECT id, amount, voided, camp_id, camp_key, kind, receipt FROM rel_payment").all()).results) || []; } catch (e) { curP = []; }
   const curPmap = {};
   curP.forEach((p) => { curPmap[Number(p.id)] = p; });
-  const PAY_INS = "INSERT INTO rel_payment (id, member_id, camp_id, camp_key, amount, kind, receipt, sector, sheet_row, raw_key, actor, ts, reflected, voided, voided_by, voided_ts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET member_id = EXCLUDED.member_id, camp_id = EXCLUDED.camp_id, camp_key = EXCLUDED.camp_key, amount = EXCLUDED.amount, kind = EXCLUDED.kind, receipt = EXCLUDED.receipt, sector = EXCLUDED.sector, raw_key = EXCLUDED.raw_key, actor = EXCLUDED.actor, ts = EXCLUDED.ts, voided = EXCLUDED.voided, voided_by = EXCLUDED.voided_by, voided_ts = EXCLUDED.voided_ts";
+  const PAY_INS = "INSERT INTO rel_payment (id, member_id, camp_id, camp_key, amount, kind, receipt, sector, sheet_row, raw_key, actor, ts, reflected, voided, voided_by, voided_ts, extra, extra_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET member_id = EXCLUDED.member_id, camp_id = EXCLUDED.camp_id, camp_key = EXCLUDED.camp_key, amount = EXCLUDED.amount, kind = EXCLUDED.kind, receipt = EXCLUDED.receipt, sector = EXCLUDED.sector, raw_key = EXCLUDED.raw_key, actor = EXCLUDED.actor, ts = EXCLUDED.ts, voided = EXCLUDED.voided, voided_by = EXCLUDED.voided_by, voided_ts = EXCLUDED.voided_ts, extra = EXCLUDED.extra, extra_reason = EXCLUDED.extra_reason";
   for (const p of pays) {
     const id = Number(p.id || 0);
     if (!id) continue;
@@ -4499,7 +4517,8 @@ async function tblDocSave(env, doc) {
         intOrNull(campId), String(campId == null ? "" : campId).slice(0, 60), numOr0(p.amount), String(p.way || p.kind || "").slice(0, 40),
         String(p.receipt || "").slice(0, 40), String(p.sector || ""), intOrNull(p.sheet_row),
         String(p.key || p.raw_key || "").slice(0, 120), String(p.actor || "").slice(0, 60),
-        dOrNull(p.ts), "0", vd, p.voided ? String(p.voided_by || "").slice(0, 60) : null, p.voided ? dOrNull(p.voided_ts) : null).run();
+        dOrNull(p.ts), "0", vd, p.voided ? String(p.voided_by || "").slice(0, 60) : null, p.voided ? dOrNull(p.voided_ts) : null,
+        p.extra ? true : false, String(p.extra_reason || "").slice(0, 200)).run();
     } catch (e) { throw e; }
   }
   const meetings = Array.isArray(doc.meetings) ? doc.meetings : [];
@@ -6847,7 +6866,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
             }
             continue;
           }
-          await env.DB.prepare("INSERT INTO rel_payment(id, member_id, amount, kind, receipt, ts, voided, raw_key, actor, voided_by, voided_ts) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_payment),?,?,?,?,?,?,?,?,?,?)").bind(mid, Number(x2.amount || 0), String(x2.way || "Cash").slice(0, 20), receipt, x2.ts || null, x2.voided ? 1 : 0, key, String(x2.actor || "\u0623\u062F\u0645\u0646").slice(0, 40), String(x2.voidWho || "") || null, String(x2.voidTs || "") || null).run();
+          await env.DB.prepare("INSERT INTO rel_payment(id, member_id, amount, kind, receipt, ts, voided, raw_key, actor, voided_by, voided_ts, extra, extra_reason) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_payment),?,?,?,?,?,?,?,?,?,?,?,?)").bind(mid, Number(x2.amount || 0), String(x2.way || "Cash").slice(0, 20), receipt, x2.ts || null, x2.voided ? 1 : 0, key, String(x2.actor || "\u0623\u062F\u0645\u0646").slice(0, 40), String(x2.voidWho || "") || null, String(x2.voidTs || "") || null, x2.extra ? true : false, String(x2.extra_reason || "").slice(0, 200)).run();
           rep.pays.inserted.push({ receipt, memberId: mid, by: how, amount: x2.amount, voided: !!x2.voided });
           if (mid == null) rep.pays.noFk.push({ receipt, key, why: how });
         }
