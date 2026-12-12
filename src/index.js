@@ -4341,7 +4341,7 @@ async function metaDel(env, k) {
 
 /* ===== سجل التعديلات في جدول audit ===== */
 var AUDIT_WHAT = {
-  edit: "تعديل فرد", payment: "تسجيل دفعة", del: "حذف فرد", att: "حضور", store: "حركة مخزن",
+  edit: "تعديل فرد", payment: "تسجيل دفعة", payment_extra: "دفعة إضافية", del: "حذف فرد", att: "حضور", store: "حركة مخزن",
   year: "انتقال سنة", campcharge: "مطلوب معسكر", kv: "تعديل إعداد", overpay: "دفعة أكبر من الباقي",
   add: "إضافة فرد", import: "استيراد", undo: "رجوع عن تعديل"
 };
@@ -7129,16 +7129,21 @@ if (p === "/api/master-pass" && req.method === "POST") {
             const overP = String(b.over_reason || "").trim().slice(0, 200);
             const isOverP = feeDefined(mP) && amount > leftP + 0.001;
             if (isOverP && !overP) return json({ error: "المبلغ أكبر من الباقي (" + leftP + " ج.م) — محتاج تأكيد وسبب مكتوب", need_over_reason: true, left: leftP, over: Number((amount - leftP).toFixed(2)), code: 409 }, 409);
-            const slotP = !(mP.p1 > 0) ? 1 : !(mP.p2 > 0) ? 2 : !(mP.p3 > 0) ? 3 : 0;
-            if (!slotP) return bad("\u0627\u0644\u062A\u0644\u0627\u062A\u0629 \u0623\u0642\u0633\u0627\u0637 \u0645\u0644\u064A\u0627\u0646\u064A\u0646 \u2014 \u0645\u062D\u062A\u0627\u062C \u0645\u0628\u0644\u063A \u0632\u064A\u0627\u062F\u0629");
+            let slotP = !(mP.p1 > 0) ? 1 : !(mP.p2 > 0) ? 2 : !(mP.p3 > 0) ? 3 : 0;
+            // D-15: الأقساط مليت → دفعة إضافية بسبب إلزامي (مش قسط رابع)
+            const isExtraP = !slotP;
+            if (isExtraP && !overP) return json({ error: "التلاتة أقساط مليانين — الدفعة الإضافية محتاجة سبب مكتوب", need_over_reason: true, extra: true, code: 409 }, 409);
             const nowP = /* @__PURE__ */ new Date();
             const dateP = String(nowP.getDate()).padStart(2, "0") + "/" + String(nowP.getMonth() + 1).padStart(2, "0") + "/" + nowP.getFullYear();
-            mP["p" + slotP] = amount;
-            mP["p" + slotP + "w"] = way;
-            mP["p" + slotP + "d"] = dateP;
+            if (!isExtraP) {
+              mP["p" + slotP] = amount;
+              mP["p" + slotP + "w"] = way;
+              mP["p" + slotP + "d"] = dateP;
+            }
             const receiptP = "R" + String(++docP.seq);
-            docLog(docP, { at: nowP.toISOString(), actor: actor, kind: "payment", memberId: mP.id, member: mP.name, field: "p" + slotP, before: 0, after: amount, receipt: receiptP, way: way, note: "\u062F\u0641\u0639\u0629 \u0645\u0633\u062C\u0644\u0629 \u0645\u0646 \u0627\u0644\u062A\u0637\u0628\u064A\u0642" });
+            docLog(docP, { at: nowP.toISOString(), actor: actor, kind: isExtraP ? "payment_extra" : "payment", memberId: mP.id, member: mP.name, field: isExtraP ? "دفعة إضافية" : "p" + slotP, before: 0, after: amount, receipt: receiptP, way: way, note: "\u062F\u0641\u0639\u0629 \u0645\u0633\u062C\u0644\u0629 \u0645\u0646 \u0627\u0644\u062A\u0637\u0628\u064A\u0642" });
             docP.payments.push({ id: ++docP.seq, key: mP.k, memberId: mP.id, name: mP.name, sector: mP.sector, amount: amount, way: way, actor: actor, ts: nowP.toISOString(), receipt: receiptP, slot: slotP, voided: false,
+              slot: isExtraP ? 0 : slotP, extra: isExtraP, extra_reason: isExtraP ? overP : "",
               over_reason: isOverP ? overP : "", over_amount: isOverP ? Number((amount - leftP).toFixed(2)) : 0 });
             if (isOverP) docLog(docP, { at: nowP.toISOString(), actor: actor, kind: "overpay", memberId: mP.id, member: mP.name, field: "دفعة أكبر من الباقي", before: leftP, after: amount, receipt: receiptP, note: "سبب الزيادة: " + overP });
             try { await docSave(env, docP); } catch (e) { return bad("الدفعة ما اتسجلتش — مخزن البيانات مش متاح دلوقتي. جرّب تاني.", 503); }
@@ -7150,13 +7155,13 @@ if (p === "/api/master-pass" && req.method === "POST") {
               let bkC = booksC.find(function (x) { return String(x.id) === "sub"; }) || booksC.find(function (x) { return String(x.kind) === "\u0633\u0646\u0648\u064A"; });
               if (!bkC) { bkC = { id: "sub", name: "\u062E\u0632\u0646\u0629 \u0627\u0644\u0627\u0634\u062A\u0631\u0627\u0643 \u0627\u0644\u0633\u0646\u0648\u064A", kind: "\u0633\u0646\u0648\u064A", entries: [] }; booksC.push(bkC); }
               bkC.entries = bkC.entries || [];
-              bkC.entries.push({ id: Date.now(), dir: "in", amount: amount, note: "\u062F\u0641\u0639\u0629 " + mP.name + " \u2014 \u0625\u064A\u0635\u0627\u0644 " + receiptP, who: actor, ts: nowP.toISOString(), receipt: receiptP, memberId: mP.id });
+              bkC.entries.push({ id: Date.now(), dir: "in", amount: amount, extra: isExtraP, note: (isExtraP ? "\u062F\u0641\u0639\u0629 \u0625\u0636\u0627\u0641\u064A\u0629 " : "\u062F\u0641\u0639\u0629 ") + mP.name + " \u2014 \u0625\u064A\u0635\u0627\u0644 " + receiptP, who: actor, ts: nowP.toISOString(), receipt: receiptP, memberId: mP.id });
               await kvRawPut(env, "cash", JSON.stringify(booksC));
               cashAdded = 1;
             } catch (e) {
               throw e;
             }
-            return json({ ok: true, receipt: receiptP, slot: slotP, memberId: mP.id, member: docMemberOut(mP, docP), cash: cashAdded, src: "kv-doc" });
+            return json({ ok: true, receipt: receiptP, slot: isExtraP ? 0 : slotP, extra: isExtraP, extra_reason: isExtraP ? overP : "", memberId: mP.id, member: docMemberOut(mP, docP), cash: cashAdded, src: "kv-doc" });
           }
         } catch (e) {
         }
