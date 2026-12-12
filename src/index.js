@@ -6329,6 +6329,8 @@ if (p === "/api/master-pass" && req.method === "POST") {
       }
       if (op === "role") {
         const roleNew = String(b.roleId || "").slice(0, 40);
+        // D-16: ممنوع مسح دور صامت — الطلب من غير دور أو بدور مش موجود يترفض والدور الحالي يفضل زي ما هو
+        if (!roleNew) return json({ error: "\u0644\u0627\u0632\u0645 \u062A\u062E\u062A\u0627\u0631 \u0627\u0644\u062F\u0648\u0631 \u2014 \u0645\u0645\u0646\u0648\u0639 \u0645\u0633\u062D \u0627\u0644\u062F\u0648\u0631 \u0645\u0646 \u063A\u064A\u0631 \u0627\u062E\u062A\u064A\u0627\u0631", field: "roleId", code: 400 }, 400);
         if (roleNew) {
           const stR2 = await kvJson(env, "settings", {});
           if (!(stR2.roles || []).some((r) => r.id === roleNew)) return bad("\u0627\u0644\u062F\u0648\u0631 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F \u2014 \u0627\u062E\u062A\u0627\u0631 \u062F\u0648\u0631 \u0645\u0646 \u0627\u0644\u0642\u0627\u064A\u0645\u0629");

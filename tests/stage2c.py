@@ -62,7 +62,18 @@ def nid(cen, ymd, gov, ser):
 st, j, _ = req('POST', '/api/accounts', {'op': 'add', 'user': U1, 'name': 'حساب فحص', 'pass': 'Test1234!', 'role': 'r1'}, tok=ADMIN)
 A1 = (j.get('account') or {}).get('id', '') if isinstance(j, dict) else ''
 chk('test account created', st == 200 and bool(A1), '%s %s' % (st, str(j)[:120]))
+# D-16: ممنوع مسح دور صامت — من غير دور ٤٠٠ والدور يفضل، ودور مش موجود ٤٠٠، ودور صح ٢٠٠
+st, j, _ = req('POST', '/api/accounts', {'op': 'role', 'id': A1}, tok=ADMIN)
+chk('role change without a role is refused (400)', st == 400, '%s %s' % (st, str(j)[:100]))
+st, j, _ = req('GET', '/api/accounts', tok=ADMIN)
+_row = [a for a in ((j or {}).get('accounts') or []) if a.get('id') == A1]
+chk('the role is unchanged after the refused request', bool(_row) and _row[0].get('roleId') == '', str(_row[:1])[:100])
+st, j, _ = req('POST', '/api/accounts', {'op': 'role', 'id': A1, 'roleId': 'r_nope'}, tok=ADMIN)
+chk('role change to a missing role is refused (400)', st == 400, '%s %s' % (st, str(j)[:100]))
 chk('role change ok', req('POST', '/api/accounts', {'op': 'role', 'id': A1, 'roleId': 'r3'}, tok=ADMIN)[0] == 200)
+st, j, _ = req('GET', '/api/accounts', tok=ADMIN)
+_row2 = [a for a in ((j or {}).get('accounts') or []) if a.get('id') == A1]
+chk('the role actually changed to r3', bool(_row2) and _row2[0].get('roleId') == 'r3', str(_row2[:1])[:100])
 chk('permission override ok', req('POST', '/api/accounts', {'op': 'perms', 'id': A1, 'perms': {'view': True}}, tok=ADMIN)[0] == 200)
 st, j, _ = req('POST', '/api/reset/code', {'id': A1}, tok=ADMIN)
 T1 = (j or {}).get('code', '') if isinstance(j, dict) else ''
