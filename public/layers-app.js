@@ -1095,11 +1095,13 @@
   /* طلب واحد لكل عنوان: الشاشة بتترسم أكتر من مرة، وكانت بتفتح طلبات مكررة على نفس المسار
      فالسيرفر الضعيف بيتخنق والطلبات تفضل معلّقة. */
   const INFLIGHT = {};
+  const keyOf = function (u) { return String(u).replace(/([?&])_t=\d+/g, '$1').replace(/[?&]$/, ''); };
   const get = function (u, left) {
-    if (INFLIGHT[u]) return INFLIGHT[u];
+    const k = keyOf(u);
+    if (INFLIGHT[k]) return INFLIGHT[k];
     const p = get0(u, left);
-    INFLIGHT[u] = p;
-    p.then(function () { delete INFLIGHT[u]; }, function () { delete INFLIGHT[u]; });
+    INFLIGHT[k] = p;
+    p.then(function () { delete INFLIGHT[k]; }, function () { delete INFLIGHT[k]; });
     return p;
   };
   const get0 = function (u, left) {
