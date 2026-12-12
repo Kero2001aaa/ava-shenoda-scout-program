@@ -293,8 +293,138 @@
     if (el('list')) el('list').hidden = false;
   }
 
+
+  /* ===== إضافة وتعديل فرد ===== */
+  var FORM_FIELDS = [
+    ['name', 'الاسم', 'text'],
+    ['sector', 'القطاع', 'select-sector'],
+    ['stage', 'المرحلة', 'select-stage'],
+    ['roster_no', 'رقم القيد', 'text'],
+    ['phone1', 'التليفون', 'text'],
+    ['nid', 'الرقم القومي', 'text'],
+    ['birth', 'تاريخ الميلاد', 'text'],
+    ['notes', 'ملاحظات', 'text']
+  ];
+
+  function fieldHtml(f, val, errs, sectors) {
+    var id = 'f_' + f[0];
+    var label = '<label for="' + id + '">' + esc(f[1]) + '</label>';
+    var input;
+    if (f[2] === 'select-sector') {
+      input = '<select id="' + id + '">' + sectors.map(function (s) {
+        return '<option' + (s === val ? ' selected' : '') + '>' + esc(s) + '</option>';
+      }).join('') + '</select>';
+    } else {
+      input = '<input id="' + id + '" type="text" value="' + esc(val == null ? '' : val) + '" autocomplete="off">';
+    }
+    var err = errs && errs[f[0]] ? '<div class="ferr">' + esc(errs[f[0]]) + '</div>' : '';
+    return '<div class="field' + (err ? ' bad' : '') + '">' + label + input + err + '</div>';
+  }
+
+  function formHtml(m, errs, sectors, isEdit) {
+    var vals = m || {};
+    var out = '<div class="phead"><a class="back" href="' + (isEdit && vals.id ? '#tab=member&id=' + esc(vals.id) : '#tab=members') + '">→ رجوع</a>' +
+      '<h1>' + (isEdit ? 'تعديل بيانات الفرد' : 'إضافة فرد') + '</h1></div>';
+    out += '<form id="mform" class="pcard">';
+    FORM_FIELDS.forEach(function (f) {
+      if (f[0] === 'stage') return; // بيتحسب من القطاع تحت
+      out += fieldHtml(f, vals[f[0]], errs, sectors);
+    });
+    out += '<div id="formmsg" class="formmsg"></div>';
+    out += '<button class="primary" type="submit">' + (isEdit ? 'حفظ التعديل' : 'إضافة الفرد') + '</button>';
+    out += '</form>';
+    return out;
+  }
+
+  function showForm(id, isEdit) {
+    var box = el('profile');
+    if (!box) return;
+    box.hidden = false;
+    if (el('list')) el('list').hidden = true;
+    if (el('more')) el('more').style.display = 'none';
+    box.innerHTML = skeleton(3);
+    var sectors = (el('chips') ? Array.prototype.map.call(el('chips').querySelectorAll('.chip'), function (b) { return b.getAttribute('data-sector'); }).filter(Boolean) : []);
+    var pMember = isEdit ? api('/api/member?id=' + encodeURIComponent(id)) : Promise.resolve({ member: {} });
+    pMember.then(function (d) {
+      var m = (d && d.member) || {};
+      if (!sectors.length && m.sector) sectors = [m.sector];
+      box.innerHTML = formHtml(m, null, sectors, isEdit);
+      var form = el('mform');
+      form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var get = function (k) { var e = el('f_' + k); return e ? String(e.value || '').trim() : ''; };
+        var body = {};
+        FORM_FIELDS.forEach(function (f) { if (f[0] !== 'stage') body[f[0]] = get(f[0]); });
+        if (body.roster_no === '') delete body.roster_no;
+        if (isEdit) {
+          // التعديل بيبعت الحقول اللي اتغيرت بس — السيرفر بيرفض أي حقل مش في MEMBER_FIELDS،
+          // وإرسال كل الحقول كان بيرجّع «حقل مش مسموح» على حقول زي sector.
+          var orig = m || {};
+          var patchOnly = {};
+          Object.keys(body).forEach(function (k) {
+            var before = orig[k] == null ? '' : String(orig[k]).trim();
+            if (String(body[k]) !== before) patchOnly[k] = body[k];
+          });
+          if (!Object.keys(patchOnly).length) {
+            var msg0 = el('formmsg');
+            msg0.className = 'formmsg'; msg0.textContent = 'مفيش حاجة اتغيرت';
+            return;
+          }
+          body = patchOnly;
+        }
+        var msg = el('formmsg');
+        msg.className = 'formmsg'; msg.textContent = 'بتحفظ…';
+        var url, payload;
+        if (isEdit) {
+          url = '/api/member/edit';
+          // مفتاح الفرد في السيرفر هو k (قطاع|قيد). لو ناقص بنبنيه من القطاع والقيد.
+          var mkey = m.k || (m.sector && m.roster_no != null ? (m.sector + '|' + m.roster_no) : '');
+          payload = { keys: [mkey], patch: body };
+        } else {
+          url = '/api/member/add';
+          payload = body;
+        }
+        fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', Accept: 'application/json' },
+          credentials: 'same-origin', body: JSON.stringify(payload) })
+          .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); })
+          .then(function (res) {
+            if (res.s === 200 && res.j && res.j.ok !== false) {
+              msg.className = 'formmsg ok';
+              msg.textContent = isEdit ? 'اتحفظ' : 'اتضاف';
+              var nid = (res.j && (res.j.id || (res.j.member && res.j.member.id))) || m.id;
+              setTimeout(function () { location.hash = nid ? ('#tab=member&id=' + nid) : '#tab=members'; }, 500);
+              return;
+            }
+            if (res.s === 403) {
+              msg.className = 'formmsg bad';
+              msg.textContent = 'مش متاحلك تعديل مباشر — ابعت طلب تعديل لقائد القطاع';
+              return;
+            }
+            var errs = (res.j && res.j.errors) || {};
+            msg.className = 'formmsg bad';
+            msg.textContent = (res.j && res.j.error) || 'فيه حقول محتاجة تصحيح';
+            Object.keys(errs).forEach(function (k) {
+              var e = el('f_' + k);
+              if (e && e.parentNode) {
+                e.parentNode.classList.add('bad');
+                if (!e.parentNode.querySelector('.ferr')) {
+                  var d = document.createElement('div'); d.className = 'ferr'; d.textContent = errs[k];
+                  e.parentNode.appendChild(d);
+                }
+              }
+            });
+          })
+          .catch(function () { msg.className = 'formmsg bad'; msg.textContent = 'مش قادر أحفظ — جرّب تاني'; });
+      });
+    }).catch(function () { box.innerHTML = emptyBox('مش قادر أفتح الفورم', 'جرّب تاني'); });
+  }
+
   function route() {
     parseHash();
+    var p2 = new URLSearchParams(location.hash.slice(1));
+    var op = p2.get('op') || '';
+    if (state.tab === 'member' && op === 'add') { showForm('', false); return; }
+    if (state.tab === 'member' && op === 'edit' && state.id) { showForm(state.id, true); return; }
     if (state.tab === 'member' && state.id) showProfile(state.id);
     else { hideProfile(); load(true); }
   }
