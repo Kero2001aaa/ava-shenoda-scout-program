@@ -260,9 +260,10 @@
       audit.forEach(function (a) { out += '<div class="prow small"><span>' + esc(a.field || a.what || '') + '</span><b>' + esc(String(a.after || '').slice(0, 24)) + '</b></div>'; });
       out += '</div>';
     }
+    var editAct = state.canEdit ? '<a class="act" href="#tab=member&id=' + esc(m.id) + '&op=edit">تعديل</a>' : '';
     out += '<div class="pacts"><a class="act" href="#tab=finance&id=' + esc(m.id) + '">سجل دفعة</a>' +
            '<a class="act" href="#tab=attendance&id=' + esc(m.id) + '">شوف الحضور</a>' +
-           '<a class="act" href="#tab=member&id=' + esc(m.id) + '&op=edit">تعديل</a></div>';
+           editAct + '</div>';
     return out;
   }
 
@@ -431,6 +432,27 @@
     else { hideProfile(); load(true); }
   }
 
+  /* ===== التنقل حسب الصلاحية: التاب اللي الدور مش قادر يفتحه مبيظهرش ===== */
+  function applyNav(me) {
+    var perms = (me && me.perms) || {};
+    var isMaster = me && me.kind === 'master';
+    var hidden = 0;
+    Array.prototype.forEach.call(document.querySelectorAll('.tab[data-cap]'), function (a) {
+      var cap = a.getAttribute('data-cap');
+      var ok = isMaster || !!perms[cap];
+      a.style.display = ok ? '' : 'none';
+      if (!ok) hidden++;
+    });
+    var box = el('rolechip');
+    if (box && me) {
+      box.textContent = (me.name || me.user || '') + (me.role ? ' · ' + me.role : '');
+      box.hidden = false;
+    }
+    state.canMembers = isMaster || !!perms.view;
+    state.canEdit = isMaster || perms.edit === 'edit';
+    return hidden;
+  }
+
   function boot() {
     parseHash();
     // ممنوع نكتب فوق الـhash لو الرابط جاي على ملف فرد — كان بيمسح #tab=member&id=...
@@ -458,6 +480,7 @@
     var more = el('more');
     if (more) more.addEventListener('click', function () { load(false); });
 
+    api('/api/me').then(applyNav).catch(function () {});
     api('/api/summary').then(renderChips).catch(function (e) {
       if (e && e.status === 403 && el('chips')) el('chips').innerHTML = '';
     });
