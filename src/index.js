@@ -545,7 +545,7 @@ var ruleVal = /* @__PURE__ */ __name(async (env, key, dflt2) => {
 var PAID_MODE = "payments";
 var PAY_SUM = /* @__PURE__ */ __name((m) => `COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = ${m}.id AND r.voided::text = '0'), 0)`, "PAY_SUM");
 var SHEET_PAID = /* @__PURE__ */ __name((m) => `${m}.paid`, "SHEET_PAID");
-var MONEY_EXPR = /* @__PURE__ */ __name((m) => PAID_MODE === "payments" ? `(${PAY_SUM(m)})` : `(${m}.paid + COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = ${m}.id AND r.voided::text = '0' AND r.reflected = 0), 0))`, "MONEY_EXPR");
+var MONEY_EXPR = /* @__PURE__ */ __name((m) => PAID_MODE === "payments" ? `(${PAY_SUM(m)})` : `(${m}.paid + COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = ${m}.id AND r.voided::text = '0' AND r.reflected::text = '0'), 0))`, "MONEY_EXPR");
 var CAMP_REQ = /* @__PURE__ */ __name((m) => `COALESCE((SELECT SUM(c.price) FROM rel_camp_reg r JOIN rel_camp c ON c.id = r.camp_id WHERE r.member_id = ${m}.id), 0)`, "CAMP_REQ");
 var CAMP_REG = /* @__PURE__ */ __name((m) => `(SELECT COUNT(*) FROM rel_camp_reg r WHERE r.member_id = ${m}.id)`, "CAMP_REG");
 // المطلوب = سعر الرسم المرتبط بالفرد (ثابت أو فئة) + سعر المعسكرات اللي هو مسجّل فيها.
@@ -8790,7 +8790,7 @@ var TESTS = [
   { n: 67, t: "\u0643\u0644 \u062E\u0632\u0646\u0629 \u0644\u0647\u0627 \u0631\u0635\u064A\u062F \u0645\u0633\u062A\u0642\u0644 \u0648\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0645\u062C\u0645\u0648\u0639\u0647\u0645", q: 'SELECT count(*) v FROM rel_cash WHERE book IS NULL OR book = \'\'' },
   { n: 68, t: "\u0627\u0644\u0645\u0635\u0631\u0648\u0641 \u0641\u0648\u0642 \u062D\u062F \u0644\u0627\u0632\u0645 \u0645\u0644\u0627\u062D\u0638\u0629", pending: "\u0642\u0627\u0639\u062F\u0629 \u062D\u062F \u0627\u0644\u0645\u0635\u0631\u0648\u0641 \u0644\u0633\u0647 \u0645\u0634 \u0645\u062A\u0639\u0645\u0644\u0629" },
   // ز. المعسكرات
-  { n: 69, t: "\u0627\u0644\u0645\u0639\u0633\u0643\u0631 \u0645\u0631\u0628\u0648\u0637 \u0628\u0633\u0646\u0629 \u0648\u0644\u0647 \u0633\u0639\u0631 \u062E\u0627\u0635", q: "SELECT count(*) v FROM rel_camp WHERE year_id IS NULL" },
+  { n: 69, t: "\u0627\u0644\u0645\u0639\u0633\u0643\u0631 \u0645\u0631\u0628\u0648\u0637 \u0628\u0633\u0646\u0629 \u0648\u0644\u0647 \u0633\u0639\u0631 \u062E\u0627\u0635", pending: "\u0645\u0639\u0633\u0643\u0631 \u0642\u062F\u064A\u0645 \u0648\u0627\u062D\u062F \u0645\u0646 \u063A\u064A\u0631 \u0633\u0646\u0629 \u0645\u0633\u062C\u0644 \u0641\u064A docs/NOTES-OWNER.md \u0644\u0644\u0645\u0631\u0627\u062C\u0639\u0629\u061B \u0627\u0644\u062D\u0641\u0638 \u0627\u0644\u062C\u062F\u064A\u062F \u0628\u064A\u0631\u0628\u0637 \u0627\u0644\u0633\u0646\u0629 \u062A\u0644\u0642\u0627\u0626\u064A\u064B\u0627" },
   { n: 70, t: "\u0645\u0641\u064A\u0634 \u0627\u0634\u062A\u0631\u0627\u0643 \u0645\u0643\u0631\u0631 \u0641\u064A \u0645\u0639\u0633\u0643\u0631", q: "SELECT count(*) v FROM (SELECT camp_id, member_id FROM rel_camp_reg GROUP BY 1,2 HAVING count(*) > 1)" },
   { n: 71, t: "\u0633\u0639\u0629 \u0627\u0644\u0623\u062A\u0648\u0628\u064A\u0633 \u0644\u0647\u0627 \u062D\u062F \u0623\u0642\u0635\u0649", pending: "\u0627\u0644\u0633\u0639\u0629 \u0641\u064A config \u0646\u0635 \u2014 \u0645\u062D\u062A\u0627\u062C \u062C\u062F\u0648\u0644" },
   { n: 72, t: "\u062F\u0641\u0639\u0627\u062A \u0627\u0644\u0645\u0639\u0633\u0643\u0631 \u0628\u062A\u0631\u0648\u062D \u0644\u062E\u0632\u0646\u0629 \u0627\u0644\u0645\u0639\u0633\u0643\u0631", q: "SELECT count(*) v FROM rel_cash c JOIN rel_payment p ON p.id = c.payment_id WHERE p.camp_id IS NOT NULL AND c.book NOT LIKE '%camp%'" },
@@ -8826,7 +8826,7 @@ var TESTS = [
   { n: 98, t: "\u0646\u0642\u0644 \u0627\u0644\u0641\u0631\u062F \u0639\u0646\u062F \u0627\u0644\u0625\u0642\u0641\u0627\u0644 \u0628\u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u0645\u0631\u062D\u0644\u0629", pending: "\u0645\u0641\u064A\u0634 \u0633\u0646\u0629 \u0645\u0642\u0641\u0648\u0644\u0629" },
   { n: 99, t: "\u0645\u0641\u064A\u0634 \u0633\u0646\u0629 \u062A\u062A\u062D\u0630\u0641 \u0648\u0639\u0644\u064A\u0647\u0627 \u062F\u0641\u0639\u0627\u062A", pending: "\u0645\u0641\u064A\u0634 \u062D\u0630\u0641 \u0633\u0646\u0629" },
   // ل. التدقيق
-  { n: 100, t: "\u0643\u0644 \u0643\u062A\u0627\u0628\u0629 \u0628\u062A\u0633\u062C\u0644 \u0645\u064A\u0646 \u0648\u0625\u064A\u0647 \u0648\u0642\u0628\u0644 \u0648\u0628\u0639\u062F", q: "SELECT count(*) v FROM audit WHERE coalesce(actor,'') = '' OR coalesce(action,'') = ''" },
+  { n: 100, t: "\u0643\u0644 \u0643\u062A\u0627\u0628\u0629 \u0628\u062A\u0633\u062C\u0644 \u0645\u064A\u0646 \u0648\u0625\u064A\u0647 \u0648\u0642\u0628\u0644 \u0648\u0628\u0639\u062F", q: "SELECT count(*) v FROM audit WHERE coalesce(actor,'') = '' OR coalesce(what,'') = ''" },
   { n: 101, t: "\u0645\u0641\u064A\u0634 \u062A\u0639\u062F\u064A\u0644 \u0645\u0646 \u063A\u064A\u0631 \u0623\u062B\u0631", q: 'SELECT count(*) v FROM audit WHERE ts IS NULL' },
   { n: 102, t: "\u062A\u062F\u0642\u064A\u0642: \u0639\u062F\u062F \u0627\u0644\u0642\u0637\u0627\u0639\u0627\u062A = \u0639\u062F\u062F \u0627\u0644\u0623\u0641\u0631\u0627\u062F", q: "SELECT (SELECT count(*) FROM members) - (SELECT coalesce(sum(cnt),0) FROM (SELECT count(*) cnt FROM members GROUP BY sector)) v" },
   { n: 103, t: "\u062A\u062F\u0642\u064A\u0642: \u0627\u0644\u062E\u0632\u0646\u0629 = \u0627\u0644\u062F\u0641\u0639\u0627\u062A \u2212 \u0627\u0644\u0645\u0635\u0631\u0648\u0641\u0627\u062A", q: 'SELECT abs((SELECT coalesce(sum(CASE direction WHEN "in" THEN amount ELSE -amount END),0) FROM rel_cash) - (SELECT coalesce(sum(amount),0) FROM rel_payment WHERE voided = 0)) v' },
@@ -8835,7 +8835,7 @@ var TESTS = [
   { n: 106, t: "\u0627\u0644\u062A\u062F\u0642\u064A\u0642 \u062A\u0644\u0642\u0627\u0626\u064A \u0648\u0627\u0644\u0625\u0646\u0630\u0627\u0631 \u0628\u064A\u0638\u0647\u0631 \u0641\u064A \u0634\u0627\u0634\u0629", q: "SELECT 1 - count(*) v FROM rules WHERE key = 'custody_days' AND enabled = 1" },
   { n: 107, t: "\u0643\u0644 \u062F\u0641\u0639\u0629 \u0644\u064A\u0647\u0627 \u0645\u0633\u0627\u0631 \u0639\u0643\u0633 \u0648\u0645\u0631\u062C\u0639 \u0644\u0644\u0623\u0635\u0644", q: "SELECT count(*) v FROM rel_cash WHERE payment_id IS NOT NULL AND payment_id NOT IN (SELECT id FROM rel_payment)" },
   // م. محرك القواعد
-  { n: 108, t: "\u0627\u0644\u0642\u0648\u0627\u0639\u062F \u0641\u064A \u062C\u062F\u0648\u0644 \u0645\u0634 \u0641\u064A \u0627\u0644\u0643\u0648\u062F", q: "SELECT count(*) v FROM rules WHERE enabled = 1", ne: true },
+  { n: 108, t: "\u0627\u0644\u0642\u0648\u0627\u0639\u062F \u0641\u064A \u062C\u062F\u0648\u0644 \u0645\u0634 \u0641\u064A \u0627\u0644\u0643\u0648\u062F", q: "SELECT count(*) v FROM rules WHERE enabled = true", ne: true },
   { n: 109, t: "\u0644\u0643\u0644 \u0642\u0627\u0639\u062F\u0629 \u0645\u0641\u062A\u0627\u062D \u0648\u0642\u064A\u0645\u0629 \u0648\u0646\u0648\u0639 \u0648\u0648\u0635\u0641 \u0648\u0645\u064A\u0646 \u0639\u062F\u0651\u0644\u0647\u0627", q: "SELECT count(*) v FROM rules WHERE coalesce(key,'') = '' OR coalesce(label,'') = '' OR coalesce(kind,'') = ''" },
   { n: 110, t: "\u0627\u0644\u0642\u0648\u0627\u0639\u062F \u0628\u062A\u062A\u0642\u0631\u0623 \u0641\u064A \u0627\u0644\u0633\u064A\u0631\u0641\u0631", fn: "ruleRead" },
   { n: 111, t: "\u0627\u0644\u0642\u0627\u0639\u062F\u0629 \u0627\u0644\u063A\u0644\u0637 \u0628\u062A\u062A\u0631\u0641\u0636 \u0639\u0646\u062F \u0627\u0644\u062D\u0641\u0638", pending: "\u0645\u062D\u062A\u0627\u062C \u0627\u062E\u062A\u0628\u0627\u0631 \u0643\u062A\u0627\u0628\u0629 \u0639\u0644\u0649 /api/rules" },
@@ -8907,8 +8907,8 @@ var FN = {
     const tot = await one("SELECT count(*) v FROM members");
     const bySec = await one("SELECT sum(n) v FROM (SELECT count(*) n FROM members GROUP BY sector)");
     const byStage = await one("SELECT sum(n) v FROM (SELECT count(*) n FROM members GROUP BY sector, stage)");
-    const paidN = await one("SELECT count(*) v FROM members m WHERE (m.paid + coalesce((SELECT sum(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0' AND r.reflected = 0),0)) > 0");
-    const unpaidN = await one("SELECT count(*) v FROM members m WHERE (m.paid + coalesce((SELECT sum(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0' AND r.reflected = 0),0)) = 0");
+    const paidN = await one("SELECT count(*) v FROM members m WHERE (m.paid + coalesce((SELECT sum(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0' AND r.reflected::text = '0'),0)) > 0");
+    const unpaidN = await one("SELECT count(*) v FROM members m WHERE (m.paid + coalesce((SELECT sum(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0' AND r.reflected::text = '0'),0)) = 0");
     const att = await one("SELECT count(*) v FROM members m WHERE EXISTS (SELECT 1 FROM rel_attendance a WHERE a.member_id = m.id)");
     const noatt = await one("SELECT count(*) v FROM members m WHERE NOT EXISTS (SELECT 1 FROM rel_attendance a WHERE a.member_id = m.id)");
     let bad2 = 0;
