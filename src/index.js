@@ -293,6 +293,22 @@ async function waToken(env) {
   try { const st = await kvJson(env, "settings", {}); if (st && st.wa_token) return String(st.wa_token); } catch (e) {}
   return String(env.WA_TOKEN || "");
 }
+async function waSecret(env) {
+  try { const st = await kvJson(env, "settings", {}); if (st && st.wa_secret) return String(st.wa_secret); } catch (e) {}
+  return String(env.WA_APP_SECRET || "");
+}
+// D-26: تحقق توقيع ميتا (X-Hub-Signature-256) لو فيه سر مسجل
+async function waSigOk(env, raw, header) {
+  const sec = await waSecret(env);
+  if (!sec) return true;
+  if (!header) return false;
+  try {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(sec), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(String(raw || "")));
+    const hex = Array.from(new Uint8Array(mac)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    return String(header).trim() === "sha256=" + hex;
+  } catch (e) { return false; }
+}
 function waInbound(body) {
   const b = body || {};
   let from = "", text = "";
@@ -5254,8 +5270,19 @@ var index_default = {
         if (mode === "subscribe" && (!tok || vt === tok)) return new Response(String(uq.searchParams.get("hub.challenge") || ""), { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
         return json({ error: "\u0627\u0644\u062a\u062d\u0642\u0642 \u0645\u0634 \u0645\u0638\u0628\u0648\u0637" }, 403);
       }
-      if (tok && uq.searchParams.get("token") !== tok) return json({ error: "\u0645\u0645\u0646\u0648\u0639" }, 403);
-      const bIn = await req.json().catch(() => ({}));
+      // D-26: مسار واتساب الوارد مقفول — مفيش توكن أو توكن غلط = ٤٠٣ من غير أي معالجة
+      const ipSrc = String(req.headers.get("cf-connecting-ip") || req.headers.get("x-forwarded-for") || "").slice(0, 60);
+      const rejectWa = async (why) => {
+        try { await logEdit(env, { who: "\u0648\u0627\u062A\u0633\u0627\u0628", what: "\u0631\u0641\u0636 \u0648\u0627\u062A\u0633\u0627\u0628 \u0627\u0644\u0648\u0627\u0631\u062F", target: "wa", field: why.slice(0, 40), note: "\u0627\u0644\u0645\u0635\u062F\u0631: " + (ipSrc || "\u063A\u064A\u0631 \u0645\u0639\u0631\u0648\u0641") + " \u00B7 \u0627\u0644\u0633\u0628\u0628: " + why }); } catch (e) {
+        }
+        return json({ error: "\u0645\u0645\u0646\u0648\u0639" }, 403);
+      };
+      if (!tok) return rejectWa("\u0627\u0644\u062A\u0648\u0643\u0646 \u0645\u0634 \u0645\u0638\u0628\u0648\u0637 \u0641\u064A \u0627\u0644\u0625\u0639\u062F\u0627\u062F\u0627\u062A");
+      if (uq.searchParams.get("token") !== tok) return rejectWa("\u062A\u0648\u0643\u0646 \u063A\u0644\u0637");
+      const rawWa = await req.text().catch(() => "");
+      if (!(await waSigOk(env, rawWa, req.headers.get("x-hub-signature-256")))) return rejectWa("\u062A\u0648\u0642\u064A\u0639 \u063A\u0644\u0637");
+      let bIn = {};
+      try { bIn = rawWa ? JSON.parse(rawWa) : {}; } catch (e) { bIn = {}; }
       const inc = waInbound(bIn);
       if (!inc.code) return json({ ok: true, matched: 0, reason: "\u0645\u0641\u064a\u0634 \u0643\u0648\u062f" });
       const accountsIn = await kvJson(env, "accounts", []);

@@ -61,15 +61,17 @@ for p in ['/api/doc/export', '/api/doc/seed', '/api/migrate21', '/api/setup', '/
     st, j = req('GET', p, tok=ADMIN)
     chk('%s مش متاح في وضع الجداول (٤٠٤)' % p, st == 404, '%s %s' % (st, str(j)[:70]))
 
-# ملاحظة أمنية مسجلة: لو مفيش توكن واتساب مظبوط، الـPOST بيتقبل من غير أي تحقق
-# ويرجّع ok:true مع matched:0 (مفيش تغيير حالة). محتاج قرار: نرفض دايمًا لما التوكن مش مظبوط.
+# D-26: المسار مقفول — من غير توكن مظبوط بيرجع ٤٠٣ دايمًا (التفاصيل في tests/d26_wa.py)
 st, j = req('POST', '/api/wa/inbound', {'entry': []})
-chk('wa/inbound بيرجّع matched صفر من غير كود', st == 200 and (j or {}).get('matched') == 0, '%s %s' % (st, str(j)[:90]))
+chk('wa/inbound مقفول من غير توكن (٤٠٣)', st == 403, '%s %s' % (st, str(j)[:90]))
 st, j = req('POST', '/api/wa/inbound', {'entry': []}, tok=ADMIN)
-chk('wa/inbound نفس السلوك مع جلسة أدمن', st == 200 and (j or {}).get('matched') == 0, '%s %s' % (st, str(j)[:90]))
+chk('wa/inbound مقفول حتى مع جلسة أدمن', st == 403, '%s %s' % (st, str(j)[:90]))
 
 after = (sql('select count(*) from public.members'), sql('select count(*) from public.audit'))
-chk('مفيش تغيير في الأفراد ولا التدقيق', before == after, '%s → %s' % (before, after))
+chk('مفيش تغيير في الأفراد', before[0] == after[0], '%s → %s' % (before[0], after[0]))
+# D-26: محاولات واتساب المرفوضة بتتسجل في التدقيق، فسطور التدقيق ممكن تزيد بسببها بس
+extra_audit = sql("select count(*) from public.audit where id > (select coalesce(max(id),0) from public.audit) - (%d - %d) and what not like 'رفض واتساب%%'" % (int(after[1]), int(before[1]))) if int(after[1]) > int(before[1]) else '0'
+chk('الزيادة في التدقيق كلها سطور رفض واتساب', extra_audit == '0', 'سطور تانية: %s' % extra_audit)
 
 ok = sum(1 for x in R if x[1])
 print('\n== %d/%d ==' % (ok, len(R)))
