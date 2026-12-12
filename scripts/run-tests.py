@@ -19,6 +19,7 @@
 import argparse
 import json
 import os
+import signal
 import re
 import subprocess
 import sys
@@ -122,7 +123,47 @@ class Server:
         self.logfile = None
         self.starts = 0
 
+    def kill_strays(self):
+        """بيقفل أي سيرفر قديم ماسك بورت الاختبار قبل ما نشغّل بتاعنا.
+        من غير ده، health() بيبقى شغّال بفضل السيرفر القديم، والمشغّل يفتكر إن سيرفره قام،
+        والاختبارات تروح لسيرفر تاني — ده اللي عمل فشل وهمي في stage2."""
+        killed = []
+        me = os.getpid()
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit() or int(pid) == me:
+                continue
+            try:
+                with open("/proc/%s/cmdline" % pid, "rb") as f:
+                    cmd = f.read().replace(b"\0", b" ").decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001
+                continue
+            if "server.js" not in cmd:
+                continue
+            try:
+                os.kill(int(pid), signal.SIGTERM)
+                killed.append(int(pid))
+            except Exception:  # noqa: BLE001
+                pass
+        if killed:
+            time.sleep(3)
+            for pid in killed:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except Exception:  # noqa: BLE001
+                    pass
+            time.sleep(1)
+        return killed
+
     def start(self, wait=90):
+        was_up, _ = health(timeout=2)
+        if was_up:
+            killed = self.kill_strays()
+            deadline0 = time.time() + 20
+            while time.time() < deadline0 and health(timeout=2)[0]:
+                time.sleep(1)
+            if health(timeout=2)[0]:
+                return False, ("فيه سيرفر تاني ماسك البورت %d ومش راضي يقفل (%s) — اقفله وشغّل تاني" % (PORT, killed))
+            print("قفلت سيرفر قديم كان ماسك البورت: %s" % killed, flush=True)
         env = dict(os.environ)
         env.update({
             "DATABASE_URL": db_uri(),
@@ -137,6 +178,8 @@ class Server:
         self.starts += 1
         deadline = time.time() + wait
         while time.time() < deadline:
+            if self.proc.poll() is not None:
+                return False, ("السيرفر بتاعنا مات وهو بيقوم (غالبًا البورت %d كان مشغول) — شوف server.log" % PORT)
             ok, body = health()
             if ok:
                 return True, body
@@ -303,6 +346,14 @@ def main():
             pass
         print("[%d/%d] %-28s %-13s pass=%-4d fail=%-3d %5.1fs (عزل %.1fs)" % (
             i, len(tests), name, status, p, fl, dur, restore_s), flush=True)
+
+    # بعد آخر ملف كمان: من غير كده بتبقى فيه بقايا في القاعدة بعد ما التشغيل يخلص
+    if args.isolate:
+        try:
+            db_snapshot.restore(args.isolate)
+            print("القاعدة اترجعت بعد آخر ملف", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("تحذير: إرجاع القاعدة بعد آخر ملف فشل: %s" % e, flush=True)
 
     total_secs = round(time.time() - started, 1)
     summary = {
