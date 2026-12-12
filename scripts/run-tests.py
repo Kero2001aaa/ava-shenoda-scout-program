@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+مشغّل اختبارات موحّد لبرنامج أڤا شنودة.
+
+- يشغّل سيرفر واحد على قاعدة scout_test (مش القاعدة الحقيقية).
+- يشغّل كل ملفات الاختبار واحد ورا التاني.
+- لكل ملف: عدد التأكيدات الناجحة والفاشلة، الزمن، كود الخروج، وأثر البيانات (بصمة).
+- مع --isolate: يرجّع بيانات القاعدة من نسخة محفوظة ويعيد تشغيل السيرفر قبل كل اختبار،
+  عشان كل اختبار يبدأ من نفس الحالة ومن غير أثر اختبار قبله.
+- يكتب النتيجة JSON + جدول Markdown في مجلد التشغيل.
+
+الاستخدام:
+  python3 scripts/run-tests.py                          # كل الملفات على الحالة الحالية
+  python3 scripts/run-tests.py --isolate /tmp/dbsnap/base
+  python3 scripts/run-tests.py --only stage1.py --timeout 200
+  python3 scripts/run-tests.py --list
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import importlib.util
+
+_spec = importlib.util.spec_from_file_location(
+    "db_snapshot", os.path.join(os.path.dirname(os.path.abspath(__file__)), "db-snapshot.py"))
+db_snapshot = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(db_snapshot)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TESTS_DIR = os.path.join(ROOT, "tests")
+PORT = 3999
+BASE = "http://127.0.0.1:%d" % PORT
+DB_URI_FILE = "/tmp/test_uri.txt"
+
+NOT_TESTS = {"_ledger_common.py"}
+
+FINGERPRINT_SQL = (
+    "select count(*) || '|' || coalesce(md5(string_agg("
+    "id::text||'~'||coalesce(name,'')||'~'||coalesce(phone1,'')||'~'||coalesce(phone2,'')||'~'||"
+    "coalesce(phone3,'')||'~'||coalesce(extra_phone,'')||'~'||coalesce(stage,''), ',' order by id)), '-') "
+    "from public.members"
+)
+
+RE_PASSFAIL = re.compile(r"pass\s*=\s*(\d+)\s+fail\s*=\s*(\d+)")
+RE_PASSED_FAILED = re.compile(r"(\d+)\s+passed,\s*(\d+)\s+failed")
+RE_PASS_LINE = re.compile(r"^\s*PASS\b", re.M)
+RE_FAIL_LINE = re.compile(r"^\s*FAIL\b", re.M)
+
+
+def db_uri():
+    with open(DB_URI_FILE, encoding="utf-8") as f:
+        return f.read().strip()
+
+
+def psql(sql):
+    r = subprocess.run(["psql", db_uri(), "-At", "-c", sql], capture_output=True, text=True)
+    return (r.stdout or "").strip(), (r.stderr or "").strip()
+
+
+def fingerprint():
+    out, err = psql(FINGERPRINT_SQL)
+    if err or "|" not in out:
+        return {"members": None, "digest": None, "error": err or "no output"}
+    count, digest = out.split("|", 1)
+    return {"members": int(count), "digest": digest}
+
+
+def parse_counts(text):
+    pairs = RE_PASSFAIL.findall(text)
+    if pairs:
+        return sum(int(a) for a, _ in pairs), sum(int(b) for _, b in pairs), "summary"
+    pairs = RE_PASSED_FAILED.findall(text)
+    if pairs:
+        return sum(int(a) for a, _ in pairs), sum(int(b) for _, b in pairs), "summary"
+    p = len(RE_PASS_LINE.findall(text))
+    f = len(RE_FAIL_LINE.findall(text))
+    if p or f:
+        return p, f, "lines"
+    return 0, 0, "none"
+
+
+def list_tests():
+    return sorted(n for n in os.listdir(TESTS_DIR) if n.endswith(".py") and n not in NOT_TESTS)
+
+
+def health(timeout=3):
+    try:
+        with urllib.request.urlopen(BASE + "/api/health", timeout=timeout) as r:
+            if r.status == 200:
+                return True, r.read().decode()
+    except Exception as e:  # noqa: BLE001
+        return False, str(e)
+    return False, "status != 200"
+
+
+class Server:
+    def __init__(self, outdir):
+        self.outdir = outdir
+        self.proc = None
+        self.logfile = None
+        self.starts = 0
+
+    def start(self, wait=90):
+        env = dict(os.environ)
+        env.update({
+            "DATABASE_URL": db_uri(),
+            "DATA_MODE": "tables",
+            "SCOUT_PASS": "TestMaster123!",
+            "PORT": str(PORT),
+        })
+        self.logfile = open(os.path.join(self.outdir, "server.log"), "a", encoding="utf-8")
+        self.proc = subprocess.Popen(
+            ["node", "server.js"], cwd=ROOT, env=env, stdout=self.logfile,
+            stderr=subprocess.STDOUT, start_new_session=True)
+        self.starts += 1
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            ok, body = health()
+            if ok:
+                return True, body
+            time.sleep(1.5)
+        return False, "السيرفر مقامش"
+
+    def stop(self):
+        if self.proc is not None:
+            try:
+                self.proc.terminate()
+                self.proc.wait(timeout=10)
+            except Exception:  # noqa: BLE001
+                try:
+                    self.proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+            self.proc = None
+        if self.logfile is not None:
+            self.logfile.close()
+            self.logfile = None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", nargs="*", default=None)
+    ap.add_argument("--timeout", type=int, default=240, help="حد زمني لكل ملف بالثواني")
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--isolate", default=None, help="مجلد النسخة المحفوظة للعزل")
+    ap.add_argument("--list", action="store_true")
+    args = ap.parse_args()
+
+    tests = list_tests()
+    if args.list:
+        for t in tests:
+            print(t)
+        print("total: %d" % len(tests))
+        return 0
+    if args.only:
+        tests = [t for t in tests if t in set(args.only)]
+        missing = set(args.only) - set(tests)
+        if missing:
+            print("ملفات مش موجودة: %s" % ", ".join(sorted(missing)))
+            return 2
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    outdir = args.out or os.path.join("/tmp/testruns", stamp)
+    os.makedirs(outdir, exist_ok=True)
+
+    started = time.time()
+    server = Server(outdir)
+    ok, body = server.start()
+    if not ok:
+        print("السيرفر مقامش: %s" % body)
+        return 3
+    print("السيرفر شغّال: %s" % body.strip()[:150], flush=True)
+
+    before = fingerprint()
+    results = []
+    for i, name in enumerate(tests, 1):
+        restore_s = 0.0
+        if args.isolate:
+            server.stop()
+            restore_s = db_snapshot.restore(args.isolate)
+            ok, body = server.start()
+            if not ok:
+                print("السيرفر مقامش بعد الإرجاع: %s" % body, flush=True)
+                return 3
+        path = os.path.join(TESTS_DIR, name)
+        t0 = time.time()
+        timed_out = False
+        try:
+            r = subprocess.run([sys.executable, path], cwd=ROOT, capture_output=True,
+                               text=True, timeout=args.timeout)
+            out, err, rc = r.stdout or "", r.stderr or "", r.returncode
+        except subprocess.TimeoutExpired as e:
+            timed_out = True
+            out = (e.stdout or "").decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            err = (e.stderr or "").decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+            rc = -1
+        dur = round(time.time() - t0, 1)
+        with open(os.path.join(outdir, name.replace(".py", ".log")), "w", encoding="utf-8") as f:
+            f.write("=== %s  rc=%s  %ss ===\n" % (name, rc, dur))
+            f.write(out)
+            if err:
+                f.write("\n--- stderr ---\n" + err)
+        p, fl, how = parse_counts(out + "\n" + err)
+        after = fingerprint()
+        status = "FAIL" if (timed_out or rc != 0 or fl > 0) else ("PASS" if (p + fl) > 0 else "NO-ASSERTIONS")
+        row = {
+            "file": name, "pass": p, "fail": fl, "assertions": p + fl, "count_method": how,
+            "seconds": dur, "restore_seconds": restore_s, "rc": rc, "timed_out": timed_out,
+            "status": status, "members_after": after.get("members"),
+            "digest_changed": before.get("digest") != after.get("digest"),
+            "log": os.path.join(outdir, name.replace(".py", ".log")),
+        }
+        before = after
+        results.append(row)
+        print("[%d/%d] %-28s %-13s pass=%-4d fail=%-3d %5.1fs (عزل %.1fs)" % (
+            i, len(tests), name, status, p, fl, dur, restore_s), flush=True)
+
+    total_secs = round(time.time() - started, 1)
+    summary = {
+        "started_at": stamp,
+        "finished_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "total_seconds": total_secs,
+        "isolate": args.isolate,
+        "server_starts": server.starts,
+        "files": len(results),
+        "passed": sum(1 for r in results if r["status"] == "PASS"),
+        "failed": sum(1 for r in results if r["status"] == "FAIL"),
+        "no_assertions": sum(1 for r in results if r["status"] == "NO-ASSERTIONS"),
+        "assertions_pass": sum(r["pass"] for r in results),
+        "assertions_fail": sum(r["fail"] for r in results),
+        "results": results,
+    }
+    server.stop()
+    with open(os.path.join(outdir, "results.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, ensure_ascii=False, indent=1)
+
+    lines = ["# نتيجة تشغيل الاختبارات — %s" % stamp, "",
+             "ملفات: %d · ناجح: %d · فاشل: %d · بدون تأكيدات: %d · تأكيدات: %d ناجح / %d فاشل · الزمن: %.1f دقيقة" % (
+                 summary["files"], summary["passed"], summary["failed"], summary["no_assertions"],
+                 summary["assertions_pass"], summary["assertions_fail"], total_secs / 60.0),
+             "", "| # | الملف | الحالة | ناجح | فاشل | الزمن (ث) | ملاحظة |", "|---|---|---|---|---|---|---|"]
+    for i, r in enumerate(results, 1):
+        note = "انتهى الوقت" if r["timed_out"] else ("rc=%s" % r["rc"] if r["rc"] else "")
+        if r["count_method"] == "none" and not note:
+            note = "مفيش سطر نتيجة"
+        if r["digest_changed"]:
+            note = (note + " · بصمة البيانات اتغيرت").strip()
+        lines.append("| %d | %s | %s | %d | %d | %.1f | %s |" % (
+            i, r["file"], r["status"], r["pass"], r["fail"], r["seconds"], note))
+    md = "\n".join(lines) + "\n"
+    with open(os.path.join(outdir, "summary.md"), "w", encoding="utf-8") as f:
+        f.write(md)
+    print("\n" + md)
+    print("النتائج الكاملة: %s" % outdir)
+    return 0 if summary["failed"] == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
