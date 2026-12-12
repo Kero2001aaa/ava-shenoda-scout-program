@@ -4091,7 +4091,17 @@ async function docRoute(p, req, env, sess, u) {
       if (q > Math.max(0, it.qty - openOutOf(it.id))) return bad("الكمية أكبر من المتاح", 409);
       let mM = null;
       if (bS.member_id) mM = await env.DB.prepare("SELECT id, name, sector FROM members WHERE id = ?").bind(Number(bS.member_id)).first();
-      else if (bS.key) mM = await env.DB.prepare("SELECT id, name, sector FROM members WHERE k = ?").bind(String(bS.key)).first();
+      else if (bS.key) {
+        mM = await env.DB.prepare("SELECT id, name, sector FROM members WHERE k = ?").bind(String(bS.key)).first();
+        /* مفتاح الفرد ممكن ييجي «قطاع|قيد» لو الفرد مالوش k — بنحلّه من الجدول بدل ما التسليم يضيع بلا اسم */
+        if (!mM) {
+          const secK2 = String(bS.key).split("|")[0];
+          const noK2 = Number(String(bS.key).split("|")[1] || 0);
+          if (secK2 && noK2) mM = await env.DB.prepare("SELECT id, name, sector FROM members WHERE sector = ? AND roster_no = ?").bind(secK2, noK2).first();
+        }
+      }
+      /* تسليم بمفتاح مش موجود = عهدة بلا صاحب، فبنرفضه بدل ما نسجله بلا اسم */
+      if (bS.key && !mM) return bad("الفرد مش موجود", 404);
       if (mM && scS && String(mM.sector || "") !== String(scS)) return bad("ممنوع — الفرد ده بره قطاعك", 403);
       const nmM = mM ? String(mM.name || "") : String(bS.who || "").slice(0, 60);
       const scM = mM ? String(mM.sector || "") : String(bS.sector || "").slice(0, 40);
@@ -7550,7 +7560,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
             const sec = String(b.key).split("|")[0];
             const no = Number(String(b.key).split("|")[1] || 0);
             const mm = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND roster_no = ?").bind(sec, no).first();
-            mid = mm ? mm.id : null;
+            /* عهدة من غير فرد مش عهدة: لو المفتاح مش موجود بنرفض بدل ما نسجلها بلا اسم */
+            if (!mm) return bad("الفرد مش موجود", 404);
+            mid = mm.id;
           } else if (b.who) {
             const mm = await env.DB.prepare("SELECT id FROM members WHERE name = ? LIMIT 1").bind(String(b.who)).first();
             mid = mm ? mm.id : null;
@@ -8684,8 +8696,15 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const kk = String(b.key || "").slice(0, 120);
           if (!kk) return bad("\u0646\u0627\u0642\u0635 \u0628\u064a\u0627\u0646\u0627\u062a");
           if (scB && String(kk).split("|")[0] !== scB) return bad("\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0641\u0631\u062f \u062f\u0647 \u0628\u0631\u0647 \u0642\u0637\u0627\u0639\u0643", 403);
-          const docB = await docLoad(env);
-          const mB = (docB.members || []).find((x) => String(x.k) === kk);
+          /* التحقق من جدول الأفراد في التطبيق (مش من نسخة الشيت): أي فرد موجود في التطبيق يقدر ياخد شارة،
+             حتى اللي اتضاف بعد رفع الشيت. */
+          let mB = null;
+          try { mB = await env.DB.prepare("SELECT id, name, sector, roster_no FROM members WHERE k = ?").bind(kk).first(); } catch (e) { mB = null; }
+          if (!mB) {
+            const secB = String(kk).split("|")[0];
+            const noB = Number(String(kk).split("|")[1] || 0);
+            if (secB && noB) { try { mB = await env.DB.prepare("SELECT id, name, sector, roster_no FROM members WHERE sector = ? AND roster_no = ?").bind(secB, noB).first(); } catch (e) { mB = null; } }
+          }
           if (!mB) return bad("\u0627\u0644\u0641\u0631\u062f \u0645\u0634 \u0645\u0648\u062c\u0648\u062f", 404);
           const catId = Number(b.cat || 0);
           const cB = catId ? cat.find((c) => Number(c.id) === catId) : null;

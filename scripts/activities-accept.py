@@ -80,7 +80,23 @@ def cleanup():
             req("/api/badges", {"op": "cat_del", "id": c.get("id")})
 
 
+APP_ONLY = "قطاع اختبار الأنشطة"
+APP_KEY = APP_ONLY + "|9921"
+APP_MID = 99201
+
+
+def cleanup_app_member():
+    bl, cat = badges()
+    for b in bl:
+        if str(b.get("key") or "") == APP_KEY:
+            req("/api/badges", {"op": "del", "id": b.get("id")})
+    psql("DELETE FROM members WHERE id = %d" % APP_MID)
+
+
 cleanup()
+cleanup_app_member()
+# فرد موجود في التطبيق ولسه مش في نسخة الشيت (مفيش k) — الشارة لازم تتحقق من جدول الأفراد
+psql("INSERT INTO members(id,name,sector,roster_no) VALUES(%d,'فرد تجريبي تطبيق','%s',9921)" % (APP_MID, APP_ONLY))
 try:
     # ---------- الأنشطة ----------
     st, j = req("/api/act")
@@ -147,6 +163,14 @@ try:
     chk("المنح متسجل بتاريخ", granted and bool(granted[0].get("ts")), granted and granted[0].get("ts"))
     st, j = req("/api/badges", {"op": "add", "key": KEY, "cat": CID})
     chk("نفس الشارة لنفس الفرد: مرفوضة", st == 400, (st, j.get("error")))
+    st, j = req("/api/badges", {"op": "add", "key": APP_KEY, "cat": CID})
+    app_granted = [b for b in (j.get("badges") or []) if str(b.get("key") or "") == APP_KEY]
+    chk("منح شارة لفرد موجود في التطبيق ومش في الشيت: مسموح", st == 200 and len(app_granted) == 1, (st, j.get("error")))
+    chk("المنح اتسجل باسم الفرد من جدول الأفراد",
+        app_granted and (app_granted[0].get("member") or "").strip() == "فرد تجريبي تطبيق", app_granted and app_granted[0].get("member"))
+    if app_granted:
+        req("/api/badges", {"op": "del", "id": app_granted[0].get("id")})
+
     st, j = req("/api/badges", {"op": "cat_del", "id": CID})
     chk("حذف شارة ممنوحة من الكتالوج: ممنوع", st == 400 and "ممنوع" in str(j.get("error") or ""), (st, j.get("error")))
 
@@ -183,11 +207,14 @@ try:
     chk("فيها تاب الأنشطة", 'href="activities.html"' in html, True)
 finally:
     cleanup()
+    cleanup_app_member()
 
 chk("التنضيف: مفيش نشاط اختبار فاضل", find_act() is None, find_act())
 bl, cat = badges()
 chk("التنضيف: مفيش شارة اختبار فاضلة",
     not any(c.get("name", "").startswith(BADGE) for c in cat) and not any(b.get("name", "").startswith(BADGE) for b in bl), len(cat))
+
+chk("التنضيف: فرد التطبيق التجريبي اتشال", psql("SELECT count(*) FROM members WHERE id = %d" % APP_MID) == "0", APP_MID)
 
 ok = sum(1 for _, c, _ in R if c)
 print("\n== %d/%d passed ==" % (ok, len(R)))
