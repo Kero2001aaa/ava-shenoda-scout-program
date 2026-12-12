@@ -4261,6 +4261,28 @@ async function docRoute(p, req, env, sess, u) {
     if (String(bSt.op || "") !== "apply") return bad("عملية غير معروفة", 400);
     const positions = Array.isArray(bSt.positions) ? bSt.positions.slice(0, 400) : [];
     const titles = Array.isArray(bSt.titles) ? bSt.titles.slice(0, 200) : [];
+      // تحقق هيكلي على السيرفر: ممنوع دورة، وممنوع عقدة تابع لنفسها، وممنوع أب مش موجود.
+      // الشاشة بتمنع الدورة من القايمة، لكن السيرفر مش بيعتمد على الشاشة.
+      const _sErr = (() => {
+        const ids = new Set(positions.map((x) => String(x && x.id)));
+        const par = {};
+        for (const x of positions) par[String(x && x.id)] = (x && x.parent_id !== null && x.parent_id !== undefined && x.parent_id !== "") ? String(x.parent_id) : null;
+        for (const id of ids) {
+          const p0 = par[id];
+          if (p0 === null) continue;
+          if (p0 === id) return "الهيكل مرفوض: منصب " + id + " تابع لنفسه";
+          if (!ids.has(p0)) return "الهيكل مرفوض: منصب " + id + " تابع لمنصب مش موجود (" + p0 + ")";
+          const seen = new Set([id]);
+          let cur = p0, hops = 0;
+          while (cur !== null && hops++ < 1000) {
+            if (seen.has(cur)) return "الهيكل مرفوض: فيه دورة بين المناصب (" + id + ")";
+            seen.add(cur);
+            cur = par[cur] === undefined ? null : par[cur];
+          }
+        }
+        return "";
+      })();
+      if (_sErr) return bad(_sErr, 400);
     const payload = { positions, titles, source: String(bSt.source || "").slice(0, 80), updated: (new Date()).toISOString(), by: String(sess.name || "") };
     await kvPut(env, "structure", payload);
     let rolesN = 0, rolesNew = 0;
@@ -8129,6 +8151,28 @@ if (p === "/api/master-pass" && req.method === "POST") {
         if (b.op === "apply") {
           const positions = Array.isArray(b.positions) ? b.positions.slice(0, 400) : [];
           const titles = Array.isArray(b.titles) ? b.titles.slice(0, 200) : [];
+      // تحقق هيكلي على السيرفر: ممنوع دورة، وممنوع عقدة تابع لنفسها، وممنوع أب مش موجود.
+      // الشاشة بتمنع الدورة من القايمة، لكن السيرفر مش بيعتمد على الشاشة.
+      const _sErr = (() => {
+        const ids = new Set(positions.map((x) => String(x && x.id)));
+        const par = {};
+        for (const x of positions) par[String(x && x.id)] = (x && x.parent_id !== null && x.parent_id !== undefined && x.parent_id !== "") ? String(x.parent_id) : null;
+        for (const id of ids) {
+          const p0 = par[id];
+          if (p0 === null) continue;
+          if (p0 === id) return "الهيكل مرفوض: منصب " + id + " تابع لنفسه";
+          if (!ids.has(p0)) return "الهيكل مرفوض: منصب " + id + " تابع لمنصب مش موجود (" + p0 + ")";
+          const seen = new Set([id]);
+          let cur = p0, hops = 0;
+          while (cur !== null && hops++ < 1000) {
+            if (seen.has(cur)) return "الهيكل مرفوض: فيه دورة بين المناصب (" + id + ")";
+            seen.add(cur);
+            cur = par[cur] === undefined ? null : par[cur];
+          }
+        }
+        return "";
+      })();
+          if (_sErr) return json({ error: _sErr }, 400);
           const st = { positions, titles, source: String(b.source || "").slice(0, 80), updated: (/* @__PURE__ */ new Date()).toISOString(), by: sess.name };
           await kvRawPut(env, "structure", JSON.stringify(st));
           let rolesN = 0;

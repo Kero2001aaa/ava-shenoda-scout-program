@@ -89,6 +89,33 @@ try:
     st, j = req("/api/structure", {"op": "bogus"})
     chk("عملية مجهولة -> 400", st == 400, st)
 
+
+    # ٣ب) تحقق السيرفر: دورة · تابع لنفسه · أب مش موجود — كلهم لازم يترفضوا ٤٠٠
+    def mk(parents):
+        return [{"id": n["id"], "label": n["label"], "title": n.get("title", ""), "dept": n.get("dept", ""),
+                 "parent_id": parents.get(n["id"], n.get("parent_id"))} for n in ORIG_NODES]
+    if len(ORIG_NODES) >= 3:
+        i1, i2, i3 = ORIG_NODES[0]["id"], ORIG_NODES[1]["id"], ORIG_NODES[2]["id"]
+        st, j = apply(mk({i2: i3, i3: i2}), ORIG_TITLES)
+        chk("السيرفر يرفض دورة بين منصبين -> 400", st == 400, "%s %s" % (st, str(j)[:80]))
+        st, after_cycle, _ = get_struct()
+        chk("الدورة ما اتحفظتش", not [n for n in after_cycle if n.get("parent_id") in (i2, i3) and n.get("id") in (i2, i3)] or
+            json.dumps([n.get("parent_id") for n in after_cycle]) == json.dumps([n.get("parent_id") for n in ORIG_NODES]),
+            [n.get("parent_id") for n in after_cycle])
+        st, j = apply(mk({i2: i2}), ORIG_TITLES)
+        chk("السيرفر يرفض منصب تابع لنفسه -> 400", st == 400, "%s %s" % (st, str(j)[:80]))
+        st, j = apply(mk({i2: 999999}), ORIG_TITLES)
+        chk("السيرفر يرفض أب مش موجود -> 400", st == 400, "%s %s" % (st, str(j)[:80]))
+        st, ok_nodes, _ = get_struct()
+        chk("الهيكل ما اتغيرش بعد المحاولات المرفوضة",
+            json.dumps([{k: n.get(k) for k in ("id", "parent_id")} for n in ok_nodes], sort_keys=True) ==
+            json.dumps([{k: n.get(k) for k in ("id", "parent_id")} for n in ORIG_NODES], sort_keys=True),
+            [n.get("parent_id") for n in ok_nodes])
+
+    # ٣ج) الشجرة السليمة لسه بتتحفظ
+    st, j = apply(mk({ORIG_NODES[1]["id"]: ORIG_NODES[0]["id"]}), ORIG_TITLES)
+    chk("الشجرة السليمة لسه بتتحفظ -> 200", st == 200 and (j or {}).get("saved"), st)
+    apply(ORIG_NODES, ORIG_TITLES)
     # ٤) دور عرض فقط: قراءة مسموحة · حفظ ممنوع
     st, j = req("/api/structure", None, "view")
     chk("دور عرض فقط: قراءة -> 200", st == 200 and isinstance((j or {}).get("structure"), dict), st)
