@@ -40,7 +40,7 @@ select c.relname, k.contype, pg_get_constraintdef(k.oid)
 from pg_constraint k
 join pg_class c on c.oid = k.conrelid
 join pg_namespace n on n.oid = c.relnamespace
-where n.nspname = 'public' and k.contype in ('p', 'u')
+where n.nspname = 'public' and k.contype in ('p', 'u', 'f')
 order by c.relname, k.contype
 """
 
