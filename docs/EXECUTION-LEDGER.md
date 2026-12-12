@@ -142,3 +142,10 @@
 | stage6.py | 22/4 | اختبار قديم — بيرفض بكود 409 بدل 400 |
 
 ملاحظة أمانة: في التشغيل الأول ظهرت ٥ حالات فشل زيادة كانت بسبب إني شغّلت مشغّلين في نفس الوقت (EADDRINUSE) — أعدت تشغيل الـ١٨ ملف الفاشل كله في تمريرة نضيفة بسيرفر واحد، والنتيجة فوق هي الأحدث لكل ملف.
+
+### الخطوة ١.١.٢ — خريطة التغطية
+
+- المصدر: ٧٨ مسار في `src/index.js` مقابل ٤٧ ملف اختبار.
+- مسارات ليها اختبار: **٥٦ من ٧٨**.
+- مسارات من غير أي اختبار: **٢٢** — منها إداري/تشغيلي (health · backup · import · setup · build · selftest · migrate21) ومنها وظيفي مستحق (family · subs · year · visit · alarms · approvers · graph · verify/status · pass · master-pass · reset/cancel · sectors-public · doc/seed · first-run · wa/inbound).
+- التفاصيل الكاملة مسار بمسار في `docs/COVERAGE.md`.
