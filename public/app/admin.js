@@ -95,12 +95,20 @@
     var jobs = [];
     if (state.canSee.money) {
       jobs.push(api('/api/summary').then(function (j) { state.summary = j; renderSummary(); }).catch(function (e) {
-        if (e.status === 403) { el('summsg').hidden = false; el('summsg').className = 'formmsg bad'; el('summsg').textContent = 'الأرقام المالية محتاجة صلاحية فلوس'; el('sumcard').querySelectorAll('.prow').forEach(function (r) { r.style.display = 'none'; }); }
+        if (e.status === 403) {
+          el('summsg').hidden = false; el('summsg').className = 'formmsg bad';
+          el('summsg').textContent = 'الأرقام المالية محتاجة صلاحية فلوس';
+          el('sumcard').querySelectorAll('.prow').forEach(function (r) { r.style.display = 'none'; });
+          el('secsech').style.display = 'none'; el('sectors').innerHTML = '';
+        }
       }));
     } else {
       el('summsg').hidden = false; el('summsg').className = 'formmsg bad';
       el('summsg').textContent = 'الأرقام المالية محتاجة صلاحية فلوس';
       el('sumcard').querySelectorAll('.prow').forEach(function (r) { r.style.display = 'none'; });
+      /* من غير صلاحية فلوس مفيش أرقام قطاعات، فالقسم كله بيتشال بدل ما يفضل فاضي */
+      el('secsech').style.display = 'none';
+      el('sectors').innerHTML = '';
     }
     if (state.canSee.money) {
       jobs.push(api('/api/alarms').then(function (j) { state.alarms = j.alarms || []; renderAlarms(); }).catch(function () {
