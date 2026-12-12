@@ -8891,6 +8891,37 @@ if (p === "/api/master-pass" && req.method === "POST") {
         await kvPut(env, "settings", st);
         return json({ ok: true, settings: st });
       }
+      /* ٤.٥.٢: لوحة الأنشطة — أرقام من جداول الأنشطة نفسها */
+      if (p === "/api/act/dashboard" && req.method === "GET") {
+        const q1 = async (sql) => {
+          try { return ((await env.DB.prepare(sql).all()).results) || []; } catch (e) { return []; }
+        };
+        const rowsA = await q1("SELECT a.id, a.name, a.closed_at, a.capacity, (SELECT COUNT(*) FROM act_reg r WHERE r.activity_id = a.id AND COALESCE(r.status, 'registered') NOT IN ('waitlist', 'cancelled')) AS registered, (SELECT COUNT(*) FROM act_reg r WHERE r.activity_id = a.id AND r.status = 'waitlist') AS waitlist, (SELECT COALESCE(SUM(r.amount_due), 0) FROM act_reg r WHERE r.activity_id = a.id AND COALESCE(r.status, 'registered') NOT IN ('waitlist', 'cancelled')) AS due_total, (SELECT COALESCE(SUM(p.amount), 0) FROM act_pay p JOIN act_reg r ON r.id = p.reg_id WHERE r.activity_id = a.id AND COALESCE(p.voided::text, '0') IN ('0', 'false')) AS paid FROM act_activity a ORDER BY a.id DESC");
+        const acts = rowsA.map((x) => {
+          const registered = Number(x.registered || 0);
+          const paid = Number(x.paid || 0);
+          const dueTotal = Number(x.due_total || 0);
+          return {
+            id: Number(x.id),
+            name: x.name || "",
+            closed: !!x.closed_at,
+            capacity: x.capacity == null ? null : Number(x.capacity),
+            registered,
+            waitlist: Number(x.waitlist || 0),
+            paid,
+            due: Math.max(0, dueTotal - paid),
+            fill: x.capacity ? Math.round((registered * 100) / Number(x.capacity)) : null
+          };
+        });
+        const tot = acts.reduce((a2, x) => {
+          a2.registered += x.registered;
+          a2.paid += x.paid;
+          a2.due += x.due;
+          a2.waitlist += x.waitlist;
+          return a2;
+        }, { registered: 0, paid: 0, due: 0, waitlist: 0 });
+        return json({ activities: acts, totals: Object.assign({ count: acts.length, open: acts.filter((x) => !x.closed).length }, tot) });
+      }
       /* ٤.٢.٢: تقرير الحضور — أرقام من نفس جدول الحضور، بنفس تعريف «حاضر» اللي الشاشة بتستخدمه */
       if (p === "/api/att/report" && req.method === "GET") {
         const fromR = String(u.searchParams.get("from") || "").slice(0, 10);

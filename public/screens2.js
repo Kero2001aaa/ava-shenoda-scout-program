@@ -86,6 +86,25 @@
 
   // ---------- استيراد وتصدير ----------
 
+  // ---------- لوحة الأنشطة (٤.٥.٢) ----------
+  S.actdash = function (root) {
+    root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>';
+    fetch('/api/act/dashboard').then((r) => r.json()).then(function (d) {
+      if (!d || d.error) { root.innerHTML = '<div class="card"><div class="empty">' + esc((d && d.error) || 'مش قادر أجيب الأرقام') + '</div></div>'; return; }
+      const t = d.totals || {};
+      const rows = d.activities || [];
+      root.innerHTML = `
+        <div class="stats">
+          <div class="stat brand"><div class="v">${ar(t.count || 0)}</div><div class="l">نشاط</div></div>
+          <div class="stat"><div class="v">${ar(t.registered || 0)}</div><div class="l">مسجل</div></div>
+          <div class="stat ok"><div class="v">${ar(t.paid || 0)}</div><div class="l">محصّل (ج)</div></div>
+          <div class="stat bad"><div class="v">${ar(t.due || 0)}</div><div class="l">متأخر (ج)</div></div>
+        </div>
+        ${C('الأنشطة', rows.length ? rows.map((a) => `<div class="v3"><div class="mhead"><b>${esc(a.name)}</b><span class="chip ${a.closed ? 'none' : 'paid'}">${a.closed ? 'مقفول' : 'مفتوح'}</span></div><div class="mrow-s">مسجل ${ar(a.registered)}${a.waitlist ? ' · انتظار ' + ar(a.waitlist) : ''} · محصّل ${ar(a.paid)} · متأخر ${ar(a.due)}${a.fill != null ? ' · امتلاء ' + ar(a.fill) + '٪' : ''}</div></div>`).join('') : '<div class="empty">مفيش أنشطة لسه</div>', ar(rows.length) + ' نشاط')}
+        <div class="card"><div class="hint">الأرقام من جداول الأنشطة نفسها: المسجل = كل التسجيلات الفعّالة، والمحصّل = الدفعات غير الملغاة، والمتأخر = المطلوب ناقص المحصّل.</div></div>`;
+    }).catch(function () { root.innerHTML = '<div class="card"><div class="empty">مش قادر أجيب الأرقام</div></div>'; });
+  };
+
   // ---------- النسخ الاحتياطي ----------
   S.backup = function (root) {
     const api = (p, o) => fetch(p, o).then((r) => r.json());
