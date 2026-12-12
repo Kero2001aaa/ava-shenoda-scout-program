@@ -1,4 +1,4 @@
-import json, subprocess, urllib.request, urllib.error, time, sys
+import json, subprocess, urllib.request, urllib.error, urllib.parse, time, sys
 TEST = open('/tmp/test_uri.txt').read().strip()
 BASE = 'http://127.0.0.1:3999'
 ADMIN = open('/tmp/tok_test.txt').read().strip()
@@ -37,10 +37,10 @@ chk('a synthetic member is created', bool(MK) and bool(MID), '%s %s %s' % (st, M
 psql("update members set req=1000, sheet_row=roster_no where id=%d" % MID)
 
 # member -> members list (by id, the way the screen links) -> card screen the link opens
-st, j = req('GET', '/api/members?all=1&limit=300', tok=ADMIN)
+st, j = req('GET', '/api/members?all=1&limit=300&q=' + urllib.parse.quote(NAME), tok=ADMIN)
 rows = (j or {}).get('rows') or []
 row = next((x for x in rows if str(x.get('id')) == str(MID)), None)
-chk('the new member appears in the members list by id and name', st == 200 and bool(row) and row.get('name') == NAME, '%s %s' % (st, (row or {}).get('name', 'missing')))
+chk('the new member appears in the members list by id and name', st == 200 and bool(row) and row.get('name') == NAME and int((j or {}).get('total') or 0) >= 1, '%s total=%s %s' % (st, (j or {}).get('total'), (row or {}).get('name', 'missing')))
 st, j = req('GET', '/api/card?id=%d' % MID, tok=ADMIN)
 chk('the card screen the list links to opens the same member', st == 200 and NAME in json.dumps(j, ensure_ascii=False), '%s %s' % (st, str(j)[:70]))
 st, j = req('GET', '/api/summary', tok=ADMIN)
@@ -66,7 +66,7 @@ st, j = req('GET', '/api/member?id=%d' % MID, tok=ADMIN)
 chk('the member card shows the payment', '400' in json.dumps(j, ensure_ascii=False), '')
 st, j = req('GET', '/api/card?id=%d' % MID, tok=ADMIN)
 chk('the card screen shows the payment too', '400' in json.dumps(j, ensure_ascii=False), '')
-st, j = req('GET', '/api/members?all=1&limit=300', tok=ADMIN)
+st, j = req('GET', '/api/members?all=1&limit=300&q=' + urllib.parse.quote(NAME), tok=ADMIN)
 row = next((x for x in ((j or {}).get('rows') or []) if str(x.get('id')) == str(MID)), None)
 chk('the members list shows the paid amount', bool(row) and float(row.get('paid') or 0) >= 400, (row or {}).get('paid', 'missing'))
 st, j = req('GET', '/api/report', tok=ADMIN)
