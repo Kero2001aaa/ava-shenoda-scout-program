@@ -151,6 +151,8 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--isolate", default=None, help="مجلد النسخة المحفوظة للعزل")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--resume", action="store_true",
+                    help="يكمّل من results.partial.json: يتخطى الملفات اللي عدّت قبل كده")
     args = ap.parse_args()
 
     tests = list_tests()
@@ -170,6 +172,16 @@ def main():
     outdir = args.out or os.path.join("/tmp/testruns", stamp)
     os.makedirs(outdir, exist_ok=True)
 
+    done_rows = []
+    if args.resume:
+        prev = os.path.join(outdir, "results.partial.json")
+        if os.path.exists(prev):
+            with open(prev, encoding="utf-8") as f:
+                done_rows = json.load(f).get("results", [])
+            passed = {r["file"] for r in done_rows if r.get("status") == "PASS"}
+            tests = [t for t in tests if t not in passed]
+            print("استكمال: %d ملف خلصوا قبل كده، فاضل %d" % (len(passed), len(tests)), flush=True)
+
     started = time.time()
     server = Server(outdir)
     ok, body = server.start()
@@ -179,7 +191,7 @@ def main():
     print("السيرفر شغّال: %s" % body.strip()[:150], flush=True)
 
     before = fingerprint()
-    results = []
+    results = list(done_rows)
     for i, name in enumerate(tests, 1):
         restore_s = 0.0
         if args.isolate:
