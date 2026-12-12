@@ -15,7 +15,7 @@ BASE = os.environ.get("ACC_BASE", "http://127.0.0.1:3999")
 PUBLIC = {
     "/api/login", "/api/logout", "/api/me", "/api/health", "/api/forgot",
     "/api/reset/code", "/api/reset/use", "/api/reset/cancel", "/api/sectors-public",
-    "/api/verify/status", "/api/visit", "/api/wa/inbound", "/api/export/reference",
+    "/api/verify/status", "/api/visit", "/api/wa/inbound",
     # بوابات التأسيس: بتقفل نفسها أول ما يبقى فيه حساب/بيانات (بترجع ٤٠٩/٤٠٠ بعدها)
     "/api/first-run", "/api/setup",
     # التسجيل العام: بيعمل حساب «مستني موافقة» ومش بيدخل البرنامج
@@ -80,16 +80,17 @@ def main():
     chk("بوابة أول مرة مقفولة بعد التأسيس", a1 in (409, 400, 403), a1)
     chk("بوابة الإعداد مقفولة بعد التأسيس", a2 in (409, 400, 403), a2)
 
-    # المسار العام الوحيد اللي بيرجع بيانات: لازم يبقى مستند ثابت من غير أي بيانات أفراد
+    # مستند المرجع: مقفول بصلاحية التصدير، والأدمن بيوصله
     import re as _re
     rq = urllib.request.Request(BASE + "/api/export/reference")
+    rq.add_header("cookie", "scout_sid=" + open("/tmp/tok_master_fx.txt").read().strip())
     try:
         with urllib.request.urlopen(rq, timeout=20) as r:
             html = r.read().decode("utf-8", "replace")
-        chk("مستند المرجع العام مفيهوش أرقام تليفونات", not _re.search(r"01[0-9]{9}", html), "")
-        chk("مستند المرجع العام مفيهوش أرقام قومية", not _re.search(r"[0-9]{14}", html), "")
+        chk("مستند المرجع مفيهوش أرقام تليفونات", not _re.search(r"01[0-9]{9}", html), "")
+        chk("مستند المرجع مفيهوش أرقام قومية", not _re.search(r"[0-9]{14}", html), "")
     except Exception as e:
-        chk("مستند المرجع العام بيرد", False, type(e).__name__)
+        chk("مستند المرجع بيرد للأدمن", False, type(e).__name__)
     ok = sum(1 for _, c, _ in R if c)
     print("\n%d/%d نجح · %d فشل" % (ok, len(R), len(R) - ok))
     return 0 if ok == len(R) else 1
