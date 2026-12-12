@@ -101,16 +101,23 @@
     }
     var out = [];
     var guard = 0;
+    var rendered = {};
     (function walk(list, depth) {
       list.forEach(function (n) {
         if (guard++ > 500) return;
+        if (rendered[String(n.id)]) return;   // حماية من الدورة: العقدة تتعرض مرة واحدة
+        rendered[String(n.id)] = 1;
         out.push(nodeRow(n, depth));
         walk(kidsOf(n.id), depth + 1);
       });
     })(roots, 0);
-    // أي عقدة معلّقة على أب مش موجود تتعرض في الآخر بدل ما تختفي
-    var shown = {};
-    state.nodes.forEach(function (n) { shown[String(n.id)] = 1; });
+    // أي عقدة مش واصلة من الجذر (أبوها مش موجود أو فيها دورة) تتعرض في الآخر — ممنوع تختفي
+    var left = state.nodes.filter(function (n) { return !rendered[String(n.id)]; });
+    if (left.length) {
+      out.push('<div class="empty"><div class="ic lock">⚠️</div><b>' + num(left.length) + ' عقدة معلّقة</b>' +
+        '<span>أبوها مش موجود أو فيها دورة — ظاهرة هنا بدل ما تختفي من الشجرة</span></div>');
+      left.forEach(function (n) { out.push(nodeRow(n, 0)); });
+    }
     el('tree').innerHTML = out.join('');
   }
 
@@ -236,6 +243,14 @@
       Array.prototype.forEach.call(tree.querySelectorAll('.srow'), function (r) {
         r.className = 'srow' + (r.getAttribute('data-node') === String(id) ? ' on' : '');
       });
+    });
+    // الشريط الثابت تحت ممكن يغطي الحقل وقت الكتابة — بنطلّع الحقل في النص
+    tree.addEventListener('focusin', function (e) {
+      var t = e.target;
+      if (!t || !t.getBoundingClientRect) return;
+      setTimeout(function () {
+        try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (err) { t.scrollIntoView(); }
+      }, 120);
     });
     var saveBtn = el('savebtn');
     if (saveBtn) saveBtn.addEventListener('click', save);

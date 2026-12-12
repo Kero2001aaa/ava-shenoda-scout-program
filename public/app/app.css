@@ -129,3 +129,5 @@ a[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .sform{margin-top:10px;border-top:1px dashed var(--line);padding-top:10px}
 .sform .field{margin-bottom:8px}
 .sform .field input,.sform .field select{min-height:44px}
+.sform .field input,.sform .field select{scroll-margin-bottom:130px}
+#savewrap{padding-bottom:8px}
