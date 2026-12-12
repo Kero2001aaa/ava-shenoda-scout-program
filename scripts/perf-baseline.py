@@ -10,7 +10,8 @@ import json, os, statistics, subprocess, sys, time, urllib.request, urllib.error
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.environ.get("PERF_BASE", "http://127.0.0.1:3998")
 URI = open(os.environ.get("PERF_URI_FILE", "/tmp/test_uri_drill.txt")).read().strip()
-RECORD = os.path.join(ROOT, "docs", "PERF-BASELINE.md")
+RECORD = os.environ.get("PERF_OUT") or os.path.join(ROOT, "docs", "PERF-BASELINE.md")
+LABEL = os.environ.get("PERF_LABEL", "")
 RUNS = int(os.environ.get("PERF_RUNS", "10"))
 
 PATHS = [
@@ -77,7 +78,7 @@ for path, label in PATHS:
 
 stamp = time.strftime("%Y-%m-%d %H:%M")
 lines = [
-    "# بيسلاين الأداء — ٨.١.١",
+    "# بيسلاين الأداء — ٨.١.١" + (" — " + LABEL if LABEL else ""),
     "",
     "**اتقاس:** %s · **القاعدة:** نسخة معزولة من بيانات حقيقية الشكل (%s فرد · %s دفعة · حجم %s)" % (stamp, members, pays, dbsize),
     "**الطريقة:** كل مسار اتطلب %d مرات متتالية، والزمن بالملّي ثانية من أول الطلب لآخر بايت. قراءة بس." % RUNS,
