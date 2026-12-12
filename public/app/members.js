@@ -435,11 +435,12 @@
   /* ===== التنقل حسب الصلاحية =====
      قاعدتين: (١) التاب بيظهر بس لو الدور قادر يفتحه *و* الشاشة بتاعته موجودة — ممنوع زرار بيروح لشاشة مش مبنية.
      (٢) أي أداة جوه الشاشة (بحث، فلاتر، إضافة، تعديل) بتخضع لنفس الصلاحية: عرض = view، إضافة/تعديل = edit، فلوس = money. */
+  /* قيمة الصلاحية في السيرفر: 'view' أو 'edit' (أي حاجة تانية = مفيش). الواجهة لازم تمشي على نفس القاعدة عشان متعرضش تاب السيرفر بيرفضه. */
   function capOk(cap, perms, isMaster) {
     if (isMaster) return true;
-    if (cap === 'edit') return perms.edit === 'edit';
-    if (cap === 'money') return !!perms.money;
-    return !!perms.view;
+    var v = perms[cap];
+    if (cap === 'edit') return v === 'edit';
+    return v === 'view' || v === 'edit';
   }
 
   function applyNav(me) {
