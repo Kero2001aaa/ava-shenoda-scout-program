@@ -58,7 +58,7 @@ st, j, _ = req('POST', '/api/att', {'op': 'mark', 'keys': [KA], 'event': 'x', 'd
 chk('a view-only role cannot mark attendance (403)', st == 403, st)
 
 # absence chain: limit 1 so one missed meeting flags the member
-psql("insert into rules(key,value,enabled) values('absence_limit','1',true) on conflict (key) do update set value='1', enabled=true")
+psql("insert into rules(id,key,value,enabled) values((select coalesce(max(id),0)+1 from rules),'absence_limit','1',true) on conflict (key) do update set value='1', enabled=true")
 # مسار الحضور بيسجّل حضور بس (status=present)؛ عشان نجرّب سلسلة الغياب لازم سطر غياب، فبنسجّله هنا
 psql("insert into rel_attendance(id, member_id, meeting_date, status, name, sector) values((select coalesce(max(id),0)+1 from rel_attendance), %d, '2026-12-06', 'غايب', 'حضور تجربة أ', 'كشافة')" % MA)
 st, j, _ = req('GET', '/api/att/chain', tok=ADMIN)

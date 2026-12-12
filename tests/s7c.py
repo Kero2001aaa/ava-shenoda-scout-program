@@ -37,8 +37,9 @@ KB, MB, sB, jB = mk('سلسلة تجربة ب', SERB)
 chk('two synthetic members are created', bool(KA) and bool(KB), '%s %s | %s' % (KA, KB, str(jB)[:60]))
 print(psql("insert into rules(id,key,value,enabled) values((select coalesce(max(id),0)+1 from rules),'absence_limit','1',true)"))
 print('rule=', psql("select value from rules where key='absence_limit'"))
-print(psql("insert into lk_meeting(id,name,meeting_date) values(990001,'اجتماع فحص','2026-12-07') on conflict (id) do nothing"))
-print(psql("insert into rel_attendance(id,meeting_id,meeting_date,member_id,name,sector,status,recorded_by) values(990002,990001,'2026-12-07',%d,'%s','كشافة','present','test') on conflict (id) do nothing" % (MA, KA)))
+MEET_ID = 900000 + (int(time.time()) % 90000)
+print(psql("insert into lk_meeting(id,name,meeting_date) values(%d,'اجتماع فحص','2026-12-07') on conflict (id) do nothing" % MEET_ID))
+print(psql("insert into rel_attendance(id,meeting_id,meeting_date,member_id,name,sector,status,recorded_by) values(%d,%d,'2026-12-07',%d,'%s','كشافة','غايب','فحص')" % (MEET_ID + 1, MEET_ID, MB, 'سلسلة تجربة ب')))
 st, j = req('GET', '/api/att/chain', tok=ADMIN)
 fl = (j or {}).get('flagged') or []
 rowB = [x for x in fl if str(x.get('key')) == KB]
