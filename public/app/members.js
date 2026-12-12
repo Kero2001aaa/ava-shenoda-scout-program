@@ -459,6 +459,11 @@
       if (!ok) hiddenTabs++;
     });
 
+    // أي عنصر لشاشة مش مبنية بيتشال (زي جرس التنبيهات) — ممنوع زرار بيروح لشاشة مش موجودة
+    Array.prototype.forEach.call(document.querySelectorAll('[data-built="0"]'), function (b) {
+      b.style.display = 'none';
+    });
+
     // أزرار الشاشة (إضافة فرد = edit) — التابات مستثناة لأنها اتظبطت فوق
     Array.prototype.forEach.call(document.querySelectorAll('a[data-cap]:not(.tab),button[data-cap]'), function (b) {
       b.style.display = capOk(b.getAttribute('data-cap'), perms, isMaster) ? '' : 'none';
