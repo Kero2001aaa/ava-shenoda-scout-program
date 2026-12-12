@@ -9,7 +9,8 @@ import json, os, subprocess, urllib.request, urllib.error
 BASE = os.environ.get("BASE", "http://127.0.0.1:3999")
 TOK = open("/tmp/tok_test.txt").read().strip()
 URI = open("/tmp/test_uri.txt").read().strip()
-MEMBER = int(os.environ.get("MEMBER", "35"))
+# الفرد اللي الفحص بيشتغل عليه: أول فرد موجود فعلًا (الرقم ٣٥ كان من بيانات قديمة)
+MEMBER = int(os.environ.get("MEMBER", "0")) or int(sql("select min(id) from members"))
 AMOUNT = 50
 P = F = 0
 
