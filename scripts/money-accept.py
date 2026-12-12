@@ -72,17 +72,24 @@ try:
     st, prog0, camp0 = program_rows()
     n0 = len(prog0)
 
-    # ٢) دفعة برنامج صغيرة + ظهورها كصف دفعة برنامج
-    st, j = req("/api/pay", {"id": MID, "amount": 50, "way": "Cash"})
+    # ٢) دفعة برنامج صغيرة على فرد ليه رسم معرّف في بيانات العرض
+    row901b = subprocess.run(["psql", open("/tmp/test_uri_fixture.txt").read().strip(), "-At", "-c",
+                              "select id from members where roster_no = 901 limit 1"], capture_output=True, text=True)
+    PAID_ID = int((row901b.stdout or "0").strip() or 0) or None
+    chk("فرد ليه رسم معرّف موجود", bool(PAID_ID), PAID_ID)
+    st, j = req("/api/pay", {"id": PAID_ID, "amount": 50, "way": "Cash"})
     chk("تسجيل دفعة برنامج -> 200", st == 200 and (j or {}).get("ok"), "%s %s" % (st, str(j)[:80]))
     receipt = (j or {}).get("receipt") or ""
     st, prog1, camp1 = program_rows()
     chk("الدفعة ظهرت كصف برنامج (مش معسكر)", len(prog1) == n0 + 1 and len(camp1) == len(camp0),
         "prog %d->%d camp %d->%d" % (n0, len(prog1), len(camp0), len(camp1)))
-    mine = [p for p in prog1 if str(p.get("memberId")) == str(MID)]
+    mine = [p for p in prog1 if str(p.get("memberId")) == str(PAID_ID)]
     chk("الدفعة مربوطة بالفرد وبإيصال", bool(mine) and mine[0].get("receipt") == receipt and Number_(mine[0].get("amount")) == 50,
         mine[0] if mine else "مفيش صف")
     chk("الدفعة معمولة campId فاضي", bool(mine) and mine[0].get("campId") in (None, "", 0), mine[0].get("campId") if mine else "")
+    # الرسم بقى متعرّف، فدفعة أكبر من الباقي بترجع ٤٠٩ (مش ٤٠٠)
+    st, jover = req("/api/pay", {"id": PAID_ID, "amount": 999999, "way": "Cash"})
+    chk("دفعة أكبر من الباقي على فرد ليه رسم -> 409", st == 409, "%s %s" % (st, str(jover)[:70]))
 
     # ٣) المبلغ أكبر من الباقي -> 409 (على فرد ليه رسم معرّف، مش على فرد من غير رسم)
     row901 = subprocess.run(["psql", open("/tmp/test_uri_fixture.txt").read().strip(), "-At", "-c",
@@ -97,7 +104,8 @@ try:
         chk("الدفعة المرفوضة ما اتسجلتش", len(prog2) == len(prog1), "%d -> %d" % (len(prog1), len(prog2)))
     # فرد من غير رسم معرّف: السيرفر بيقبل الدفعة (مفيش باقي يتحسب) — بنسجلها وبنشيلها بعدين
     st, j = req("/api/pay", {"id": MID, "amount": 5, "way": "Cash"})
-    chk("فرد من غير رسم: الدفعة بتتقبل (مفيش باقي)", st == 200, "%s %s" % (st, str(j)[:70]))
+    chk("فرد من غير رسم: الدفعة بتترفض 400", st == 400, "%s %s" % (st, str(j)[:80]))
+    chk("رسالة الرفض: «حدّد رسم الفرد الأول»", "حدّد رسم الفرد الأول" in str((j or {}).get("error", "")), str(j)[:80])
 
     # ٤) الصلاحيات: دور عرض فقط وصفر صلاحيات
     st, j = req("/api/pay", {"id": MID, "amount": 10, "way": "Cash"}, "view")
@@ -118,6 +126,9 @@ try:
 finally:
     uri = open("/tmp/test_uri_fixture.txt").read().strip()
     # صفوف الدفعات اللي اتسجلت على الفرد الاصطناعي تتشال (المناصب محفوظة في kv، الدفعات في rel_fee_pay)
+    subprocess.run(["psql", uri, "-At", "-c", "delete from rel_cash where payment_id in (select id from rel_payment where member_id=%s)" % int(PAID_ID or 0)], capture_output=True, text=True)
+    subprocess.run(["psql", uri, "-At", "-c", "delete from rel_payment where member_id=%s" % int(PAID_ID or 0)], capture_output=True, text=True)
+    subprocess.run(["psql", uri, "-At", "-c", "update members set p1=0,p2=0,p3=0,paid=0,left_amt=req where id=%s" % int(PAID_ID or 0)], capture_output=True, text=True)
     subprocess.run(["psql", uri, "-At", "-c", "delete from rel_payment where member_id=%s" % int(MID or 0)], capture_output=True, text=True)
     subprocess.run(["psql", uri, "-At", "-c", "delete from members where name like 'فرد تجريبي فلوس%'"], capture_output=True, text=True)
     st, prog, _ = program_rows()

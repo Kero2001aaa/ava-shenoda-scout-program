@@ -18,6 +18,18 @@ def book(rec, name):
             return b
     return {"book": name, "book_sum": 0, "in_sum": 0, "out_sum": 0, "diff_linked_vs_book": 0, "unlinked_sum": 0, "entries": 0}
 
+def define_fee(mid, price):
+    """قرار صاحب المشروع (G-5): ممنوع دفعة قبل ما رسم الفرد يتحدد.
+    الاختبار بيدّي الفرد الاصطناعي رسم ثابت عشان الدفعة تبقى مسموحة."""
+    fid = 'fee-ledger-1'
+    sql("delete from rel_member_fee where fee_id = '%s'" % fid)
+    sql("delete from lk_fee where id = '%s'" % fid)
+    sql("insert into lk_fee(id, name, kind, price, active) values ('%s', 'رسم فحص', 'fixed', %s, true)" % (fid, price))
+    sql("insert into rel_member_fee(id, member_id, fee_id, ts, who) values ((select coalesce(max(id),0)+1 from rel_member_fee), %s, '%s', now(), 'test')" % (int(mid), fid))
+    return fid
+
+define_fee(MEMBER, AMOUNT)
+
 h0 = money_hash()
 st, d = api("/api/pay", "POST", {"id": MEMBER, "amount": AMOUNT, "way": "Cash"})
 check("١-أ تسجيل دفعة نجح", st == 200 and d.get("receipt"), st)

@@ -36,6 +36,12 @@ NID0 = '3' + '120707' + '03' + TAG[-4:] + '5'
 st0, j0 = req('POST', '/api/member/add', {'name': NAME, 'sector': 'كشافة', 'stage': 'أولى اعدادي', 'birth': '2012-07-07', 'phone1': '01012345678', 'nid': NID0}, tok=ADMIN)
 MID = (j0 or {}).get('id'); MK = (j0 or {}).get('key')
 chk('the test member is created', bool(MID) and bool(MK), '%s %s' % (st0, str(j0)[:140]))
+# قرار صاحب المشروع (G-5): ممنوع دفعة قبل ما رسم الفرد يتحدد — بنحط رسم ثابت للفرد الاصطناعي
+_FID = 'fee-s10c-1'
+psql("delete from rel_member_fee where fee_id='%s'" % _FID)
+psql("delete from lk_fee where id='%s'" % _FID)
+psql("insert into lk_fee(id, name, kind, price, active) values ('%s','رسم فحص','fixed',1000,true)" % _FID)
+psql("insert into rel_member_fee(id, member_id, fee_id, ts, who) values ((select coalesce(max(id),0)+1 from rel_member_fee), %d,'%s',now(),'test')" % (int(MID or 0), _FID))
 st0, j0 = req('POST', '/api/pay', {'id': MID, 'amount': 100, 'way': 'Cash'}, tok=ADMIN)
 REC = (j0 or {}).get('receipt') or (j0 or {}).get('rcpt') or ''
 chk('the test payment is recorded', st0 == 200 and bool(REC), '%s %s' % (st0, str(j0)[:90]))

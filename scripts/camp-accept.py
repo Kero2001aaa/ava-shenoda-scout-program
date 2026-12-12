@@ -60,6 +60,7 @@ def program_collected():
 
 
 MID = None
+PAID_ID = None
 receipts = []
 try:
     st, fin0 = req("/api/campfin")
@@ -114,8 +115,10 @@ try:
     cash_ok = psql("select count(*) from rel_cash where book='camp2027' and payment_id = (select id from rel_payment where receipt='%s')" % receipts[0])
     chk("قيد الخزنة في دفتر المعسكر مش البرنامج", cash_ok == "1", cash_ok)
 
-    # ٢) دفعة برنامج لنفس الفرد (من غير campId) تفضل برنامج
-    st, j2 = req("/api/pay", {"id": MID, "amount": 10, "way": "Cash"})
+    # ٢) دفعة برنامج على فرد ليه رسم معرّف (من غير campId) تفضل برنامج
+    r901 = psql("select id from members where roster_no = 901 limit 1")
+    PAID_ID = int(r901 or 0) or None
+    st, j2 = req("/api/pay", {"id": PAID_ID, "amount": 10, "way": "Cash"})
     chk("دفعة برنامج لنفس الفرد -> 200", st == 200, "%s %s" % (st, str(j2)[:60]))
     if (j2 or {}).get("receipt"):
         receipts.append(j2["receipt"])
@@ -135,6 +138,23 @@ try:
     other3 = [c for c in (fin3.get("camps") or []) if str(c.get("id")) == str(other["id"])][0]
     chk("المعسكر التاني ما اتأثرش", abs(num(other3.get("paid")) - num(other.get("paid"))) < 0.01, other3.get("paid"))
 
+    # ٣ب) تسجيل في المعسكر من غير سعر -> الدفعة تترفض
+    psql("UPDATE rel_camp_reg SET amount = 0 WHERE member_id = %s AND camp_id = %s" % (int(MID), int(camp_num)))
+    st, jz = req("/api/pay", {"id": MID, "amount": 5, "way": "Cash", "campId": camp["id"]})
+    chk("معسكر من غير سعر: الدفعة بتترفض 400", st == 400, "%s %s" % (st, str(jz)[:80]))
+    chk("رسالة الرفض: «حدّد رسم الفرد الأول»", "حدّد رسم الفرد الأول" in str((jz or {}).get("error", "")), str(jz)[:80])
+    psql("UPDATE rel_camp_reg SET amount = 150 WHERE member_id = %s AND camp_id = %s" % (int(MID), int(camp_num)))
+
+    # ٣ج) دفعة برنامج لفرد من غير رسم معرّف -> ٤٠٠
+    st, jm = req("/api/member/add", {"name": "فرد تجريبي بلا رسم", "sector": "كشافة", "stage": "أولى اعدادي",
+                                     "birth": "2012-07-07", "phone1": "01000007777", "nid": "3" + "120707" + "03" + "7777" + "5"})
+    NOFEE = (jm or {}).get("id")
+    st, jf = req("/api/pay", {"id": NOFEE, "amount": 5, "way": "Cash"})
+    chk("دفعة برنامج لفرد من غير رسم: 400", st == 400, "%s %s" % (st, str(jf)[:80]))
+    chk("رسالة الرفض في مسار البرنامج", "حدّد رسم الفرد الأول" in str((jf or {}).get("error", "")), str(jf)[:80])
+    if NOFEE:
+        psql("delete from members where id=%s" % int(NOFEE))
+
     # ٤) الصلاحيات
     st, j = req("/api/pay", {"id": MID, "amount": 10, "way": "Cash", "campId": camp["id"]}, "view")
     chk("دور عرض فقط: دفعة معسكر -> 403", st == 403, "%s %s" % (st, str(j)[:60]))
@@ -149,6 +169,10 @@ finally:
     if MID:
         psql("delete from rel_camp_reg where member_id=%s" % int(MID))
         psql("delete from members where id=%s" % int(MID))
+    if PAID_ID:
+        psql("delete from rel_cash where payment_id in (select id from rel_payment where member_id=%s)" % int(PAID_ID))
+        psql("delete from rel_payment where member_id=%s" % int(PAID_ID))
+        psql("update members set p1=0,p2=0,p3=0,paid=0,left_amt=req where id=%s" % int(PAID_ID))
     st, finX = req("/api/campfin")
     left_pays = [p for p in ((req("/api/pays?limit=300")[1]).get("pays") or []) if p.get("receipt") in receipts]
     chk("التنضيف: دفعات الاختبار اتشالت", not left_pays, receipts)

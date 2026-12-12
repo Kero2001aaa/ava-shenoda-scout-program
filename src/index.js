@@ -4373,6 +4373,32 @@ async function docRoute(p, req, env, sess, u) {
     if (!m) return bad("العضو مش موجود", 404);
 
     if (sc && m.sector !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);
+    // G-6: الدفعة ممكن تاخد معسكر صريح من الشاشة (رقم أو مفتاح). بنحوّل وناخد اللي اتسجل بيه الفرد.
+    const campRaw = b.campId != null && b.campId !== "" ? b.campId : (b.camp_key != null ? b.camp_key : b.campKey);
+    let campIdReq = null;
+    let campRegAmt = 0;
+    if (campRaw != null && String(campRaw).trim() !== "") {
+      if (/^\d+$/.test(String(campRaw).trim())) campIdReq = intOrNull(campRaw);
+      else {
+        try {
+          const cRow = await env.DB.prepare("SELECT id FROM rel_camp WHERE kid = ?").bind(String(campRaw).slice(0, 60)).first();
+          campIdReq = cRow && cRow.id != null ? Number(cRow.id) : null;
+        } catch (eC) { campIdReq = null; }
+      }
+      if (campIdReq == null) return bad("المعسكر مش موجود", 404);
+      let rrC = null;
+      try {
+        rrC = await env.DB.prepare("SELECT COALESCE(amount,0) AS amt FROM rel_camp_reg WHERE member_id = ? AND camp_id = ?").bind(id, campIdReq).first();
+      } catch (eR) { rrC = null; }
+      if (!rrC) return bad("الفرد مش مسجل في المعسكر ده", 400);
+      campRegAmt = Number(rrC.amt || 0);
+    }
+    // G-5 (قرار صاحب المشروع): ممنوع دفعة قبل ما الرسم يتحدد — في البرنامج أو في المعسكر.
+    if (campIdReq != null) {
+      if (!(campRegAmt > 0)) return bad("حدّد رسم الفرد الأول", 400);
+    } else if (!feeDefined(m)) {
+      return bad("حدّد رسم الفرد الأول", 400);
+    }
     // D5: أي مبلغ أكبر من الباقي بيتوقف ويطلب تأكيد + سبب مكتوب، والسبب بيتحفظ مع الدفعة وفي السجل.
     const leftP = Number(docLeft(m, doc) || 0);
     const overP = String(b.over_reason || "").trim().slice(0, 200);
@@ -4399,28 +4425,7 @@ async function docRoute(p, req, env, sess, u) {
       over_reason: isOver ? overP : "", over_amount: isOver ? Number((amount - leftP).toFixed(2)) : 0 };
     if (isOver) docLog(doc, { at: now.toISOString(), actor: String(sess.name || "أدمن"), kind: "overpay", memberId: id, member: m.name,
       field: "دفعة أكبر من الباقي", before: leftP, after: amount, receipt, note: "سبب الزيادة: " + overP });
-    // G-6: الدفعة ممكن تاخد معسكر صريح من الشاشة. السيرفر بيتحقق إن الفرد مسجل في المعسكر ده،
-    // ولو مش مسجل بيرفض. ولو مفيش معسكر صريح، الدفعة بتفضل دفعة برنامج (منفصلة تمامًا).
-    const campRaw = b.campId != null && b.campId !== "" ? b.campId : (b.camp_key != null ? b.camp_key : b.campKey);
-    let campIdReq = null;
-    if (campRaw != null && String(campRaw).trim() !== "") {
-      // الشاشة بتبعت مفتاح المعسكر (kid) أو رقمه — بنحوّله لرقم المعسكر الحقيقي قبل التحقق
-      if (/^\d+$/.test(String(campRaw).trim())) campIdReq = intOrNull(campRaw);
-      else {
-        try {
-          const cRow = await env.DB.prepare("SELECT id FROM rel_camp WHERE kid = ?").bind(String(campRaw).slice(0, 60)).first();
-          campIdReq = cRow && cRow.id != null ? Number(cRow.id) : null;
-        } catch (eC) { campIdReq = null; }
-      }
-      if (campIdReq == null) return bad("المعسكر مش موجود", 404);
-      let regOk = false;
-      try {
-        const rrC = await env.DB.prepare("SELECT 1 AS x FROM rel_camp_reg WHERE member_id = ? AND camp_id = ?").bind(id, campIdReq).first();
-        regOk = !!(rrC && rrC.x);
-      } catch (eR) { regOk = false; }
-      if (!regOk) return bad("الفرد مش مسجل في المعسكر ده", 400);
-      pay.campId = campIdReq;
-    }
+    if (campIdReq != null) pay.campId = campIdReq;
     doc.payments.push(pay);
     await docSave(env, doc);
     /* الثابت: الدفعة وقيدها في نفس المعاملة. مسار المستند بيكتب الدفعة في الجداول، فلازم يكتب قيد الخزنة كمان

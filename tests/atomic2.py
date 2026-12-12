@@ -27,6 +27,11 @@ st,j=req('POST','/api/member/add',{'name':'دفعة ذرية ٢','sector':'كش�
 MID=(j or {}).get('id',0); KEYM=(j or {}).get('key','')
 psql("update members set req=5000, sheet_row=roster_no where id=%d"%MID)
 chk('a synthetic member is ready', bool(MID) and bool(KEYM), '%s %s'%(MID,KEYM))
+_fid='fee-atomic2-1'
+psql("delete from rel_member_fee where fee_id='%s'"%_fid)
+psql("delete from lk_fee where id='%s'"%_fid)
+psql("insert into lk_fee(id, name, kind, price, active) values ('%s','رسم فحص','fixed',5000,true)"%_fid)
+psql("insert into rel_member_fee(id, member_id, fee_id, ts, who) values ((select coalesce(max(id),0)+1 from rel_member_fee), %d,'%s',now(),'test')"%(MID,_fid))
 paid0=psql("select paid::text from members where id=%d"%MID)
 psql("""create or replace function atomic_fail_audit() returns trigger as $$ begin
   if NEW.what = 'تسجيل دفعة' then raise exception 'forced failure for atomicity test'; end if; return NEW; end; $$ language plpgsql""")
