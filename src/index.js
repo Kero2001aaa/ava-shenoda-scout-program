@@ -4418,13 +4418,30 @@ var AUDIT_WHAT = {
   year: "انتقال سنة", campcharge: "مطلوب معسكر", kv: "تعديل إعداد", overpay: "دفعة أكبر من الباقي",
   add: "إضافة فرد", import: "استيراد", undo: "رجوع عن تعديل"
 };
+// ٢.٢.١ — تخصيص id موحّد: دالة واحدة للجداول الساخنة + إعادة محاولة واحدة عند تعارض المفتاح.
+// الجداول الساخنة الأربعة اللي عليها كتابة متكررة: rel_payment · rel_cash · audit · rel_attendance.
+var HOT_TABLES = { rel_payment: 1, rel_cash: 1, audit: 1, rel_attendance: 1 };
+var nextId = /* @__PURE__ */ __name(async (env, table) => {
+  if (!HOT_TABLES[table]) throw new Error("nextId: جدول مش ساخن — " + table);
+  const r0 = await env.DB.prepare("SELECT COALESCE(MAX(id),0)+1 AS n FROM " + table).first();
+  return Number((r0 && r0.n) || 1);
+}, "nextId");
+var isDupErr = /* @__PURE__ */ __name((e) => /duplicate|unique|conflict|23505|UNIQUE/i.test(String((e && e.message) || e || "")), "isDupErr");
+async function insertWithNextId(env, table, makeStmt, tries = 2) {
+  let last = null;
+  for (let i = 0; i < tries; i++) {
+    const id = await nextId(env, table);
+    try { return await makeStmt(id).run(); } catch (e) { last = e; if (!isDupErr(e)) throw e; }
+  }
+  throw last;
+}
 async function auditInsert(env, r) {
   try {
-    await env.DB.prepare("INSERT INTO audit (id, ts, who, actor, what, field, before, after, member_id, detail, target, note) VALUES ((SELECT COALESCE(MAX(id),0)+1 FROM audit), ?,?,?,?,?,?,?,?,?,?,?)")
-      .bind(dOrNull(r.ts) || (new Date()).toISOString(), String(r.who || "").slice(0, 60), String(r.actor || "").slice(0, 60),
+    await insertWithNextId(env, "audit", (aid) => env.DB.prepare("INSERT INTO audit (id, ts, who, actor, what, field, before, after, member_id, detail, target, note) VALUES (?, ?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(aid, dOrNull(r.ts) || (new Date()).toISOString(), String(r.who || "").slice(0, 60), String(r.actor || "").slice(0, 60),
         String(r.what || "").slice(0, 60), String(r.field || "").slice(0, 40), String(r.before == null ? "" : r.before).slice(0, 400),
         String(r.after == null ? "" : r.after).slice(0, 400), intOrNull(r.member_id), String(r.detail || "").slice(0, 400),
-        String(r.target || "").slice(0, 120), String(r.note || "").slice(0, 400)).run();
+        String(r.target || "").slice(0, 120), String(r.note || "").slice(0, 400)).run());
     return true;
   } catch (e) { return false; }
 }
