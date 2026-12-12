@@ -1089,13 +1089,22 @@
       return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + ' · ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
     } catch (e) { return ''; }
   };
-  const get = function (u) {
+  /* إعادة محاولة: السيرفر المجاني بينام، وأول دفعة طلبات بترجع 502 وهي صاحية.
+     من غير إعادة محاولة الصفحة بتفضل على «بيحمّل الأرقام…» للأبد. */
+  const RETRY_WAIT = [2000, 5000, 10000];
+  const get = function (u, left) {
+    const n = left == null ? RETRY_WAIT.length : left;
+    const again = function () {
+      if (n <= 0) return { failed: true };
+      const wait = RETRY_WAIT[RETRY_WAIT.length - n] || 10000;
+      return new Promise(function (res) { setTimeout(res, wait); }).then(function () { return get(u, n - 1); });
+    };
     return fetch(u, { cache: 'no-store', credentials: 'same-origin' })
       .then(function (r) {
         if (r.status === 401 || r.status === 403) return { denied: true };
-        if (!r.ok) return { failed: true };
-        return r.json().then(function (j) { return { data: j }; }).catch(function () { return { failed: true }; });
-      }).catch(function () { return { failed: true }; });
+        if (!r.ok) return again();
+        return r.json().then(function (j) { return { data: j }; }).catch(function () { return again(); });
+      }).catch(function () { return again(); });
   };
   const ICO = {
     user: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.3"/><path d="M5.6 20c0-3.5 2.9-5.4 6.4-5.4s6.4 1.9 6.4 5.4"/></svg>',
