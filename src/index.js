@@ -7798,7 +7798,10 @@ if (p === "/api/master-pass" && req.method === "POST") {
             return null;
           }
         }, "gi");
-        const FIELDS = ["name", "ph", "st", "s", "pd", "rq", "ps", "h", "nt", "sib", "sibn", "p1", "p2", "p3"];
+        // D-22: كل خانة مدعومة بتتطبق على الفرد عبر نفس مسار التعديل. اللي مش له مقابل في
+        // MEMBER_FIELDS بيتشال من القايمة خالص عشان ما يتوهمش المستخدم إنه هيتطبق.
+        const IMPORT_MAP = { name: "name", ph: "phone1", st: "stage", pd: "birth", rq: "req", h: "health", nt: "notes", sib: "has_sib", sibn: "sib_name", p1: "p1", p2: "p2", p3: "p3" };
+        const FIELDS = Object.keys(IMPORT_MAP).filter((k2) => !!MEMBER_FIELDS[IMPORT_MAP[k2]]);
         const log = await gi("imports") || [];
         if (req.method === "GET") {
           const patches = {};
@@ -7832,43 +7835,42 @@ if (p === "/api/master-pass" && req.method === "POST") {
           // installments: the import logs the plan, and must also apply the installment change
           // to the member row, through the same gate as the member edit (money permission,
           // non-negative amount, audit entry).
-          const instFields = ["p1", "p2", "p3"];
-          const instItems = items.filter((it) => instFields.indexOf(it.field) >= 0);
-            const preRef = [];
-            for (const kk2 of Array.from(new Set(items.map((it) => it.key)))) {
-              const mrow2 = await env.DB.prepare("SELECT id FROM members WHERE k = ?").bind(String(kk2)).first();
-              if (!mrow2) items.filter((it) => it.key === kk2).forEach((it) => preRef.push({ key: kk2, field: it.field, reason: "\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }));
-            }
-            if (!canWrite(sess, "money")) {
-              instItems.forEach((it) => preRef.push({ key: it.key, field: it.field, reason: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u0623\u0642\u0633\u0627\u0637 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u0627\u0644\u0641\u0644\u0648\u0633" }));
-            }
-
-            if (preRef.length) return json({ ok: false, error: "\u0641\u064A \u0635\u0641\u0648\u0641 \u0647\u062a\u0631\u0641\u0636 \u2014 \u0645\u0641\u064A\u0634 \u0623\u064A \u0643\u062A\u0627\u0628\u0629 \u0644\u062d\u062f \u0645\u0627 \u062a\u0623\u0643\u062f", refused: preRef, needs_confirm: true, code: 400 }, 400);
+          // D-22: كل الصفوف بتتطبق على الفرد عبر نفس مسار تعديل الفرد (نفس التحقق)
           const applied = [];
           const refused = [];
-          if (instItems.length) {
-            if (!canWrite(sess, "money")) {
-              instItems.forEach((it) => refused.push({ key: it.key, field: it.field, reason: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u062a\u0639\u062f\u064a\u0644 \u0627\u0644\u0623\u0642\u0633\u0627\u0637 \u0645\u062d\u062a\u0627\u062c \u0635\u0644\u0627\u062d\u064a\u0629 \u0641\u0644\u0648\u0633" }));
+          const byKey = {};
+          items.forEach((it) => { (byKey[it.key] = byKey[it.key] || []).push(it); });
+          // D-21: فحص مسبق — أي فرد مش موجود أو أي خانة مش مدعومة ترفض العملية كلها قبل أي كتابة
+          const preRef = [];
+          for (const kk of Object.keys(byKey)) {
+            const mrow0 = await env.DB.prepare("SELECT id FROM members WHERE k = ?").bind(String(kk)).first();
+            if (!mrow0) byKey[kk].forEach((it) => preRef.push({ key: kk, field: it.field, reason: "\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }));
+            if (!byKey[kk].some((it) => !!IMPORT_MAP[it.field])) byKey[kk].forEach((it) => preRef.push({ key: kk, field: it.field, reason: "\u062E\u0627\u0646\u0629 \u0645\u0634 \u0645\u062F\u0639\u0648\u0645\u0629" }));
+          }
+          if (!canWrite(sess, "money") && items.some((it) => ["p1", "p2", "p3"].indexOf(it.field) >= 0)) {
+            preRef.push({ key: "", field: "p1", reason: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u0623\u0642\u0633\u0627\u0637 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u0627\u0644\u0641\u0644\u0648\u0633" });
+          }
+          if (preRef.length) return json({ ok: false, error: "\u0641\u064A \u0635\u0641\u0648\u0641 \u0647\u062A\u0631\u0641\u0636 \u2014 \u0645\u0641\u064A\u0634 \u0623\u064A \u0643\u062A\u0627\u0628\u0629 \u0644\u062D\u062F \u0645\u0627 \u062A\u0623\u0643\u062F", refused: preRef, needs_confirm: true, code: 400 }, 400);
+          for (const kk of Object.keys(byKey)) {
+            const mrow = await env.DB.prepare("SELECT id FROM members WHERE k = ?").bind(String(kk)).first();
+            if (!mrow) {
+              byKey[kk].forEach((it) => refused.push({ key: kk, field: it.field, reason: "\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }));
+              continue;
+            }
+            const patch = {};
+            byKey[kk].forEach((it) => { const f = IMPORT_MAP[it.field]; if (f) patch[f] = it.value; });
+            if (!Object.keys(patch).length) {
+              byKey[kk].forEach((it) => refused.push({ key: kk, field: it.field, reason: "\u062E\u0627\u0646\u0629 \u0645\u0634 \u0645\u062F\u0639\u0648\u0645\u0629" }));
+              continue;
+            }
+            const res = await applyMemberEdit(env, sess, [mrow.id], patch, String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645"), false);
+            if (res && res.error) {
+              byKey[kk].forEach((it) => refused.push({ key: kk, field: it.field, reason: String(res.error) }));
             } else {
-              const byKey = {};
-              instItems.forEach((it) => { (byKey[it.key] = byKey[it.key] || []).push(it); });
-              for (const kk of Object.keys(byKey)) {
-                const mrow = await env.DB.prepare("SELECT id FROM members WHERE k = ?").bind(String(kk)).first();
-                if (!mrow) {
-                  byKey[kk].forEach((it) => refused.push({ key: kk, field: it.field, reason: "\u0627\u0644\u0641\u0631\u062f \u0645\u0634 \u0645\u0648\u062c\u0648\u062f" }));
-                  continue;
-                }
-                const patch = {};
-                byKey[kk].forEach((it) => { patch[it.field] = it.value; });
-                const res = await applyMemberEdit(env, sess, [mrow.id], patch, String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645"), false);
-                if (res && res.error) {
-                  byKey[kk].forEach((it) => refused.push({ key: kk, field: it.field, reason: String(res.error) }));
-                } else {
-                  byKey[kk].forEach((it) => applied.push({ key: kk, field: it.field, value: it.value, changed: !!(res && res.updated) }));
-                }
-              }
+              byKey[kk].forEach((it) => applied.push({ key: kk, field: it.field, value: it.value, changed: !!(res && res.updated) }));
             }
           }
+
           const people = new Set(items.map((i2) => i2.key)).size;
           const rec = { id: Date.now(), ts: (/* @__PURE__ */ new Date()).toISOString(), who: String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), note: String(b.note || "").slice(0, 160), count: items.length, people, items };
           log.push(rec);

@@ -132,12 +132,25 @@ st, j = req('POST', '/api/member/add', {'name': _r.choice(['مينا', 'بطرس
                                         'gender': 'Male', 'phone1': '013' + _sfx + '11', 'school': 'ناصر'}, tok=ADMIN)
 mkey = (j or {}).get('key') if isinstance(j, dict) else ''
 chk('D-21: فرد للاستيراد اتعمل', bool(mkey), str(j)[:80])
+n_before_add = sql('select count(*) from public.members')
 if mkey:
     a0 = sql("select count(*) from public.audit where what='استيراد ملف'")
     st, j = req('POST', '/api/import', {'op': 'apply', 'items': [{'key': mkey, 'field': 'nt', 'value': 'استيراد فحص'}]}, tok=ADMIN)
     chk('D-21: استيراد سليم بينجح', st == 200 and (j or {}).get('ok') is True, '%s %s' % (st, str(j)[:110]))
     a1 = sql("select count(*) from public.audit where what='استيراد ملف'")
     chk('D-21: الاستيراد بيكتب سطر تدقيق', int(a1) == int(a0) + 1, '%s → %s' % (a0, a1))
+    # D-22: القيم بتتطبق فعلًا على الفرد مش بتتسجل كخطة
+    row = sql("select coalesce(name,'')||'|'||coalesce(stage,'')||'|'||coalesce(phone1,'') from public.members where k='%s'" % mkey).split('|')
+    chk('D-22: الاستيراد طبّق الاسم على الفرد', row and row[0] != '', str(row))
+    st, j = req('POST', '/api/import', {'op': 'apply', 'items': [
+        {'key': mkey, 'field': 'name', 'value': 'مارك سمير فايز'},
+        {'key': mkey, 'field': 'st', 'value': 'ثانية إعدادي'},
+        {'key': mkey, 'field': 'ph', 'value': '01555500011'},
+        {'key': mkey, 'field': 'pd', 'value': '2011-03-09'}]}, tok=ADMIN)
+    chk('D-22: استيراد بيغيّر أربع خانات بينجح', st == 200 and (j or {}).get('ok') is True, '%s %s' % (st, str(j)[:110]))
+    got = sql("select coalesce(name,'')||'|'||coalesce(stage,'')||'|'||coalesce(phone1,'')||'|'||coalesce(birth,'') from public.members where k='%s'" % mkey)
+    chk('D-22: القيم الجديدة اتكتبت على الفرد', got == 'مارك سمير فايز|ثانية إعدادي|01555500011|09/03/2011', got)
+    chk('D-22: مفيش صفوف زيادة', sql('select count(*) from public.members') == n_before_add, sql('select count(*) from public.members'))
     detail = sql("select field from public.audit where what='استيراد ملف' order by id desc limit 1")
     chk('D-21: سطر التدقيق فيه عدد الصفوف والمطبق والمرفوض', ('صفوف' in detail and 'اتطبق' in detail and 'اترفض' in detail), detail[:90])
 
