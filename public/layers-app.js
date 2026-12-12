@@ -1240,6 +1240,82 @@
       window.__splitLock = false;
     }, 500);
   };
+  /* ٦.٣.٣: شاشة الفلوس — شريط أرقام (مطلوب · محصّل · باقي) + دفتر المعسكر لوحده + آخر الدفعات + تسجيل دفعة */
+  const prevMoney2 = S.money;
+  S.money = function (root) {
+    if (typeof prevMoney2 === "function") prevMoney2(root);
+    setTimeout(async function () {
+      const page = document.getElementById("page");
+      if (!page || page.querySelector("#moneyBar")) return;
+      let m = null, p = null;
+      try { m = await fetch("/api/money", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)); } catch (e) { m = null; }
+      try { p = await fetch("/api/pays?limit=6", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)); } catch (e) { p = null; }
+      if (!m || !m.totals) return;
+      const t = m.totals, sp = m.split || {};
+      const bar = document.createElement("div");
+      bar.id = "moneyBar";
+      const paysHtml = (p && (p.pays || []).length)
+        ? p.pays.map(function (x) {
+            const who = x.name || x.key || x.receipt || "دفعة";
+            const dt = String(x.ts || "").slice(0, 10);
+            const rcp = x.receipt ? " · " + x.receipt : "";
+            const href = x.memberId ? ' href="#card?id=' + x.memberId + '"' : "";
+            return '<a' + href + ' class="row between" style="padding:6px 0;border-bottom:1px solid #f1f2f6;text-decoration:none;color:inherit"><span>' + esc(who) + (x.voided ? " (ملغية)" : "") + (dt ? ' <span class="hint">' + esc(dt + rcp) + "</span>" : "") + '</span><b>' + nmS(x.amount) + ' ج</b></a>';
+          }).join("")
+        : '<div class="empty">مفيش دفعات مسجلة</div>';
+      bar.innerHTML =
+        '<div class="card"><div class="stats" style="margin:0">' +
+          '<div class="stat brand"><div class="v">' + nmS(t.req) + '</div><div class="l">مطلوب</div></div>' +
+          '<div class="stat ok"><div class="v">' + nmS(t.paid) + '</div><div class="l">محصّل</div></div>' +
+          '<div class="stat bad"><div class="v">' + nmS(t.left_amt) + '</div><div class="l">باقي</div></div>' +
+        '</div>' +
+        '<div class="hint" style="margin-top:8px">دفتر المعسكر لوحده: مطلوب ' + nmS(sp.camp_req || 0) + ' · محصّل ' + nmS(sp.camp_paid || 0) + ' — مايتجمعش مع الاشتراك.</div></div>' +
+        '<div class="card"><div class="cardhead"><b>آخر الدفعات</b><span class="hint">' + (p && p.total ? p.total + ' دفعة' : "") + '</span></div>' + paysHtml + '</div>' +
+        '<div class="card"><div class="cardhead"><b>سجّل دفعة</b></div>' +
+          '<div class="hint">دوّر على الفرد بالاسم، اختاره، واكتب المبلغ.</div>' +
+          '<div style="margin-top:8px"><input class="in" id="payQ" placeholder="اسم الفرد"></div>' +
+          '<div id="payRes" class="hint" style="margin-top:6px"></div>' +
+          '<div style="margin-top:8px;display:flex;gap:8px"><input class="in" id="payAmt" placeholder="المبلغ" inputmode="numeric"><select class="in" id="payWay"><option>Cash</option><option>Visa</option></select></div>' +
+          '<div style="margin-top:8px"><button class="btn wide" id="paySave" disabled>حفظ الدفعة</button></div></div>';
+      /* شريط الأرقام أول حاجة في الشاشة (قاعدة ٣ في قواعد الشاشات) */
+      page.insertBefore(bar, page.firstChild);
+      let chosen = null;
+      const q = document.getElementById("payQ"), res = document.getElementById("payRes");
+      const amt = document.getElementById("payAmt"), save = document.getElementById("paySave");
+      let tmr = null;
+      q.oninput = function () {
+        clearTimeout(tmr);
+        const v = q.value.trim();
+        if (v.length < 2) { res.innerHTML = ""; return; }
+        tmr = setTimeout(async function () {
+          const d = await fetch("/api/members?q=" + encodeURIComponent(v) + "&limit=5", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+          const rows = (d && (d.rows || d.members)) || [];
+          res.innerHTML = rows.length
+            ? rows.map(function (x) { return '<div style="padding:3px 0"><button class="chip" data-mid="' + x.id + '" data-mname="' + esc(x.name) + '">' + esc(x.name) + " · " + esc(x.sector || "") + "</button></div>"; }).join("")
+            : "مفيش حد بالاسم ده";
+          res.querySelectorAll("[data-mid]").forEach(function (b) {
+            b.onclick = function () {
+              chosen = { id: Number(b.dataset.mid), name: b.dataset.mname };
+              res.innerHTML = "مختار: <b>" + esc(chosen.name) + "</b>";
+              save.disabled = false;
+            };
+          });
+        }, 350);
+      };
+      save.onclick = async function () {
+        if (!chosen) return;
+        const amount = Number(String(amt.value).replace(/[^\d.]/g, ""));
+        if (!(amount > 0)) { res.innerHTML = '<span style="color:#b42318">اكتب مبلغ أكبر من صفر</span>'; return; }
+        save.disabled = true;
+        const r = await fetch("/api/pay", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: chosen.id, amount: amount, way: document.getElementById("payWay").value }) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j.error) { res.innerHTML = '<span style="color:#b42318">' + esc(j.error || "مش قادر أسجل الدفعة") + "</span>"; save.disabled = false; return; }
+        if (window.toast) window.toast("الدفعة اتسجلت"); else alert("الدفعة اتسجلت");
+        window.__moneyPaintAt = 0;
+        if (typeof go === "function") go("money");
+      };
+    }, 600);
+  };
   /* G-3: بلوك «طلب تعديل» في كارت الفرد — حقول من قايمة، أكتر من حقل، وتحقق قبل الإرسال */
   const REQ_F = { name: 'الاسم', phone1: 'التليفون', phone2: 'تليفون تاني', phone3: 'تليفون تالت', nid: 'الرقم القومي', birth: 'تاريخ الميلاد (سنة-شهر-يوم)', school: 'المدرسة', address: 'العنوان', area: 'المنطقة', stage: 'المرحلة', gender: 'النوع', status: 'الحالة' };
   const digitsOf = function (v) { return String(v == null ? '' : v).replace(/[^\d]/g, ''); };
