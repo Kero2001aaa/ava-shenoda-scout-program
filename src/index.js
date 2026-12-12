@@ -6687,7 +6687,17 @@ if (p === "/api/master-pass" && req.method === "POST") {
           } catch (e) {
             money = null;
           }
-          card = { member: m, money, pays, paySum, camp, att, audit: log, at: (/* @__PURE__ */ new Date()).toISOString() };
+          let attList = [];
+          try {
+            const al = await env.DB.prepare("SELECT a.meeting_date, a.status, me.name AS mname FROM rel_attendance a LEFT JOIN lk_meeting me ON me.id = a.meeting_id WHERE a.member_id = ? ORDER BY a.meeting_date DESC LIMIT 24").bind(cid).all();
+            attList = (al.results || []).map((x) => ({ date: String(x.meeting_date || "").slice(0, 10), event: x.mname || "اجتماع", status: (["present", "\u062D\u0636\u0631", "P"].indexOf(String(x.status)) >= 0) ? "حضر" : "غاب" }));
+          } catch (e) {}
+          let custodyList = [];
+          try {
+            const cl = await env.DB.prepare("SELECT c.id, c.qty, c.ts, c.return_ts, c.state, c.expected_return, i.name AS iname FROM rel_custody c LEFT JOIN lk_item i ON i.id = c.item_id WHERE c.member_id = ? ORDER BY c.id DESC LIMIT 24").bind(cid).all();
+            custodyList = (cl.results || []).map((x) => ({ id: Number(x.id), item: x.iname || "", qty: Number(x.qty || 0), out_date: x.ts ? String(x.ts).slice(0, 10) : "", expected_return: x.expected_return ? String(x.expected_return).slice(0, 10) : "", state: (x.return_ts || String(x.state || "").indexOf("رجوع") >= 0) ? "مرتجع" : "معاه" }));
+          } catch (e) {}
+          card = { member: m, money, pays, paySum, camp, att, att_list: attList, custody_list: custodyList, audit: log, at: (/* @__PURE__ */ new Date()).toISOString() };
           try {
             await env.SCOUT_KV.put(CK, JSON.stringify(card), { expirationTtl: 120 });
           } catch (e) {
