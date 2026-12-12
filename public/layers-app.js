@@ -1236,4 +1236,67 @@
       window.__splitLock = false;
     }, 500);
   };
+  /* G-3: بلوك «طلب تعديل» في كارت الفرد — بيظهر للدور اللي مش مسموح له يعدّل،
+     وبيعرض حالة طلباته (معلّق / اتوافق / اترفض). */
+  const prevCardReq = S.card;
+  S.card = function (root) {
+    if (typeof prevCardReq === 'function') prevCardReq(root);
+    const p2 = hashParts();
+    const id2 = p2.q.id;
+    if (!id2) return;
+    if (window.ME_PERMS && window.ME_PERMS.edit === 'edit') return;
+    setTimeout(function () {
+      const page = document.getElementById('page') || root;
+      if (!page || page.querySelector('#reqBox')) return;
+      const chips = page.querySelector('.chips');
+      if (!chips) return;
+      const ce = page.querySelector('#cEdit');
+      if (ce) ce.remove();
+      const F = { name: 'الاسم', phone1: 'التليفون', phone2: 'تليفون تاني', birth: 'تاريخ الميلاد', school: 'المدرسة', address: 'العنوان', area: 'المنطقة', stage: 'المرحلة', gender: 'النوع', status: 'الحالة' };
+      const box = document.createElement('div');
+      box.id = 'reqBox';
+      box.className = 'card';
+      box.innerHTML = '<div class="cardhead"><b>طلب تعديل</b></div>' +
+        '<div class="hint">مش مسموح لك تعدّل على طول — ابعت الطلب وحد بصلاحية الاعتماد يوافق عليه، والتعديل يتطبق لوحده.</div>' +
+        '<div style="margin-top:8px"><select class="in" id="reqField">' + Object.keys(F).map(function (k) { return '<option value="' + k + '">' + F[k] + '</option>'; }).join('') + '</select></div>' +
+        '<div style="margin-top:8px"><input class="in" id="reqVal" placeholder="القيمة الجديدة"></div>' +
+        '<div style="margin-top:8px"><input class="in" id="reqWhy" placeholder="سبب التغيير (مطلوب)"></div>' +
+        '<div style="margin-top:10px"><button class="btn wide" id="reqSend">ابعت الطلب</button></div>' +
+        '<div id="reqStat" class="hint" style="margin-top:8px"></div>';
+      const firstCard = page.querySelector('.card');
+      if (firstCard && firstCard.parentNode) firstCard.parentNode.insertBefore(box, firstCard.nextSibling);
+      const stat = function () {
+        fetch('/api/editreq/mine?member=' + encodeURIComponent(id2) + '&x=' + Math.random(), { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+            const el = document.getElementById('reqStat');
+            if (!el) return;
+            const it = (d && d.items) || [];
+            if (!it.length) { el.textContent = 'مفيش طلبات لسه على الفرد ده.'; return; }
+            el.innerHTML = it.slice(0, 5).map(function (x) {
+              const st = x.status === 'approved' ? 'اتوافق واتطبق' : x.status === 'rejected' ? 'اترفض' : 'مستني القرار';
+              return '<div style="padding:4px 0;border-bottom:1px solid #f1f2f6">' + (F[x.field] || x.field) + ' ← ' + (x.value || '—') + ' · <b>' + st + '</b></div>';
+            }).join('');
+          });
+      };
+      stat();
+      const send = document.getElementById('reqSend');
+      send.onclick = function () {
+        const field = document.getElementById('reqField').value;
+        const value = document.getElementById('reqVal').value;
+        const reason = document.getElementById('reqWhy').value;
+        send.disabled = true;
+        fetch('/api/editreq', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ member: Number(id2), field: field, value: value, reason: reason }) })
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            send.disabled = false;
+            if (d && d.error) { if (window.toast) window.toast(d.error); else alert(d.error); return; }
+            if (window.toast) window.toast('الطلب اتبعت — هتشوف الرد هنا');
+            document.getElementById('reqVal').value = '';
+            document.getElementById('reqWhy').value = '';
+            stat();
+          });
+      };
+    }, 500);
+  };
 })();
