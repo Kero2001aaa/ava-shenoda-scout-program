@@ -8,6 +8,8 @@
 - لكل ملف: عدد التأكيدات الناجحة والفاشلة، الزمن، كود الخروج، وأثر البيانات (بصمة).
 - مع --isolate: يرجّع بيانات القاعدة من نسخة محفوظة ويعيد تشغيل السيرفر قبل كل اختبار،
   عشان كل اختبار يبدأ من نفس الحالة ومن غير أثر اختبار قبله.
+- مع --restore-every N: يرجّع القاعدة مرة واحدة كل N ملف بدل كل ملف (تقليل استهلاك القاعدة).
+  أي ملف بيفشل جوه دفعة بيتعاد لوحده على قاعدة مرجّعة، والنتيجة المعتمدة هي بتاعة الإعادة.
 - يكتب النتيجة JSON + جدول Markdown في مجلد التشغيل.
 
 الاستخدام:
@@ -207,6 +209,10 @@ def main():
     ap.add_argument("--timeout", type=int, default=240, help="حد زمني لكل ملف بالثواني")
     ap.add_argument("--out", default=None)
     ap.add_argument("--isolate", default=None, help="مجلد النسخة المحفوظة للعزل")
+    ap.add_argument("--restore-every", type=int, default=1,
+                    help="يرجّع القاعدة مرة واحدة كل N ملف (1 = قبل كل ملف). بيقلل استهلاك القاعدة.")
+    ap.add_argument("--no-recheck", action="store_true",
+                    help="يمنع إعادة تشغيل الملفات الفاشلة منفردة (الافتراضي: بيعيدها)")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--baseline", default=BASELINE_PATH, help="ملف بصمة البيانات المرجعية")
     ap.add_argument("--write-baseline", action="store_true", help="يحفظ بصمة البيانات الحالية كمرجع")
@@ -289,9 +295,13 @@ def main():
         return 4
     dirty_runs = []
     results = list(done_rows)
+    every = max(1, args.restore_every)
+    batch_no = 0
     for i, name in enumerate(tests, 1):
         restore_s = 0.0
-        if args.isolate:
+        first_of_batch = ((i - 1) % every == 0)
+        if args.isolate and first_of_batch:
+            batch_no += 1
             server.stop()
             restore_s = db_snapshot.restore(args.isolate)
             ok, body = server.start()
@@ -327,10 +337,54 @@ def main():
         if base and not args.isolate and after.get("digest") and after.get("digest") != base.get("digest"):
             dirty_runs.append({"file": name, "members": after.get("members"), "digest": after.get("digest")})
         status = "FAIL" if (timed_out or rc != 0 or fl > 0) else ("PASS" if (p + fl) > 0 else "NO-ASSERTIONS")
+        batch_status = status
+        recheck = None
+        # جوه دفعة مش معزولة: الفشل ممكن يكون أثر الملف اللي قبله. بنعيد الملف لوحده على قاعدة مرجّعة،
+        # والنتيجة المعتمدة هي بتاعة الإعادة. من غير الإعادة دي هنبلّغ عن فشل مش حقيقي.
+        if (status == "FAIL" and args.isolate and every > 1 and not first_of_batch
+                and not args.no_recheck):
+            server.stop()
+            r_s = db_snapshot.restore(args.isolate)
+            ok2, body2 = server.start()
+            if not ok2:
+                print("السيرفر مقامش بعد الإرجاع (إعادة تحقق %s): %s" % (name, body2), flush=True)
+                return 3
+            t1 = time.time()
+            try:
+                r2 = subprocess.run([sys.executable, path], cwd=ROOT, capture_output=True,
+                                    text=True, timeout=args.timeout)
+                o2, e2, rc2 = r2.stdout or "", r2.stderr or "", r2.returncode
+                to2 = False
+            except subprocess.TimeoutExpired as e:
+                to2 = True
+                o2 = (e.stdout or "").decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+                e2 = (e.stderr or "").decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
+                rc2 = -1
+            d2 = round(time.time() - t1, 1)
+            p2, f2, how2 = parse_counts(o2 + "\n" + e2)
+            with open(os.path.join(outdir, name.replace(".py", ".log")), "w", encoding="utf-8") as f:
+                f.write("=== %s (دفعة) rc=%s  %ss ===\n" % (name, rc, dur))
+                f.write(out)
+                if err:
+                    f.write("\n--- stderr ---\n" + err)
+                f.write("\n=== %s (إعادة معزولة) rc=%s  %ss ===\n" % (name, rc2, d2))
+                f.write(o2)
+                if e2:
+                    f.write("\n--- stderr ---\n" + e2)
+            restore_s = round(restore_s + r_s, 1)
+            dur = round(dur + d2, 1)
+            recheck = {"status": ("FAIL" if (to2 or rc2 != 0 or f2 > 0) else
+                                  ("PASS" if (p2 + f2) > 0 else "NO-ASSERTIONS")),
+                       "pass": p2, "fail": f2, "rc": rc2, "seconds": d2}
+            status = recheck["status"]
+            p, fl, how = p2, f2, how2
+            timed_out = to2
+            rc = rc2
         row = {
             "file": name, "pass": p, "fail": fl, "assertions": p + fl, "count_method": how,
             "seconds": dur, "restore_seconds": restore_s, "rc": rc, "timed_out": timed_out,
-            "status": status, "members_after": after.get("members"),
+            "status": status, "batch_status": batch_status, "recheck": recheck,
+            "batch": batch_no, "members_after": after.get("members"),
             "digest_changed": before.get("digest") != after.get("digest"),
             "log": os.path.join(outdir, name.replace(".py", ".log")),
         }
@@ -343,8 +397,11 @@ def main():
                           ensure_ascii=False, indent=1)
         except Exception:  # noqa: BLE001
             pass
-        print("[%d/%d] %-28s %-13s pass=%-4d fail=%-3d %5.1fs (عزل %.1fs)" % (
-            i, len(tests), name, status, p, fl, dur, restore_s), flush=True)
+        extra = ""
+        if recheck:
+            extra = " · الدفعة قالت %s والإعادة المعزولة %s" % (batch_status, status)
+        print("[%d/%d] %-28s %-13s pass=%-4d fail=%-3d %5.1fs (عزل %.1fs)%s" % (
+            i, len(tests), name, status, p, fl, dur, restore_s, extra), flush=True)
 
     # بعد آخر ملف كمان: من غير كده بتبقى فيه بقايا في القاعدة بعد ما التشغيل يخلص
     if args.isolate:
@@ -365,6 +422,9 @@ def main():
         "passed": sum(1 for r in results if r["status"] == "PASS"),
         "failed": sum(1 for r in results if r["status"] == "FAIL"),
         "no_assertions": sum(1 for r in results if r["status"] == "NO-ASSERTIONS"),
+        "restore_every": every,
+        "restores": sum(1 for r in results if r["restore_seconds"]),
+        "rechecked": sum(1 for r in results if r.get("recheck")),
         "assertions_pass": sum(r["pass"] for r in results),
         "assertions_fail": sum(r["fail"] for r in results),
         "results": results,
@@ -382,6 +442,8 @@ def main():
         note = "انتهى الوقت" if r["timed_out"] else ("rc=%s" % r["rc"] if r["rc"] else "")
         if r["count_method"] == "none" and not note:
             note = "مفيش سطر نتيجة"
+        if r.get("recheck") and not note:
+            note = "الدفعة: %s · الإعادة المعزولة: %s" % (r.get("batch_status"), r["status"])
         if r["digest_changed"]:
             note = (note + " · بصمة البيانات اتغيرت").strip()
         lines.append("| %d | %s | %s | %d | %d | %.1f | %s |" % (
