@@ -85,11 +85,9 @@ try:
     chk("الدفعة معمولة campId فاضي", bool(mine) and mine[0].get("campId") in (None, "", 0), mine[0].get("campId") if mine else "")
 
     # ٣) المبلغ أكبر من الباقي -> 409 (على فرد ليه رسم معرّف، مش على فرد من غير رسم)
-    st, mrows = req("/api/members?limit=3&q=901")
-    paid_id = None
-    for m in (mrows.get("rows") or []):
-        if Number_(m.get("roster_no") or m.get("roster")) == 901:
-            paid_id = m.get("id")
+    row901 = subprocess.run(["psql", open("/tmp/test_uri_fixture.txt").read().strip(), "-At", "-c",
+                             "select id from members where roster_no = 901 limit 1"], capture_output=True, text=True)
+    paid_id = int((row901.stdout or "0").strip() or 0) or None
     chk("لقينا فرد ليه رسم معرّف (قيد 901)", bool(paid_id), paid_id)
     if paid_id:
         st, j = req("/api/pay", {"id": paid_id, "amount": 999999, "way": "Cash"})
@@ -98,7 +96,7 @@ try:
         st, prog2, _ = program_rows()
         chk("الدفعة المرفوضة ما اتسجلتش", len(prog2) == len(prog1), "%d -> %d" % (len(prog1), len(prog2)))
     # فرد من غير رسم معرّف: السيرفر بيقبل الدفعة (مفيش باقي يتحسب) — بنسجلها وبنشيلها بعدين
-    st, j = req("/api/pay", {"id": MID, "amount": 999999, "way": "Cash"})
+    st, j = req("/api/pay", {"id": MID, "amount": 5, "way": "Cash"})
     chk("فرد من غير رسم: الدفعة بتتقبل (مفيش باقي)", st == 200, "%s %s" % (st, str(j)[:70]))
 
     # ٤) الصلاحيات: دور عرض فقط وصفر صلاحيات

@@ -4399,6 +4399,28 @@ async function docRoute(p, req, env, sess, u) {
       over_reason: isOver ? overP : "", over_amount: isOver ? Number((amount - leftP).toFixed(2)) : 0 };
     if (isOver) docLog(doc, { at: now.toISOString(), actor: String(sess.name || "أدمن"), kind: "overpay", memberId: id, member: m.name,
       field: "دفعة أكبر من الباقي", before: leftP, after: amount, receipt, note: "سبب الزيادة: " + overP });
+    // G-6: الدفعة ممكن تاخد معسكر صريح من الشاشة. السيرفر بيتحقق إن الفرد مسجل في المعسكر ده،
+    // ولو مش مسجل بيرفض. ولو مفيش معسكر صريح، الدفعة بتفضل دفعة برنامج (منفصلة تمامًا).
+    const campRaw = b.campId != null && b.campId !== "" ? b.campId : (b.camp_key != null ? b.camp_key : b.campKey);
+    let campIdReq = null;
+    if (campRaw != null && String(campRaw).trim() !== "") {
+      // الشاشة بتبعت مفتاح المعسكر (kid) أو رقمه — بنحوّله لرقم المعسكر الحقيقي قبل التحقق
+      if (/^\d+$/.test(String(campRaw).trim())) campIdReq = intOrNull(campRaw);
+      else {
+        try {
+          const cRow = await env.DB.prepare("SELECT id FROM rel_camp WHERE kid = ?").bind(String(campRaw).slice(0, 60)).first();
+          campIdReq = cRow && cRow.id != null ? Number(cRow.id) : null;
+        } catch (eC) { campIdReq = null; }
+      }
+      if (campIdReq == null) return bad("المعسكر مش موجود", 404);
+      let regOk = false;
+      try {
+        const rrC = await env.DB.prepare("SELECT 1 AS x FROM rel_camp_reg WHERE member_id = ? AND camp_id = ?").bind(id, campIdReq).first();
+        regOk = !!(rrC && rrC.x);
+      } catch (eR) { regOk = false; }
+      if (!regOk) return bad("الفرد مش مسجل في المعسكر ده", 400);
+      pay.campId = campIdReq;
+    }
     doc.payments.push(pay);
     await docSave(env, doc);
     /* الثابت: الدفعة وقيدها في نفس المعاملة. مسار المستند بيكتب الدفعة في الجداول، فلازم يكتب قيد الخزنة كمان
@@ -4406,7 +4428,7 @@ async function docRoute(p, req, env, sess, u) {
     try {
       await env.DB.batch([
         env.DB.prepare("INSERT INTO rel_cash(id, book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT (SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE receipt = ?")
-          .bind("sub", now.toISOString().slice(0, 10), "in", amount, (isExtra ? "دفعة إضافية" : "قسط " + String(slot)) + " — " + String(m.name || ""), String(now.getTime()), String(sess.name || "أدمن"), receipt)
+          .bind(campIdReq != null ? "camp2027" : "sub", now.toISOString().slice(0, 10), "in", amount, (campIdReq != null ? "دفعة معسكر" : (isExtra ? "دفعة إضافية" : "قسط " + String(slot))) + " — " + String(m.name || ""), String(now.getTime()), String(sess.name || "أدمن"), receipt)
       ]);
     } catch (eLed) {
       try { doc.payments.pop(); await docSave(env, doc); } catch (e2) {}
@@ -6265,7 +6287,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const members = (mrows.results || []).map((m) => ({ key: m.key || ("m" + m.id), id: m.id, name: m.name, sector: m.sector || "", price: Number(m.amount || 0), paid: Number(m.paid || 0), left: Math.max(Number(m.amount || 0) - Number(m.paid || 0), 0) }));
           const prows = await env.DB.prepare(`SELECT p.receipt, p.amount, p.ts, m.k AS key, m.name FROM rel_payment p LEFT JOIN members m ON m.id = p.member_id WHERE (p.camp_id = ? OR p.camp_key = ?) AND COALESCE(p.voided,'0') NOT IN ('1','true','t') ORDER BY p.id DESC`).bind(r.id, r.kid || "").all();
           const payments = (prows.results || []).map((x) => ({ receipt: x.receipt || "", key: x.key || "", name: x.name || "", amount: Number(x.amount || 0), ts: x.ts || "" }));
-          camps.push({ id: r.kid || String(r.id), name: r.name, price: Number(r.price || 0), days: Number(r.days || 0), year_id: r.year_id, regs: regsN, expected: regsN * Number(r.price || 0), paid, left: Math.max(regsN * Number(r.price || 0) - paid, 0), paid_direct: Number(r.paid_direct || 0), members, payments });
+          camps.push({ id: r.kid || String(r.id), num_id: Number(r.id), name: r.name, price: Number(r.price || 0), days: Number(r.days || 0), year_id: r.year_id, regs: regsN, expected: regsN * Number(r.price || 0), paid, left: Math.max(regsN * Number(r.price || 0) - paid, 0), paid_direct: Number(r.paid_direct || 0), members, payments });
         }
         const totals = camps.reduce((a, c) => ({ regs: a.regs + c.regs, expected: a.expected + c.expected, paid: a.paid + c.paid, left: a.left + c.left }), { regs: 0, expected: 0, paid: 0, left: 0 });
         const orphans = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(p.amount),0) AS total FROM rel_payment p WHERE COALESCE(p.voided,'0') NOT IN ('1','true','t') AND (p.camp_id IS NOT NULL OR COALESCE(p.camp_key,'') <> '') AND NOT EXISTS (SELECT 1 FROM rel_camp_reg r WHERE r.member_id = p.member_id AND (r.camp_id = p.camp_id OR r.camp_id = (SELECT id FROM rel_camp WHERE kid = p.camp_key LIMIT 1)))").first();

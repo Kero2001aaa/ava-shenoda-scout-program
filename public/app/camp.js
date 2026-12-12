@@ -58,9 +58,11 @@
   }
 
   function memberRow(camp, m) {
-    /* تسجيل دفعة المعسكر مقفول دلوقتي: الفحص أثبت إن الدفعة بتتسجل من غير ما تتربط بالمعسكر
-       (camp_id بيرجع فاضي) فبتتحسب على البرنامج. ممنوع نعرض زرار بيعمل كده. */
+    /* الدفعة بتبعت مع رقم المعسكر صريح (campId)، والسيرفر بيرفض لو الفرد مش مسجل في المعسكر ده. */
     var acts = '';
+    if (state.canMoney && state.canEdit) {
+      acts = '<div class="pacts"><button class="act" type="button" data-pay="' + esc(camp.id) + '" data-mid="' + esc(m.id) + '">سجّل دفعة</button></div>';
+    }
     var left = Number(m.left || 0);
     var cls = left <= 0 ? 'p-ok' : (Number(m.paid || 0) > 0 ? 'p-due' : 'p-off');
     var txt = left <= 0 ? 'مسدد' : (Number(m.paid || 0) > 0 ? 'باقي ' + money(left) : 'ما دفعش');
@@ -78,7 +80,6 @@
       '<div class="prow"><span>المحصّل</span><b>' + money(c.paid) + '</b></div>' +
       '<div class="prow"><span>الباقي</span><b>' + money(c.left) + '</b></div>' +
       '<div class="prow small"><span>سعر الفرد</span><span>' + money(c.price) + (c.days ? ' · ' + num(c.days) + ' يوم' : '') + '</span></div>' +
-      '<div class="formmsg">تسجيل دفعة المعسكر مقفول لحد ما الربط بالمعسكر يتصلح — أي دفعة دلوقتي بتتحسب على البرنامج</div>' +
       '<button class="more" type="button" data-toggle="' + esc(c.id) + '">' + (open ? 'اقفل الأسماء' : 'الأسماء (' + num(members.length) + ')') + '</button>' +
       (open ? members.map(function (m) { return memberRow(c, m); }).join('') : '') +
       '</div>';
@@ -117,7 +118,7 @@
     if (raw === null) return;
     var amt = Number(String(raw).replace(/[^\d.]/g, ''));
     if (!amt || amt <= 0) { window.alert('اكتب مبلغ أكبر من صفر'); return; }
-    api('/api/pay', { id: memberId, amount: amt, way: 'Cash' }).then(function (j) {
+    api('/api/pay', { id: memberId, amount: amt, way: 'Cash', campId: Number(campId) }).then(function (j) {
       window.alert('اتسجلت دفعة ' + money(amt) + (j && j.receipt ? ' · إيصال ' + j.receipt : ''));
       return refresh();
     }).catch(function (e) {
