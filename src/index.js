@@ -3601,6 +3601,12 @@ async function docRoute(p, req, env, sess, u) {
   }
   if (p === "/api/members") {
     const doc = await dataDoc(env);
+    /* صاحب الكارت: بيشوف نفسه بس في القايمة */
+    if (sess.memberKey) {
+      const mineM = doc.members.filter((x) => String(x.k || "") === String(sess.memberKey));
+      const rowsM = mineM.map((m) => maskMember(sess, Object.assign(docMemberOut(m, doc), { nid: m.nid || "", status: memberStatusOf(m) })));
+      return json({ total: rowsM.length, rows: rowsM, src: "kv-doc", mine: true });
+    }
     const q = String(u.searchParams.get("q") || "").trim();
     const sec = String(u.searchParams.get("sector") || "").trim();
     const lim = Math.min(parseInt(u.searchParams.get("limit") || "60", 10) || 60, 300);
@@ -4164,6 +4170,11 @@ async function docRoute(p, req, env, sess, u) {
     const doc = await docLoad(env);
     const ckk = String(u.searchParams.get("key") || "");
     let cid = parseInt(u.searchParams.get("id") || "0", 10);
+    /* صاحب الكارت بيشوف كارته هو بس */
+    if (sess.memberKey && cid) {
+      const mm0 = doc.members.find((x) => Number(x.id) === cid);
+      if (!mm0 || String(mm0.k || "") !== String(sess.memberKey)) return json({ error: "ممنوع — ده مش كارته", code: 403 }, 403);
+    }
     let m = cid ? doc.members.find((x) => x.id === cid) : null;
     if (!m && ckk) {
       m = doc.members.find((x) => x.k === ckk);
@@ -4207,6 +4218,8 @@ async function docRoute(p, req, env, sess, u) {
     const famCard = famList(m, doc);
     const out = {
       member,
+      can_edit: canWrite(sess, "edit"),
+      me_member: String(sess.memberKey || ""),
       family: famCard,
       money: { paid: pd, req: docReq(m), req_defined: feeDefined(m), exempt: feeExempt(m), left: docLeft(m, doc), sheet_paid: Number(m.sheet_paid || 0), pay_sum: paySum, mode: "kv-doc", diff: pd - Number(m.sheet_paid || 0) },
       pays, paySum, camp: null,
@@ -6779,7 +6792,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
     if (p === "/reference") {
       return new Response(referenceHtml(), { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
     }
-    if (p === "/api/me") return json({ user: sess.user, name: sess.name, role: sess.role, kind: sess.kind, perms: sess.perms, sector: sess.sector || "", roleId: sess.roleId || "", scope: scopeSectorOf(sess), top: await isTopAdmin(env, sess) });
+    if (p === "/api/me") return json({ user: sess.user, name: sess.name, role: sess.role, kind: sess.kind, perms: sess.perms, memberKey: sess.memberKey || "", sector: sess.sector || "", roleId: sess.roleId || "", scope: scopeSectorOf(sess), top: await isTopAdmin(env, sess) });
 
       // ===== Layer 11: البحث المركّب (فرد + إيصال + معسكر + عهدة في ضربة واحدة) =====
       if (p === "/api/search") {
@@ -6964,7 +6977,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
     if (p === "/api/accounts") {
       if (!canAccounts(sess)) return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628\u0627\u062A \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", need: "accounts", code: 403 }, 403);
       const accounts = await kvJson(env, "accounts", []);
-      if (req.method === "GET") return json({ accounts: accounts.map((a) => ({ id: a.id, user: a.user, name: a.name, roleId: a.roleId, active: a.active !== false, status: a.status || "active", perms: a.perms || {}, created: a.created || "", nid: a.nid || "", phone: a.phone || "", sector: a.sector || "", stage: a.stage || "", note: a.note || "", roleReq: a.roleReq || "", source: a.source || "" })), can_reset: resetCanEdit(sess) });
+      if (req.method === "GET") return json({ accounts: accounts.map((a) => ({ id: a.id, user: a.user, name: a.name, roleId: a.roleId, memberKey: a.memberKey || "", active: a.active !== false, status: a.status || "active", perms: a.perms || {}, created: a.created || "", nid: a.nid || "", phone: a.phone || "", sector: a.sector || "", stage: a.stage || "", note: a.note || "", roleReq: a.roleReq || "", source: a.source || "" })), can_reset: resetCanEdit(sess) });
       const b = await req.json().catch(() => ({}));
       const op = String(b.op || "");
       if (op === "add") {
@@ -7012,6 +7025,22 @@ if (p === "/api/master-pass" && req.method === "POST") {
         await kvPut(env, "accounts", accounts);
         await logEdit(env, { who: sess.name, what: "تحديد نطاق حساب", target: accounts[i2].user, field: "القطاع", before: "", after: accounts[i2].sector + (accounts[i2].stage ? " / " + accounts[i2].stage : "") });
         return json({ ok: true, sector: accounts[i2].sector, stage: accounts[i2].stage });
+      }
+      if (op === "member") {
+        /* الفرد المرتبط: الحساب بيتقفل على كارت فرد واحد */
+        const wantK = String(b.memberKey || "").trim().slice(0, 120);
+        let setK = "";
+        if (wantK) {
+          const docA = await docLoad(env);
+          const hitA = docA.members.find((x) => String(x.k || "") === wantK || String(x.id) === wantK);
+          if (!hitA) return json({ error: "مفيش فرد بالمعرّف ده", code: 404 }, 404);
+          setK = String(hitA.k || "");
+        }
+        const beforeM = String(accounts[i2].memberKey || "");
+        accounts[i2].memberKey = setK;
+        await kvPut(env, "accounts", accounts);
+        await logEdit(env, { who: sess.name, what: "ربط حساب بفرد", target: accounts[i2].user, field: "الفرد المرتبط", before: beforeM, after: setK });
+        return json({ ok: true, memberKey: setK });
       }
       if (op === "perms") {
         const src = b.perms && typeof b.perms === "object" ? b.perms : {};
@@ -7412,6 +7441,11 @@ if (p === "/api/master-pass" && req.method === "POST") {
       if (p === "/api/members") {
         const sc = scopeSectorOf(sess);
         const q = (u.searchParams.get("q") || "").trim();
+        if (sess.memberKey) {
+          const meR = await env.DB.prepare("SELECT id, k, name, sector, stage, roster_no FROM members WHERE k = ? LIMIT 1").bind(String(sess.memberKey)).first();
+          if (!meR) return json({ total: 0, rows: [] });
+          return json({ total: 1, rows: [meR], mine: true });
+        }
         const sec = (u.searchParams.get("sector") || "").trim();
         const lim = Math.min(parseInt(u.searchParams.get("limit") || "60", 10) || 60, 300);
         const off = Math.max(parseInt(u.searchParams.get("offset") || "0", 10) || 0, 0);
@@ -7440,6 +7474,11 @@ if (p === "/api/master-pass" && req.method === "POST") {
           cid = cmm ? cmm.id : 0;
         }
         if (!cid) return bad("\u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
+        /* صاحب الكارت: الحساب المرتبط بفرد بيشوف كارته هو بس */
+        if (sess.memberKey) {
+          const mkC = await env.DB.prepare("SELECT k FROM members WHERE id = ?").bind(cid).first();
+          if (!mkC || String(mkC.k || "") !== String(sess.memberKey)) return json({ error: "ممنوع — ده مش كارته", code: 403 }, 403);
+        }
         const CK = "card:v2:" + cid;
         let card = null;
         try { card = await kvJson(env, CK, null); } catch (e) { card = null; }
@@ -7498,6 +7537,8 @@ if (p === "/api/master-pass" && req.method === "POST") {
             custodyList = (cl.results || []).map((x) => ({ id: Number(x.id), item: x.iname || "", qty: Number(x.qty || 0), out_date: x.ts ? String(x.ts).slice(0, 10) : "", expected_return: x.expected_return ? String(x.expected_return).slice(0, 10) : "", state: (x.return_ts || String(x.state || "").indexOf("رجوع") >= 0) ? "مرتجع" : "معاه" }));
           } catch (e) {}
           card = { member: m, money, pays, paySum, camp, att, att_list: attList, custody_list: custodyList, audit: log, at: (/* @__PURE__ */ new Date()).toISOString() };
+          card.can_edit = canWrite(sess, "edit");
+          card.me_member = String(sess.memberKey || "");
           try {
             await env.SCOUT_KV.put(CK, JSON.stringify(card), { expirationTtl: 120 });
           } catch (e) {

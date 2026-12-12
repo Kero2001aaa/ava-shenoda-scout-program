@@ -561,6 +561,7 @@
       const money = can('paid');
       const mo = d.money || null;
       const wrap = document.createElement('div');
+      wrap.id = 'famCard'; /* حرس التكرار: الكارت بيرسم أكتر من مرة، فالبلوك مايتكررش */
 
       // الطبقة 18: إيصالات قابلة للطباعة
       let recHtml = '';
@@ -621,6 +622,9 @@
         /* مكرر: S.card بقى بيرسم «بيانات الفرد» بنفسه من المرحلة ٣ — مفيش حقن تاني فوق الكارت */
         void det;
       } catch (e) {}
+      /* الكارت بيترسم أكتر من مرة في نفس اللحظة، فالفحص الأول مش كفاية — نشيل أي نسخة قبل الإضافة */
+      const oldFam = document.getElementById('famCard');
+      if (oldFam) oldFam.remove();
       page.appendChild(wrap);
       const pr = document.getElementById('printRc');
       if (pr) pr.onclick = function () { if (typeof can === 'function' && !can('export')) { if (window.toast) window.toast('الطباعة مقفولة لصلاحيتك — محتاج صلاحية «تصدير» من الأدمن.', 'bad'); return; } window.print(); };
@@ -1290,10 +1294,21 @@
       if (!page || page.querySelector('#reqBox')) return;
       const chips = page.querySelector('.chips');
       if (!chips) return;
-      /* الكارت بيرسم زرار «تعديل البيانات» للي عنده صلاحية تعديل مباشر — فمش محتاج طلب */
-      const ce = page.querySelector('#cEdit');
-      if (ce) return;
-      let MD = null;
+      /* القرار من السيرفر: عنده تعديل مباشر؟ ولا بيفتح كارت حد تاني وهو مربوط بفرد؟ */
+      fetch('/api/card?id=' + encodeURIComponent(id2) + '&x=' + Math.random(), { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d0) { buildBox(d0); });
+    }, 500);
+    function buildBox(d0) {
+      if (!d0 || !d0.member) return;
+      if (d0.can_edit) return;
+      if (d0.me_member && String(d0.me_member) !== String(d0.member.k || "")) return;
+      const page = document.getElementById('page') || root;
+      if (!page || page.querySelector('#reqBox')) return;
+      /* زرار «تعديل البيانات» مالوش لازمة للي مش مسموح له يعدّل */
+      const ce0 = page.querySelector('#cEdit');
+      if (ce0) ce0.remove();
+      let MD = d0.member || null;
       const box = document.createElement('div');
       box.id = 'reqBox';
       box.className = 'card';
@@ -1323,9 +1338,6 @@
         });
       };
       drawList();
-      fetch('/api/card?id=' + encodeURIComponent(id2) + '&x=' + Math.random(), { cache: 'no-store' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (d) { MD = (d && d.member) || null; });
       const errEl = function (m) { const e = document.getElementById('reqErr'); if (e) e.textContent = m || ''; };
       document.getElementById('reqAdd').onclick = function () {
         const k = document.getElementById('reqField').value;
@@ -1377,6 +1389,6 @@
             stat();
           });
       };
-    }, 500);
+    }
   };
 })();
