@@ -5273,7 +5273,120 @@ async function rulesBridgeSave(env, o) {
   return true;
 }
 
+/* ---------------- النسخة الاحتياطية اليومية ----------------
+   نسخة واحدة كل يوم من غير ما حد يفتح التطبيق: الـ cron في Cloudflare،
+   وموقت الساعة في سيرفر Node، وأول زيارة في اليوم كخط أخير لو الاتنين وقفوا. */
+var BACKUP_KEEP = 14;
+/* جداول مش بتتحفظ في النسخة: الجلسات (لو رجعت ترجع معاها كوكيز مفتوحة)،
+   وكاش الردود، وعدّاد النسخة، وجدول kv (بيتحفظ مفتاح مفتاح لوحده). */
+var BACKUP_SKIP_TABLES = { sessions: 1, cache_stamp: 1, kvver: 1, kv: 1 };
+var BACKUP_FALLBACK_TABLES = ["members", "rel_payment", "rel_attendance", "lk_meeting", "rel_camp", "rel_camp_reg", "rel_custody", "rel_cash", "store_photo", "lk_item", "lk_fee", "lk_fee_cat", "lk_fee_price", "lk_fee_option", "rel_member_fee", "rel_fee_pay", "act_activity", "act_pay", "act_reg", "act_plan", "act_price", "act_module", "act_audience", "badge_def", "badge_raw", "badge_att", "badge_weight", "badge_cat", "lk_badge_cat", "rel_badge", "rel_position", "lk_role", "lk_sector", "lk_stage", "lk_title", "lk_dept", "lk_event", "lk_year", "lk_meeting", "users", "audit", "settings", "ledger", "cash_book", "rules", "doc_tpl", "pass_requests"];
+/* في وضع الجداول البيانات الحقيقية في الجداول مش في kv، فالنسخة من غير الجداول كانت بتطلع فاضية. */
+async function dumpTables(env) {
+  let names = [];
+  try {
+    const r = await env.DB.prepare("SELECT tablename AS t FROM pg_tables WHERE schemaname='public' ORDER BY tablename").all();
+    names = (r.results || []).map((x) => String(x.t || "")).filter(Boolean);
+  } catch (e) {
+    names = [];
+  }
+  if (!names.length) names = BACKUP_FALLBACK_TABLES.slice();
+  const out = {};
+  const counts = {};
+  for (const t of names) {
+    if (BACKUP_SKIP_TABLES[t] || !/^[a-z_][a-z0-9_]*$/.test(t)) continue;
+    try {
+      const r = await env.DB.prepare("SELECT * FROM " + t + " LIMIT 50000").all();
+      const rows = r.results || [];
+      out[t] = rows;
+      counts[t] = rows.length;
+    } catch (e) {
+      counts[t] = -1;
+    }
+  }
+  return { rows: out, counts };
+}
+__name(dumpTables, "dumpTables");
+async function backupKeyList(env) {
+  const keysB = ["ledger", "subs", "logins", "freezes", "acts", "camp", "seq", "store", "cash", "events", "audit_log", DOC_KEY];
+  try {
+    const docB = await docLoad(env);
+    Object.keys(docB.kv || {}).forEach((kk) => { if (keysB.indexOf(kk) < 0 && !mirSkip(kk)) keysB.push(kk); });
+  } catch (e) {
+  }
+  return keysB;
+}
+__name(backupKeyList, "backupKeyList");
+async function takeSnapshot(env, opts) {
+  const o = opts || {};
+  const raw = await env.SCOUT_KV.get("backups");
+  const list = raw ? JSON.parse(raw) : [];
+  const keysB = await backupKeyList(env);
+  const snap = {};
+  for (const k of keysB) snap[k] = await env.SCOUT_KV.get(k);
+  /* نسخة الجداول كاملة (أفراد، دفعات، حضور، مخزن، خزنة، حسابات...) */
+  let tcount = 0;
+  let people = 0;
+  try {
+    const dump = await dumpTables(env);
+    if (dump && Object.keys(dump.rows).length) {
+      snap.__tables = dump.rows;
+      tcount = Object.keys(dump.rows).length;
+      people = Number((dump.counts || {}).members || 0);
+    }
+  } catch (e) {
+  }
+  snap.__meta = {
+    app: "scout",
+    ts: (/* @__PURE__ */ new Date()).toISOString(),
+    mode: String(env.DATA_MODE || "kv"),
+    tables: tcount,
+    members: people
+  };
+  const rec = {
+    id: Date.now(),
+    ts: (/* @__PURE__ */ new Date()).toISOString(),
+    bytes: JSON.stringify(snap).length,
+    auto: !!o.auto,
+    reason: String(o.reason || (o.auto ? "daily" : "manual")),
+    who: String(o.who || ""),
+    tables: tcount,
+    people
+  };
+  list.push(rec);
+  while (list.length > BACKUP_KEEP) list.shift();
+  await env.SCOUT_KV.put("backups", JSON.stringify(list));
+  await env.SCOUT_KV.put("backup:" + rec.id, JSON.stringify(snap));
+  return { rec, list };
+}
+__name(takeSnapshot, "takeSnapshot");
+function backupDay(ts) {
+  return String(ts || "").slice(0, 10);
+}
+__name(backupDay, "backupDay");
+/* لو فيه نسخة بتاريخ النهاردة مايعملش تانية، إلا لو اتطلب force صريح */
+async function dailyBackupIfDue(env, opts) {
+  const o = opts || {};
+  const raw = await env.SCOUT_KV.get("backups");
+  const list = raw ? JSON.parse(raw) : [];
+  const last = list.length ? list[list.length - 1] : null;
+  const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  if (last && !o.force && backupDay(last.ts) === today) return { taken: false, rec: last, count: list.length };
+  const r = await takeSnapshot(env, { auto: true, reason: o.reason || "daily", who: o.who || "تلقائي" });
+  return { taken: true, rec: r.rec, count: r.list.length };
+}
+__name(dailyBackupIfDue, "dailyBackupIfDue");
+
 var index_default = {
+
+  /* الـ cron في Cloudflare: بيشتغل من غير أي زيارة للتطبيق */
+  async scheduled(event, env, ctx) {
+    const p = dailyBackupIfDue(env, { reason: "cron" }).catch((e) => {
+      console.log("[backup] cron failed:", e && e.message);
+    });
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
+    return p;
+  },
 
   // الغلاف ده بيمسك أي استثناء من أي مسار، عام أو محمي، ويحوله لرد مفهوم.
   async fetch(req, env) {
@@ -7581,19 +7694,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
       if (p === "/api/visit" && req.method === "POST") {
         const b = await req.json().catch(() => ({}));
         try {
-          const rawB = await env.SCOUT_KV.get("backups");
-          const bks = rawB ? JSON.parse(rawB) : [];
-          const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-          const lastDay = bks.length ? String(bks[bks.length - 1].ts || "").slice(0, 10) : "";
-          if (lastDay !== today) {
-            const snap = {};
-            for (const k of ["ledger", "subs", "logins", "freezes", "acts", "camp", "seq", "store", "events", "cash"]) snap[k] = await env.SCOUT_KV.get(k);
-            const rec = { id: Date.now(), ts: (/* @__PURE__ */ new Date()).toISOString(), bytes: JSON.stringify(snap).length, auto: true };
-            bks.push(rec);
-            while (bks.length > 14) bks.shift();
-            await env.SCOUT_KV.put("backups", JSON.stringify(bks));
-            await env.SCOUT_KV.put("backup:" + rec.id, JSON.stringify(snap));
-          }
+          await dailyBackupIfDue(env, { reason: "visit" });
         } catch (e) {
         }
         const who = String(sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
@@ -7999,24 +8100,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
         return json({ ok: true, camp: c, campId: row.id, src: "d1" });
       }
       if (p === "/api/backup" && req.method === "POST") {
-        const raw = await env.SCOUT_KV.get("backups");
-        const list = raw ? JSON.parse(raw) : [];
-        const snap = {};
-        const keysB = ["ledger", "subs", "logins", "freezes", "acts", "camp", "seq", "store", "cash", "events", "audit_log", DOC_KEY];
-        try {
-          const docB = await docLoad(env);
-          Object.keys(docB.kv || {}).forEach((kk) => { if (keysB.indexOf(kk) < 0 && !mirSkip(kk)) keysB.push(kk); });
-        } catch (e) {
-        }
-        for (const k of keysB) {
-          snap[k] = await env.SCOUT_KV.get(k);
-        }
-        list.push({ id: Date.now(), ts: (/* @__PURE__ */ new Date()).toISOString(), bytes: JSON.stringify(snap).length });
-        while (list.length > 14) list.shift();
-        await env.SCOUT_KV.put("backups", JSON.stringify(list));
-        await env.SCOUT_KV.put("backup:" + list[list.length - 1].id, JSON.stringify(snap));
-        await logEdit(env, { who: String(sess && sess.name || ""), what: "نسخة احتياطية", target: String(list[list.length - 1].id), field: "حجم", before: "", after: String(list[list.length - 1].bytes) });
-        return json({ ok: true, backups: list });
+        const r = await takeSnapshot(env, { auto: false, reason: "manual", who: String(sess && sess.name || "") });
+        await logEdit(env, { who: String(sess && sess.name || ""), what: "نسخة احتياطية", target: String(r.rec.id), field: "حجم", before: "", after: String(r.rec.bytes) });
+        return json({ ok: true, backups: r.list, made: r.rec });
       }
       if (p === "/api/backup" && req.method === "GET" && u.searchParams.get("id")) {
         // النسخة الكاملة فيها ملح وهاش الحسابات: تنزيلها للأدمن الرئيسي بس، وبيتسجل مين نزّلها
@@ -9461,7 +9547,11 @@ export {
   index_default as default,
   gateOf,
   stripRow,
-  tblDocLoad
+  tblDocLoad,
+  takeSnapshot,
+  dailyBackupIfDue,
+  dumpTables,
+  BACKUP_KEEP
 };
 
 /* ===== src/publicmap.js — خرائط العلاقات (HTML + SVG) ===== */

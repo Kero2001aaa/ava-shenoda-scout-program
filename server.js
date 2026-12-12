@@ -5,7 +5,7 @@ import http from 'node:http';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import worker, { tblDocLoad } from './src/index.js';
+import worker, { tblDocLoad, dailyBackupIfDue } from './src/index.js';
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { zipStore, walk } from './src/archive.js';
@@ -603,6 +603,19 @@ const server = http.createServer(async (req, res) => {
 await storeInit();
 await warmCache();
 server.listen(PORT, () => console.log('[scout] listening on ' + PORT));
+
+/* النسخة الاحتياطية اليومية: موقت كل ساعة يشوف إذا النهاردة لسه مفيش نسخة.
+   من غير كده النسخة كانت بتتعمل بس لو حد فتح التطبيق، فالأيام الهادية تفوت. */
+async function dailyBackupTick() {
+  try {
+    const r = await withWriteLock(() => dailyBackupIfDue(envFor(), { reason: 'server' }));
+    if (r && r.taken) console.log('[backup] daily snapshot', r.rec.id, r.rec.bytes, 'bytes');
+  } catch (e) {
+    console.log('[backup] tick failed:', (e && e.message) || e);
+  }
+}
+dailyBackupTick();
+setInterval(dailyBackupTick, 3600000).unref();
 setInterval(() => {
   console.log('[store] memory keys:', CACHE.size, 'hits:', cacheHits, 'misses:', cacheMisses, 'ver:', verLocal);
 }, 300000).unref();

@@ -1696,7 +1696,7 @@
       whoList.forEach((w) => { chips += '<button class="chip ' + (LOG.who === w ? 'on' : '') + '" data-lw="' + esc2(w) + '">' + esc2(w) + '</button>'; });
       const logBody = rows.slice(0, 40).map((x) => lineRow(esc2(x.who) + '<span class="hint" style="display:block">' + esc2(x.device || '') + '</span>', esc2(dt(x.ts)))).join('') || '<div class="hint">مفيش دخول مسجل</div>';
       const bks = (bk.backups || []).slice().reverse().slice(0, 6);
-      const bkBody = (bks.map((b) => lineRow('نسخة', esc2(dt(b.ts)) + ' · ' + n(b.bytes) + ' بايت')).join('') || '<div class="hint">مفيش نسخ لسه — اعمل واحدة دلوقتي</div>') +
+      const bkBody = (bks.map((b) => lineRow('نسخة' + (b.auto ? ' تلقائية' : ' يدوية'), esc2(dt(b.ts)) + ' · ' + n(b.bytes) + ' بايت')).join('') || '<div class="hint">مفيش نسخ لسه — اعمل واحدة دلوقتي</div>') +
         '<button class="btn wide" id="bkNow" style="margin-top:10px">اعمل نسخة احتياطية دلوقتي</button>';
       const expBody = '<div class="grid2">' +
         '<button class="sec" data-exp="all"><div class="sec-h"><span class="sec-n">كل حاجة JSON</span></div><div class="sec-l">دفعات، مخزن، معسكر، تسجيلات</div></button>' +

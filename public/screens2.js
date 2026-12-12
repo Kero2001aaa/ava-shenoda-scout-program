@@ -97,12 +97,21 @@
       const backups = (res[0] && res[0].backups) || [];
       const years = (res[1] && res[1].years) || [];
       const last = backups.length ? backups[backups.length - 1] : null;
-      const lastTxt = last ? new Date(last.ts).toLocaleString('ar-EG') : 'مفيش نسخة';
+      const lastTxt = last ? new Date(last.ts).toLocaleString('ar-EG', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'مفيش نسخة';
+      const lastShort = last ? new Date(last.ts).toLocaleDateString('ar-EG', { day: '2-digit', month: '2-digit' }) : 'مفيش';
+      const today = new Date().toISOString().slice(0, 10);
+      const lastDay = last ? String(last.ts || '').slice(0, 10) : '';
+      const ageDays = last ? Math.floor((Date.now() - new Date(last.ts).getTime()) / 86400000) : -1;
+      const autoCnt = backups.filter((b) => b && b.auto).length;
+      const dayChip = lastDay === today
+        ? '<span class="chip free">اتعملت النهاردة</span>'
+        : (last ? '<span class="chip none">آخر نسخة بقالها ' + ar(Math.max(1, ageDays)) + ' يوم</span>' : '<span class="chip none">مفيش نسخة</span>');
+      const kindTxt = last ? (last.auto ? ' · تلقائية' : ' · يدوية') : '';
       root.innerHTML = `
-      <div class="stats">${big(lastTxt, 'آخر نسخة', last ? 'ok' : 'bad')}${big(ar(backups.length), 'نسخة محفوظة')}${big(ar(years.length), 'سنة متأرشفة')}</div>
-      ${C('نسخة احتياطية', line('نسخة تلقائي كل يوم', '<span class="chip none">مش متظبطة</span>') + line('نسخة بضغطة (ملف كامل)', '<button class="btn ghost sm" id="bkNow">نزّل دلوقتي</button>'), 'الأمان')}
+      <div class="stats">${big(lastShort, 'آخر نسخة', last ? 'ok' : 'bad')}${big(ar(backups.length), 'نسخة محفوظة')}${big(ar(years.length), 'سنة متأرشفة')}</div>
+      ${C('نسخة احتياطية', line('النسخة اليومية التلقائية', '<span class="chip free">شغالة · كل يوم ٤ الفجر</span>') + line('آخر نسخة', esc(lastTxt) + kindTxt) + line('حالة النهاردة', dayChip) + line('المحفوظ', ar(backups.length) + ' من ١٤ · تلقائي ' + ar(autoCnt)) + (last && last.tables ? line('اللي جوه النسخة', ar(last.tables) + ' جدول · ' + ar(last.people || 0) + ' فرد') : '') + line('نسخة بضغطة (ملف كامل)', '<button class="btn ghost sm" id="bkNow">نزّل دلوقتي</button>'), 'الأمان')}
       ${C('أرشيف السنين', years.length ? years.map((y) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>${esc(y.label || '')}</span><span class="chip none">${esc(y.people ? ar(y.people) + ' فرد' : 'مقفول')}</span></div>`).join('') : '<div class="empty">مفيش سنين مقفولة لسه</div>', ar(years.length) + ' سنة')}
-      <div class="card"><div class="hint">النسخة بتيجي ملف واحد فيه كل حاجة (أفراد، دفعات، مخزن، خزنة، سجل). مفيش نسخة تلقائية متظبطة لحد دلوقتي — بتتنزّل بضغطة.</div></div>`;
+      <div class="card"><div class="hint">النسخة بتيجي ملف واحد فيه كل حاجة (أفراد، دفعات، مخزن، خزنة، سجل). التلقائية بتتعمل كل يوم ٤ الفجر من غير ما حد يفتح التطبيق، وآخر ١٤ نسخة بتتحفظ.</div></div>`;
       const b = document.getElementById('bkNow');
       if (b) b.onclick = function () {
         fetch('/api/export?what=all').then(function (r) { return r.json(); }).then(function (d) {

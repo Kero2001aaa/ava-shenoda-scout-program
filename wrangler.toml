@@ -15,3 +15,7 @@ binding = "SCOUT_KV"
 id = "beb1933c26a44371847700b318d09c4e"
 
 # secret (not in the repo): SCOUT_PASS  ->  wrangler secret put SCOUT_PASS
+
+# النسخة الاحتياطية اليومية: ٢ الفجر UTC (٤ الفجر بتوقيت القاهرة)
+[triggers]
+crons = ["0 2 * * *"]
