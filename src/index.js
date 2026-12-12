@@ -6482,10 +6482,16 @@ if (p === "/api/master-pass" && req.method === "POST") {
     }
     {
       const isW = req.method !== "GET";
-      const g0 = actFor(p, req.method, sess);
-      let act = g0.act, writeNeedsEdit = g0.writeNeedsEdit;
-      if (act && !canSee(sess, act)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \xAB" + act + "\xBB", need: act, code: 403 }, 403);
-      if (writeNeedsEdit && !canWrite(sess, act)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u062A\u0639\u062F\u064A\u0644 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0639\u062F\u064A\u0644 \u0639\u0644\u0649 \xAB" + act + "\xBB", need: act, code: 403 }, 403);
+      // ملفات الواجهة الثابتة (HTML/CSS/JS/صور) مش بيانات: البوابة بتتحكم في الـAPI بس.
+      // من غير الاستثناء ده أي دور من غير «view» مبيقدرش يحمّل الواجهة أصلاً — كان بياخد 403 على members.js
+      // قبل ما يشوف أي رسالة. الصلاحيات على البيانات نفسها زي ما هي في الـAPI.
+      const isAssetPath = !p.startsWith("/api/") && /\.(js|css|html|png|jpe?g|svg|ico|webmanifest|woff2?)$/i.test(p);
+      if (!isAssetPath) {
+        const g0 = actFor(p, req.method, sess);
+        let act = g0.act, writeNeedsEdit = g0.writeNeedsEdit;
+        if (act && !canSee(sess, act)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0645\u0627\u0644\u0643\u0634 \u0635\u0644\u0627\u062D\u064A\u0629 \xAB" + act + "\xBB", need: act, code: 403 }, 403);
+        if (writeNeedsEdit && !canWrite(sess, act)) return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u062A\u0639\u062F\u064A\u0644 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0639\u062F\u064A\u0644 \u0639\u0644\u0649 \xAB" + act + "\xBB", need: act, code: 403 }, 403);
+      }
     }
     if (!p.startsWith("/api/")) {
       // أي مسار مش أصل حقيقي بيرجع 404 حقيقي — قبل كده كان بيرمي استثناء 1101

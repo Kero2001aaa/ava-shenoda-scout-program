@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>الأفراد — برنامج مجموعة أڤا شنودة</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header class="appbar">
+  <div class="wrap">
+    <div class="row">
+      <div class="brand"><b>الأفراد</b><span id="total-n">…</span></div>
+      <a class="iconbtn" href="#tab=alarms" aria-label="تنبيهات">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+      </a>
+      <a class="iconbtn" href="#tab=member&op=add" aria-label="إضافة فرد">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+      </a>
+    </div>
+    <div class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" placeholder="دوّر باسم الفرد أو رقم القيد أو التليفون" autocomplete="off">
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="filterrow"><label for="stage">المرحلة</label><select id="stage"></select></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="sec-h"><h2>النتيجة — <span id="count">…</span></h2><a href="#tab=members">ترتيب: القيد</a></div>
+  <div class="list" id="list"></div>
+  <button class="more" id="more" type="button" style="display:none">حمّل أكتر</button>
+</main>
+
+<nav class="tabs">
+  <div class="in">
+    <a class="tab on" href="#tab=members"><span class="bub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6S14 16 14.6 19"/><circle cx="17.5" cy="9" r="2.4"/><path d="M16 14.6c2.4.2 4 1.7 4.5 4.4"/></svg></span>الأفراد</a>
+    <a class="tab" href="#tab=finance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/></svg>الفلوس</a>
+    <a class="tab" href="#tab=attendance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M9 15l2 2 4-4"/></svg>الحضور</a>
+    <a class="tab" href="#tab=camp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 3 9h18L12 3Z"/><path d="M5 9v11h14V9"/><path d="M10 20v-6h4v6"/></svg>المعسكر</a>
+    <a class="tab" href="#tab=store"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8h16v12H4z"/><path d="M4 8 6 4h12l2 4"/><path d="M9 12h6"/></svg>المخزن</a>
+  </div>
+</nav>
+
+
+</body>
+</html>
+<script>
+function wait(ms){return new Promise(r=>setTimeout(r,ms))}
+async function run(){
+  await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({pass:'TestMaster123!'})});
+  await new Promise(res=>{const s=document.createElement('script');s.src='members.js';s.onload=res;document.body.appendChild(s)});
+  await wait(1500);
+  const out={};
+  out.first={rows:document.querySelectorAll('#list .mrow').length,count:document.getElementById('count').textContent,more:getComputedStyle(document.getElementById('more')).display};
+  out.money=[...document.querySelectorAll('#list .mrow')].slice(0,8).map(r=>r.textContent.replace(/\s+/g,' ').trim());
+  document.getElementById('more').click(); await wait(1200);
+  out.afterMore={rows:document.querySelectorAll('#list .mrow').length,more:getComputedStyle(document.getElementById('more')).display};
+  const z=[...document.querySelectorAll('#chips .chip')].find(b=>b.dataset.sector==='زهرات'); z.click(); await wait(1000);
+  out.sector={rows:document.querySelectorAll('#list .mrow').length,hash:location.hash,stageOptions:[...document.querySelectorAll('#stage option')].map(o=>o.value)};
+  const sel=document.getElementById('stage'); sel.value='اولي اعدادي'; sel.dispatchEvent(new Event('change')); await wait(1000);
+  out.stage={rows:document.querySelectorAll('#list .mrow').length,hash:location.hash,count:document.getElementById('count').textContent};
+  history.back(); await wait(1000);
+  out.back={rows:document.querySelectorAll('#list .mrow').length,hash:location.hash};
+  const pre=document.createElement('pre'); pre.id='out'; pre.textContent='RESULT '+JSON.stringify(out);
+  pre.style.cssText='position:fixed;inset:0;background:#000;color:#0f0;font-size:11px;z-index:9999;padding:8px;direction:ltr;text-align:left;white-space:pre-wrap;overflow:auto';
+  document.body.appendChild(pre);
+}
+window.addEventListener('load',run);
+</script>

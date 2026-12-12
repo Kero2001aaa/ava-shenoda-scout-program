@@ -69,3 +69,10 @@ body{font-family:'Tajawal',system-ui,sans-serif;background:var(--paper);color:va
 .tab svg{width:22px;height:22px}
 .tab.on{color:var(--teal)}
 .tab.on .bub{background:var(--teal-soft);border-radius:12px;padding:3px 12px}
+
+.filterrow{display:flex;align-items:center;gap:8px;padding:0 0 10px}
+.filterrow label{font-size:12px;color:var(--ink3);font-weight:700}
+.filterrow select{flex:1;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:9px 12px;font-family:inherit;font-size:13.5px;color:var(--ink2)}
+.more{display:block;width:100%;margin:12px 0 4px;padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--teal);font-family:'Cairo';font-weight:700;font-size:14px}
+.mi small.camp.ok{color:var(--teal)}
+.mi small.camp.due{color:var(--gold)}
