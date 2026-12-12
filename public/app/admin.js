@@ -160,7 +160,28 @@
     return true;
   }
 
+  function loadMonth() {
+    var m = (el('mmonth').value || '').slice(0, 7);
+    if (!m) return;
+    el('exportmonth').setAttribute('href', '/api/export/monthly?month=' + encodeURIComponent(m));
+    api('/api/export/monthly?month=' + encodeURIComponent(m) + '&format=json').then(function (j) {
+      var p = j.payments || {}, a = j.attendance || {};
+      el('m-n').textContent = num(p.n) + ' دفعة';
+      el('m-total').textContent = num(p.total) + ' ج';
+      el('m-meet').textContent = num(a.meetings) + ' اجتماع · ' + num(a.records) + ' تسجيل';
+    }).catch(function () {
+      el('m-n').textContent = '—'; el('m-total').textContent = '—'; el('m-meet').textContent = '—';
+    });
+  }
+
   function boot() {
+    var mm = el('mmonth');
+    if (mm) {
+      var now = new Date();
+      mm.value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+      mm.addEventListener('change', loadMonth);
+      loadMonth();
+    }
     api('/api/me').then(function (me) {
       if (applyNav(me) === false) return;
       loadAll();

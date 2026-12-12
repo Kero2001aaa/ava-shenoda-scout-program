@@ -3304,6 +3304,84 @@ async function docRoute(p, req, env, sess, u) {
       "content-disposition": 'attachment; filename="scout-doc-' + doc.updated_at.slice(0, 10) + '.json"',
       "cache-control": "no-store" } });
   }
+  if (p === "/api/export/monthly") {
+    /* التقرير الشهري المجمّع: نفس تعبيرات الشاشة (sheet_paid + دفعات التطبيق) ونفس مصادر الحضور.
+       بيرجّع JSON للمعاينة، أو .docx للتنزيل. */
+    const monthRaw = String(u.searchParams.get("month") || "").trim().slice(0, 7);
+    const monthOk = /^\d{4}-\d{2}$/.test(monthRaw) && Number(monthRaw.slice(5, 7)) >= 1 && Number(monthRaw.slice(5, 7)) <= 12;
+    if (u.searchParams.get("month") && !monthOk) return bad("الشهر لازم يكون بصيغة YYYY-MM", 400);
+    const month = monthOk ? monthRaw : (new Date()).toISOString().slice(0, 7);
+    const scM2 = scopeSectorOf(sess);
+    const wM = scM2 ? " AND m.sector = ? " : " ";
+    const bM = scM2 ? [scM2] : [];
+    const startM = month + "-01";
+    const endM = (() => { const d = new Date(month + "-01T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() + 1); return d.toISOString().slice(0, 10); })();
+    let payBy = [], payTot = { n: 0, total: 0 }, attBy = [], attTot = { meetings: 0, records: 0 }, memTot = { n: 0 };
+    if (tablesMode(env)) {
+      payBy = ((await env.DB.prepare("SELECT COALESCE(m.sector,'بدون قطاع') AS sector, COUNT(*) AS n, COALESCE(SUM(p.amount),0) AS total FROM rel_payment p LEFT JOIN members m ON m.id = p.member_id WHERE p.voided::text = '0' AND p.ts >= ? AND p.ts < ? " + wM + " GROUP BY 1 ORDER BY total DESC").bind(startM, endM, ...bM).all()).results) || [];
+      payTot = (await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(p.amount),0) AS total FROM rel_payment p LEFT JOIN members m ON m.id = p.member_id WHERE p.voided::text = '0' AND p.ts >= ? AND p.ts < ? " + wM).bind(startM, endM, ...bM).first()) || { n: 0, total: 0 };
+      attBy = ((await env.DB.prepare("SELECT COALESCE(m.sector,'بدون قطاع') AS sector, COUNT(DISTINCT a.meeting_date) AS meetings, COUNT(*) AS records FROM rel_attendance a LEFT JOIN members m ON m.id = a.member_id WHERE a.meeting_date >= ? AND a.meeting_date < ? " + wM + " GROUP BY 1 ORDER BY records DESC").bind(startM, endM, ...bM).all()).results) || [];
+      attTot = (await env.DB.prepare("SELECT COUNT(DISTINCT a.meeting_date) AS meetings, COUNT(*) AS records FROM rel_attendance a LEFT JOIN members m ON m.id = a.member_id WHERE a.meeting_date >= ? AND a.meeting_date < ? " + wM).bind(startM, endM, ...bM).first()) || { meetings: 0, records: 0 };
+      memTot = (await env.DB.prepare("SELECT COUNT(*) AS n FROM members m WHERE 1=1 " + wM).bind(...bM).first()) || { n: 0 };
+    } else {
+      const docM = await dataDoc(env);
+      const memM = (docM.members || []).filter((m) => !scM2 || String(m.sector || "") === scM2);
+      memTot = { n: memM.length };
+      (docM.payments || []).forEach((pm) => {
+        if (pm.voided) return;
+        const t = String(pm.ts || "").slice(0, 10);
+        if (!(t >= startM && t < endM)) return;
+        const mem = memM.find((m) => Number(m.id) === Number(pm.memberId));
+        if (!mem) return;
+        const sec = String(mem.sector || "بدون قطاع");
+        let row = payBy.find((x) => x.sector === sec);
+        if (!row) { row = { sector: sec, n: 0, total: 0 }; payBy.push(row); }
+        row.n++; row.total += Number(pm.amount || 0);
+        payTot.n++; payTot.total += Number(pm.amount || 0);
+      });
+    }
+    const payload = {
+      month,
+      members: { n: Number(memTot.n || 0) },
+      payments: { n: Number(payTot.n || 0), total: Number(payTot.total || 0), bySector: payBy.map((x) => ({ sector: x.sector, n: Number(x.n || 0), total: Number(x.total || 0) })) },
+      attendance: { meetings: Number(attTot.meetings || 0), records: Number(attTot.records || 0), bySector: attBy.map((x) => ({ sector: x.sector, meetings: Number(x.meetings || 0), records: Number(x.records || 0) })) },
+      src: tablesMode(env) ? "tables" : "doc"
+    };
+    if (String(u.searchParams.get("format") || "") === "json") return json(payload);
+    const xh2 = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const para2 = (txt, bold) => '<w:p><w:pPr><w:bidi/>' + (bold ? '<w:rPr><w:b/></w:rPr>' : "") + '</w:pPr><w:r>' + (bold ? '<w:rPr><w:b/></w:rPr>' : "") + '<w:t xml:space="preserve">' + xh2(txt) + "</w:t></w:r></w:p>";
+    const cell2 = (txt, bold, w) => '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/></w:tcPr>' + para2(txt, bold) + "</w:tc>";
+    const row2 = (cells, head, widths) => "<w:tr>" + cells.map((c, i) => cell2(c, head, widths[i])).join("") + "</w:tr>";
+    const tbl2 = (rows, widths) => '<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="' + widths.reduce((a, b) => a + b, 0) + '" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders>' +
+      ["top", "left", "bottom", "right", "insideH", "insideV"].map((b) => '<w:' + b + ' w:val="single" w:sz="6" w:color="C9CFCB"/>').join("") +
+      "</w:tblBorders></w:tblPr><w:tblGrid>" + widths.map((w) => '<w:gridCol w:w="' + w + '"/>').join("") + "</w:tblGrid>" + rows.join("") + "</w:tbl>";
+    const n2 = (v) => String(Math.round(Number(v || 0)));
+    const W3 = [3400, 2000, 2200];
+    let body2 = para2("برنامج مجموعة أڤا شنودة", true) + para2("التقرير الشهري — " + month) + para2("");
+    body2 += para2("ملخّص الشهر", true);
+    body2 += para2("عدد الأفراد المسجّلين: " + n2(payload.members.n));
+    body2 += para2("عدد الدفعات: " + n2(payload.payments.n) + " · إجمالي المحصّل: " + n2(payload.payments.total) + " جنيه");
+    body2 += para2("الاجتماعات: " + n2(payload.attendance.meetings) + " · تسجيلات الحضور: " + n2(payload.attendance.records));
+    body2 += para2("");
+    body2 += para2("الدفعات حسب القطاع", true);
+    body2 += tbl2([row2(["القطاع", "عدد الدفعات", "الإجمالي"], true, W3)].concat(
+      payload.payments.bySector.map((x) => row2([String(x.sector), n2(x.n), n2(x.total)], false, W3))
+    ).concat([row2(["الإجمالي", n2(payload.payments.n), n2(payload.payments.total)], true, W3)]), W3);
+    body2 += para2("");
+    body2 += para2("الحضور حسب القطاع", true);
+    body2 += tbl2([row2(["القطاع", "اجتماعات", "تسجيلات"], true, W3)].concat(
+      payload.attendance.bySector.map((x) => row2([String(x.sector), n2(x.meetings), n2(x.records)], false, W3))
+    ).concat([row2(["الإجمالي", n2(payload.attendance.meetings), n2(payload.attendance.records)], true, W3)]), W3);
+    const docXml2 = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body2 +
+      '<w:sectPr><w:bidi/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>';
+    const ct2 = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
+    const rels2 = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
+    return new Response(zipOf([["[Content_Types].xml", ct2], ["_rels/.rels", rels2], ["word/document.xml", docXml2]]), { status: 200, headers: {
+      "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "content-disposition": 'attachment; filename="scout-monthly-' + month + '.docx"',
+      "cache-control": "no-store" } });
+  }
   if (p === "/api/export/word") {
     /* مستند Word حقيقي (.docx) من غير أي مكتبة خارجية: ZIP مبني بـzlib المدمج في Node،
        والمحتوى XML بسيط. مفيش تبعيات على السيرفر خالص. */
