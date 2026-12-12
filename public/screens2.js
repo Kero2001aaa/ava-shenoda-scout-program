@@ -340,7 +340,7 @@
         ${pend.length ? pend.map((r) => `
           <div class="card">
             <div class="row between"><b>${r.memberName || "فرد"}</b><span class="chip">${F[r.field] || r.field}</span></div>
-            <div class="hint" style="margin:6px 0">من <b>${r.oldValue || "—"}</b> لـ <b>${r.value || "—"}</b></div>
+            ${(r.changes && r.changes.length ? r.changes : [{ field: r.field, oldValue: r.oldValue, value: r.value }]).map((c) => `<div class="hint" style="margin:4px 0">${F[c.field] || c.field}: من <b>${c.oldValue || "—"}</b> لـ <b>${c.value || "—"}</b></div>`).join("")}
             <div class="hint">السبب: ${r.reason || "—"}</div>
             <div class="hint">طلبه: ${r.byName || r.by || "—"} · ${String(r.at || "").slice(0, 16).replace("T", " ")}</div>
             <div style="display:flex;gap:8px;margin-top:10px">

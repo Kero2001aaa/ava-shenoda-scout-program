@@ -1236,35 +1236,107 @@
       window.__splitLock = false;
     }, 500);
   };
-  /* G-3: بلوك «طلب تعديل» في كارت الفرد — بيظهر للدور اللي مش مسموح له يعدّل،
-     وبيعرض حالة طلباته (معلّق / اتوافق / اترفض). */
+  /* G-3: بلوك «طلب تعديل» في كارت الفرد — حقول من قايمة، أكتر من حقل، وتحقق قبل الإرسال */
+  const REQ_F = { name: 'الاسم', phone1: 'التليفون', phone2: 'تليفون تاني', phone3: 'تليفون تالت', nid: 'الرقم القومي', birth: 'تاريخ الميلاد (سنة-شهر-يوم)', school: 'المدرسة', address: 'العنوان', area: 'المنطقة', stage: 'المرحلة', gender: 'النوع', status: 'الحالة' };
+  const digitsOf = function (v) { return String(v == null ? '' : v).replace(/[^\d]/g, ''); };
+  const nidBirthOf = function (v) {
+    const s2 = digitsOf(v);
+    if (s2.length !== 14) return '';
+    const y = (s2[0] === '2' ? 1900 : 2000) + Number(s2.slice(1, 3));
+    return String(y) + '-' + s2.slice(3, 5) + '-' + s2.slice(5, 7);
+  };
+  const reqCheck = function (k, v, md) {
+    const val = String(v == null ? '' : v).trim();
+    if (!val) return 'اكتب القيمة الجديدة';
+    if (k === 'phone1' || k === 'phone2' || k === 'phone3') {
+      if (!/^01\d{9}$/.test(val)) return 'التليفون لازم ١١ رقم ويبدأ بـ0 (زي 01012345678)';
+    }
+    if (k === 'nid') {
+      if (digitsOf(val).length !== 14) return 'الرقم القومي لازم ١٤ رقم بالظبط';
+      const s3 = digitsOf(val);
+      if (s3[0] !== '2' && s3[0] !== '3') return 'الرقم القومي مش صحيح: خانة القرن لازم ٢ أو ٣';
+      const mm = Number(s3.slice(3, 5)), dd = Number(s3.slice(5, 7));
+      if (mm < 1 || mm > 12) return 'الرقم القومي مش صحيح: الشهر غلط';
+      if (dd < 1 || dd > 31) return 'الرقم القومي مش صحيح: اليوم غلط';
+      const bd = (md && md.birth) || '';
+      if (bd && nidBirthOf(s3) && nidBirthOf(s3) !== bd) return 'الرقم القومي مش مطابق لتاريخ الميلاد في الكارت (' + bd + ')';
+    }
+    if (k === 'birth') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return 'تاريخ الميلاد شكله سنة-شهر-يوم (زي 2012-05-14)';
+      const nidNow = (md && md.nid) || '';
+      if (nidNow && nidBirthOf(nidNow) && nidBirthOf(nidNow) !== val) return 'تاريخ الميلاد مش مطابق للرقم القومي في الكارت (' + nidBirthOf(nidNow) + ')';
+    }
+    if (k === 'name' && val.length > 80) return 'الاسم طويل أوي';
+    if (val.length > 300) return 'القيمة طويلة أوي';
+    return '';
+  };
   const prevCardReq = S.card;
   S.card = function (root) {
-    if (typeof prevCardReq === 'function') prevCardReq(root);
-    const p2 = hashParts();
-    const id2 = p2.q.id;
+    const preId = String(window.__CARD_ID || "");
+    if (typeof prevCardReq === "function") prevCardReq(root);
+    /* الفرد من اللي اتخزن قبل الرسم أو من العنوان (#card?id=..) */
+    let id2 = preId;
+    if (!id2) {
+      const hh = String(location.hash || "");
+      const qi = hh.indexOf("?");
+      const qs2 = qi >= 0 ? hh.slice(qi + 1) : "";
+      const mm2 = qs2.match(/(?:^|&)id=([^&]+)/);
+      if (mm2) id2 = decodeURIComponent(mm2[1]);
+    }
     if (!id2) return;
-    if (window.ME_PERMS && window.ME_PERMS.edit === 'edit') return;
+    if (window.ME_PERMS && window.ME_PERMS.req_make === 'none') return;
     setTimeout(function () {
       const page = document.getElementById('page') || root;
       if (!page || page.querySelector('#reqBox')) return;
       const chips = page.querySelector('.chips');
       if (!chips) return;
+      /* الكارت بيرسم زرار «تعديل البيانات» للي عنده صلاحية تعديل مباشر — فمش محتاج طلب */
       const ce = page.querySelector('#cEdit');
-      if (ce) ce.remove();
-      const F = { name: 'الاسم', phone1: 'التليفون', phone2: 'تليفون تاني', birth: 'تاريخ الميلاد', school: 'المدرسة', address: 'العنوان', area: 'المنطقة', stage: 'المرحلة', gender: 'النوع', status: 'الحالة' };
+      if (ce) return;
+      let MD = null;
       const box = document.createElement('div');
       box.id = 'reqBox';
       box.className = 'card';
       box.innerHTML = '<div class="cardhead"><b>طلب تعديل</b></div>' +
-        '<div class="hint">مش مسموح لك تعدّل على طول — ابعت الطلب وحد بصلاحية الاعتماد يوافق عليه، والتعديل يتطبق لوحده.</div>' +
-        '<div style="margin-top:8px"><select class="in" id="reqField">' + Object.keys(F).map(function (k) { return '<option value="' + k + '">' + F[k] + '</option>'; }).join('') + '</select></div>' +
+        '<div class="hint">اختار الحقول اللي محتاجة تتغير. الطلب بيروح لحد بصلاحية الاعتماد، ولو وافق بيتطبق لوحده.</div>' +
+        '<div style="margin-top:10px"><select class="in" id="reqField">' + Object.keys(REQ_F).map(function (k) { return '<option value="' + k + '">' + REQ_F[k] + '</option>'; }).join('') + '</select></div>' +
         '<div style="margin-top:8px"><input class="in" id="reqVal" placeholder="القيمة الجديدة"></div>' +
+        '<div id="reqErr" class="hint" style="color:#b42318;margin-top:6px"></div>' +
+        '<div style="margin-top:8px"><button class="btn ghost sm" id="reqAdd">أضف الحقل للطلب</button></div>' +
+        '<div id="reqList" style="margin-top:10px"></div>' +
         '<div style="margin-top:8px"><input class="in" id="reqWhy" placeholder="سبب التغيير (مطلوب)"></div>' +
         '<div style="margin-top:10px"><button class="btn wide" id="reqSend">ابعت الطلب</button></div>' +
         '<div id="reqStat" class="hint" style="margin-top:8px"></div>';
       const firstCard = page.querySelector('.card');
       if (firstCard && firstCard.parentNode) firstCard.parentNode.insertBefore(box, firstCard.nextSibling);
+      const changes = {};
+      const drawList = function () {
+        const el = document.getElementById('reqList');
+        if (!el) return;
+        const ks = Object.keys(changes);
+        if (!ks.length) { el.innerHTML = '<div class="hint">مفيش حقول مضافة لسه.</div>'; return; }
+        el.innerHTML = ks.map(function (k) {
+          return '<div class="row between" style="padding:6px 0;border-bottom:1px solid #f1f2f6"><span>' + REQ_F[k] + ' ← <b>' + changes[k] + '</b></span><button class="chip" data-del="' + k + '">شيل</button></div>';
+        }).join('');
+        el.querySelectorAll('[data-del]').forEach(function (b) {
+          b.onclick = function () { delete changes[b.dataset.del]; drawList(); };
+        });
+      };
+      drawList();
+      fetch('/api/card?id=' + encodeURIComponent(id2) + '&x=' + Math.random(), { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) { MD = (d && d.member) || null; });
+      const errEl = function (m) { const e = document.getElementById('reqErr'); if (e) e.textContent = m || ''; };
+      document.getElementById('reqAdd').onclick = function () {
+        const k = document.getElementById('reqField').value;
+        const v = document.getElementById('reqVal').value;
+        const e = reqCheck(k, v, MD);
+        if (e) { errEl(e); return; }
+        errEl('');
+        changes[k] = String(v).trim();
+        document.getElementById('reqVal').value = '';
+        drawList();
+      };
       const stat = function () {
         fetch('/api/editreq/mine?member=' + encodeURIComponent(id2) + '&x=' + Math.random(), { cache: 'no-store' })
           .then(function (r) { return r.ok ? r.json() : null; })
@@ -1275,25 +1347,33 @@
             if (!it.length) { el.textContent = 'مفيش طلبات لسه على الفرد ده.'; return; }
             el.innerHTML = it.slice(0, 5).map(function (x) {
               const st = x.status === 'approved' ? 'اتوافق واتطبق' : x.status === 'rejected' ? 'اترفض' : 'مستني القرار';
-              return '<div style="padding:4px 0;border-bottom:1px solid #f1f2f6">' + (F[x.field] || x.field) + ' ← ' + (x.value || '—') + ' · <b>' + st + '</b></div>';
+              const chs = (x.changes || []).map(function (c) { return (REQ_F[c.field] || c.field) + ' ← ' + (c.value || '—'); }).join(' · ');
+              return '<div style="padding:4px 0;border-bottom:1px solid #f1f2f6">' + (chs || REQ_F[x.field] || x.field) + ' · <b>' + st + '</b></div>';
             }).join('');
           });
       };
       stat();
       const send = document.getElementById('reqSend');
       send.onclick = function () {
-        const field = document.getElementById('reqField').value;
-        const value = document.getElementById('reqVal').value;
-        const reason = document.getElementById('reqWhy').value;
+        errEl('');
+        const ks = Object.keys(changes);
+        if (!ks.length) { errEl('أضف حقل واحد على الأقل للطلب'); return; }
+        for (let i = 0; i < ks.length; i++) {
+          const e = reqCheck(ks[i], changes[ks[i]], MD);
+          if (e) { errEl(REQ_F[ks[i]] + ': ' + e); return; }
+        }
+        const why = document.getElementById('reqWhy').value;
+        if (!String(why).trim()) { errEl('اكتب سبب التغيير'); return; }
         send.disabled = true;
-        fetch('/api/editreq', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ member: Number(id2), field: field, value: value, reason: reason }) })
+        fetch('/api/editreq', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ member: Number(id2), changes: changes, reason: why }) })
           .then(function (r) { return r.json(); })
           .then(function (d) {
             send.disabled = false;
-            if (d && d.error) { if (window.toast) window.toast(d.error); else alert(d.error); return; }
+            if (d && d.error) { errEl(d.error); return; }
             if (window.toast) window.toast('الطلب اتبعت — هتشوف الرد هنا');
-            document.getElementById('reqVal').value = '';
+            Object.keys(changes).forEach(function (k) { delete changes[k]; });
             document.getElementById('reqWhy').value = '';
+            drawList();
             stat();
           });
       };

@@ -30,7 +30,9 @@ def req(path, tok=None, body=None, method=None):
 
 mas = open("/tmp/tok_master_fx.txt").read().strip()
 # حساب دور محدود للتجربة: بيتعمل مرة واحدة بكلمة سر معروفة وبيدخل عادي
-LIM_USER, LIM_PASS = "reqtester", "ReqTest123!"
+import time as _t
+SUF = str(int(_t.time()) % 100000)
+LIM_USER, LIM_PASS = "reqtester" + SUF, "ReqTest123!"
 
 
 def login_user(u, pw):
@@ -52,7 +54,7 @@ subprocess.run(["psql", URI, "-At", "-c", "delete from meta where k = 'edit_requ
 
 st_a, accs = req("/api/accounts", mas)
 if not any((a.get("user") == LIM_USER) for a in (accs.get("accounts") or [])):
-    req("/api/accounts", mas, {"op": "add", "user": LIM_USER, "name": "قايد قطاع تجريبي", "pass": LIM_PASS, "perms": {"view": "view", "edit": "view", "money": "none", "export": "none", "nid": "none", "health": "none", "accounts": "none", "notes": "none", "audit": "none", "resets": "none", "store_approve": "none", "req_approve": "none"}})
+    req("/api/accounts", mas, {"op": "add", "user": LIM_USER, "name": "قايد قطاع تجريبي", "pass": LIM_PASS, "perms": {"view": "view", "edit": "view", "money": "none", "export": "none", "nid": "none", "health": "none", "accounts": "none", "notes": "none", "audit": "none", "resets": "none", "store_approve": "none", "req_approve": "none", "req_make": "view"}})
 lim = login_user(LIM_USER, LIM_PASS)
 chk("حساب الدور المحدود دخل بجلسة سليمة", bool(lim), "")
 
@@ -64,12 +66,13 @@ old_phone = rows[0].get("phone1") if rows else ""
 chk("لقينا فرد نجرّب عليه", bool(mid), mid)
 
 # ١) قايد قطاع (دور محدود) بيعمل طلب
-st, j = req("/api/editreq", lim, {"member": mid, "field": "phone1", "value": "01000000001", "reason": "الرقم القديم مش شغال"})
+st, j = req("/api/editreq", lim, {"member": mid, "changes": {"phone1": "01000000001", "school": "مدرسة تجريبية"}, "reason": "الرقم القديم مش شغال"})
 chk("الدور المحدود يقدر يبعت طلب", st == 200 and (j.get("request") or {}).get("status") == "pending", st)
 rid = (j.get("request") or {}).get("id", "")
 chk("الطلب متسجل بمعرّف وحالة معلّقة", bool(rid), rid)
 chk("الطلب مسجّل اسم صاحبه", bool((j.get("request") or {}).get("by")), (j.get("request") or {}).get("by"))
-chk("الطلب محفوظ القيمة القديمة", (j.get("request") or {}).get("oldValue") == str(old_phone or ""), (j.get("request") or {}).get("oldValue"))
+chk("الطلب محفوظ القيمة القديمة", any((c.get("oldValue") == str(old_phone or "")) for c in ((j.get("request") or {}).get("changes") or [])), (j.get("request") or {}).get("changes"))
+chk("الطلب شايل أكتر من حقل", len((j.get("request") or {}).get("changes") or []) == 2, len((j.get("request") or {}).get("changes") or []))
 
 # ٢) نفس الطلب تاني = مرفوض (معلّق موجود)
 st, j = req("/api/editreq", lim, {"member": mid, "field": "phone1", "value": "01000000002", "reason": "تاني"})
@@ -114,7 +117,7 @@ st, j = req("/api/editreq/decide", mas, {"id": rid, "action": "approve"})
 chk("اعتماد طلب متحسم تاني بيترفض ٤٠٩", st == 409, st)
 
 # ١٠) رفض طلب
-st, j = req("/api/editreq", lim, {"member": mid, "field": "school", "value": "مدرسة تجريبية", "reason": "اسم المدرسة غلط"})
+st, j = req("/api/editreq", lim, {"member": mid, "changes": {"school": "مدرسة تانية"}, "reason": "اسم المدرسة غلط"})
 rid2 = (j.get("request") or {}).get("id", "")
 st, j = req("/api/editreq/decide", mas, {"id": rid2, "action": "reject", "note": "مش متأكد"})
 chk("الرفض نجح والحالة rejected", st == 200 and (j.get("request") or {}).get("status") == "rejected", st)
@@ -126,8 +129,25 @@ st, j = req("/api/editreq", mas, {"member": mid, "field": "name", "value": "اس
 chk("صاحب صلاحية التعديل بيتبلّه عدّل على طول (٤٠٠)", st == 400, st)
 
 # ١٢) قيم غلط بترفض
-st, j = req("/api/editreq", lim, {"member": mid, "field": "phone1", "value": "123", "reason": "س"})
+st, j = req("/api/editreq", lim, {"member": mid, "changes": {"phone1": "123"}, "reason": "س"})
 chk("رقم تليفون غلط بيترفض ٤٠٠", st == 400, st)
+st, j = req("/api/editreq", lim, {"member": mid, "changes": {"phone1": "21012345678"}, "reason": "س"})
+chk("تليفون مايبدأش بـ0 بيترفض ٤٠٠", st == 400, st)
+st, j = req("/api/editreq", lim, {"member": mid, "changes": {"nid": "12345"}, "reason": "س"})
+chk("رقم قومي أقل من ١٤ رقم بيترفض ٤٠٠", st == 400, st)
+st, j = req("/api/editreq", lim, {"member": mid, "changes": {"nid": "29901011234567", "birth": "2012-05-14"}, "reason": "س"})
+chk("رقم قومي مش مطابق للميلاد بيترفض ٤٠٠", st == 400 and "مطابق" in (j.get("error") or ""), "%s %s" % (st, j.get("error")))
+st, j = req("/api/editreq", lim, {"member": mid, "changes": {}, "reason": "س"})
+chk("طلب من غير حقول بيترفض ٤٠٠", st == 400, st)
+
+# صلاحية «طلب تعديل»: حساب من غيرها مايقدرش يبعت
+req("/api/accounts", mas, {"op": "add", "user": "noreq" + SUF, "name": "بلا صلاحية طلب", "pass": "NoReq123!", "perms": {"view": "view", "edit": "view", "req_make": "none", "req_approve": "none", "accounts": "none"}})
+noreq = login_user("noreq" + SUF, "NoReq123!")
+if noreq:
+    st, j = req("/api/editreq", noreq, {"member": mid, "changes": {"school": "مدرسة"}, "reason": "س"})
+    chk("حساب من غير صلاحية «طلب تعديل» بيترفض ٤٠٣", st == 403, st)
+else:
+    chk("حساب من غير صلاحية «طلب تعديل» بيترفض ٤٠٣", False, "الحساب مادخلش")
 
 # ١٣) السجل
 src = open(os.path.join(ROOT, "src", "index.js"), encoding="utf-8").read()

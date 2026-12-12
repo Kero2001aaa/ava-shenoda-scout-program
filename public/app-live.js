@@ -2535,7 +2535,7 @@
   const who = () => (typeof viewerName === 'function' ? viewerName() : 'أدمن');
   const dt = (ts) => { try { return new Date(ts).toLocaleDateString('ar-EG'); } catch (e) { return ts || ''; } };
   const ROLES = ['أدمن', 'قائد قطاع', 'قائد مجموعة'];
-  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كلمة سر مؤقتة'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل'], ['store_approve', 'يعتمد رجوع العهدة'], ['req_approve', 'يعتمد طلبات التعديل']];
+  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كلمة سر مؤقتة'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل'], ['store_approve', 'يعتمد رجوع العهدة'], ['req_approve', 'يعتمد طلبات التعديل'], ['req_make', 'يطلب تعديل بيانات']];
   const DEF = {
     yearStart: '2026-09-01', yearEnd: '2027-08-31',
     freezeLevel: 'sheet',
@@ -2592,7 +2592,7 @@
   const C = (t, body, sub) => '<div class="card"><div class="sec-h"><span class="sec-n">' + t + '</span>' + (sub ? '<span class="sec-c">' + sub + '</span>' : '') + '</div>' + (body || '') + '</div>';
   const api = (p, o) => fetch(p, o).then((r) => r.json());
   const post = (p, b) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
-  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كلمة سر مؤقتة'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل'], ['store_approve', 'يعتمد رجوع العهدة'], ['req_approve', 'يعتمد طلبات التعديل']];
+  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كلمة سر مؤقتة'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل'], ['store_approve', 'يعتمد رجوع العهدة'], ['req_approve', 'يعتمد طلبات التعديل'], ['req_make', 'يطلب تعديل بيانات']];
   const BASE_ROLES = [
     { id: 'r1', name: 'أدمن', perms: { view: 'edit', edit: 'edit', add: 'edit', del: 'edit', money: 'edit', paid: 'edit', export: 'edit', nid: 'edit', health: 'edit', accounts: 'edit', resets: 'edit', store_approve: 'edit' } },
     { id: 'r2', name: 'قائد قطاع', perms: { view: 'edit', edit: 'edit', add: 'edit', del: 'none', money: 'edit', paid: 'edit', export: 'none', nid: 'none', health: 'edit', accounts: 'none' } },
@@ -3601,7 +3601,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   const api = (p, o) => fetch(p, o).then((r) => r.json());
   const post = (p, b) => api(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
   const C = (t, body, sub) => '<div class="card"><div class="sec-h"><span class="sec-n">' + t + '</span>' + (sub ? '<span class="sec-c">' + sub + '</span>' : '') + '</div>' + (body || '') + '</div>';
-  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كلمة سر مؤقتة'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل'], ['store_approve', 'يعتمد رجوع العهدة'], ['req_approve', 'يعتمد طلبات التعديل']];
+  const ACTS = [['view', 'يشوف'], ['edit', 'يعدّل'], ['add', 'يضيف'], ['del', 'يحذف'], ['money', 'يسجل فلوس'], ['paid', 'يشوف المدفوع'], ['export', 'يصدّر'], ['nid', 'يشوف الرقم القومي'], ['health', 'يشوف الصحي'], ['accounts', 'يدير الحسابات'], ['resets', 'كلمة سر مؤقتة'], ['notes', 'الملاحظات'], ['audit', 'يشوف السجل'], ['store_approve', 'يعتمد رجوع العهدة'], ['req_approve', 'يعتمد طلبات التعديل'], ['req_make', 'يطلب تعديل بيانات']];
   const LVC = { none: 'ممنوع', view: 'قراءة', edit: 'كامل' };
   const n = (x) => String(Number(x || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const S = (window.SCREENS = window.SCREENS || {});

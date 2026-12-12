@@ -456,7 +456,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   const bits2 = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode(String(salt)), iterations: 1e5, hash: "SHA-256" }, key, 256);
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
-var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit", req_approve: "edit" };
+var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit", req_approve: "edit", req_make: "edit" };
 /* صلاحيات حساب القمة: نفس FULL_PERMS ومعاها المفاتيح اللي كانت للماستر بس (كلمة سر مؤقتة، السجل، الملاحظات، الهيكل، الإعدادات، كلمة سر الأدمن). */
 var TOP_PERMS = Object.assign({}, FULL_PERMS, { resets: "edit", notes: "edit", audit: "edit", ownerpass: "edit", struct: "edit", settings: "edit" });
 var BUILD_STAMP = "2026-12-09-abs-12";
@@ -1159,7 +1159,7 @@ var getSession = /* @__PURE__ */ __name(async (req, env) => {
   if (ex && ex.perms) eff = Object.assign(eff, ex.perms);
   if (!eff.notes) eff.notes = eff.edit || "none";
   // audit is admin-only (accounts) or granted explicitly from the matrix; no implicit view level
-  return { kind: "account", uid: acc.id, name: acc.name, user: acc.user, role: role.name, roleId: acc.roleId || "", sector: acc.sector || "", perms: eff, temp: !!rec.temp, codeKey: rec.codeKey || "" };
+  return { kind: "account", uid: acc.id, name: acc.name, user: acc.user, role: role.name, roleId: acc.roleId || "", sector: acc.sector || "", memberKey: acc.memberKey || "", perms: eff, temp: !!rec.temp, codeKey: rec.codeKey || "" };
 }, "getSession");
 // ===== Layer 10: نطاق قائد القطاع — السياق بيتقفل على قطاعه على السيرفر =====
 var NO_SCOPE_SECTOR = "__no_sector__";
@@ -1190,7 +1190,7 @@ var lv = /* @__PURE__ */ __name((sess, act) => {
 // lv(sess, act) === "view" || lv(sess, act) === "edit"
 // الصلاحيات بتتفرض على السيرفر: none ممنوع، view قراءة، edit تعديل كامل.
 // جلسة الزائر (قراءة عامة) بتفضل بتقرا زي ما هي بالظبط، ومبتكتبش.
-var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes", "audit", "ownerpass", "resets", "store_approve", "req_approve"];
+var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes", "audit", "ownerpass", "resets", "store_approve", "req_approve", "req_make"];
 var canSee = /* @__PURE__ */ __name((sess, act) => {
   if (!sess) return false;
   // الزائر بياخد صلاحياته من perms بتاعته بالظبط، مش "أي حاجة": التليفونات والرقم القومي
@@ -2241,7 +2241,7 @@ var memberPatchCheck = /* @__PURE__ */ __name((patch) => {
 }, "memberPatchCheck");
 /* G-3: طلبات التعديل من الأدوار المحدودة — قرار صاحب المشروع: قايمة طلبات جوه التطبيق،
    الاعتماد بيتطبق لوحده على كارت الفرد، وصاحب الطلب بيشوف الرد في الكارت. */
-var REQ_FIELDS = ["name", "phone1", "phone2", "phone3", "birth", "school", "address", "area", "stage", "gender", "status"];
+var REQ_FIELDS = ["name", "phone1", "phone2", "phone3", "nid", "birth", "school", "address", "area", "stage", "gender", "status"];
 async function editReqLoad(env) { try { const v = await kvJson(env, "edit_requests", []); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
 async function editReqSave(env, list) { return kvPut(env, "edit_requests", Array.isArray(list) ? list : []); }
 var MEMBER_FIELDS = {
@@ -3621,28 +3621,58 @@ async function docRoute(p, req, env, sess, u) {
     });
     return json({ total: list.length, rows, src: "kv-doc" });
   }
-  /* ===== طلبات التعديل (G-3) ===== */
+  /* ===== طلبات التعديل (G-3) — قرار صاحب المشروع: الخيار ١ + متطلباته ===== */
   if (p === "/api/editreq" && req.method === "POST") {
     const bQ = await req.json().catch(() => ({}));
     const memQ = Number(bQ.member || bQ.id || 0);
-    const fldQ = String(bQ.field || "").trim();
-    const valQ = bQ.value == null ? "" : String(bQ.value).trim().slice(0, 300);
     const whyQ = String(bQ.reason || "").trim().slice(0, 300);
+    /* الطلب بياخد أكتر من حقل: changes = {حقل: قيمة}. والشكل القديم (field + value) بيتفهم برضه */
+    let chQ = bQ.changes && typeof bQ.changes === "object" ? bQ.changes : null;
+    if (!chQ && bQ.field) { chQ = {}; chQ[String(bQ.field)] = bQ.value; }
+    chQ = chQ || {};
+    const keysQ = Object.keys(chQ).filter((k) => chQ[k] != null && String(chQ[k]).trim() !== "");
     if (!memQ) return bad("محتاج تحدد الفرد");
-    if (REQ_FIELDS.indexOf(fldQ) < 0) return json({ error: "الحقل ده مش من الحقول اللي بتتطلب", field: "field", code: 400 }, 400);
+    if (!keysQ.length) return json({ error: "اختار حقل واحد على الأقل", field: "changes", code: 400 }, 400);
     if (!whyQ) return json({ error: "اكتب سبب التغيير", field: "reason", code: 400 }, 400);
-    const fQ = MEMBER_FIELDS[fldQ];
-    if (fQ && fQ.check) { const eQ = fQ.check(valQ); if (eQ) return json({ error: eQ, field: fldQ, code: 400 }, 400); }
-    if (valQ.length > ((fQ && fQ.max) || 200)) return json({ error: "القيمة طويلة أوي", field: fldQ, code: 400 }, 400);
+    if (keysQ.length > 8) return json({ error: "الطلب أقصاه ٨ حقول", field: "changes", code: 400 }, 400);
     if (canWrite(sess, "edit")) return json({ error: "عندك صلاحية تعديل مباشر — عدّل من كارت الفرد على طول", code: 400 }, 400);
+    /* صلاحية «طلب تعديل»: تتوزع زي أي صلاحية. الأدمن بيملكها بحكم إنه بيدير الحسابات */
+    const canAsk = canSee(sess, "req_make") || canWrite(sess, "req_make") || canWrite(sess, "accounts");
+    if (!canAsk) return json({ error: "ممنوع — طلب تعديل محتاج صلاحية «يطلب تعديل بيانات»", need: "req_make", code: 403 }, 403);
     const docQ = await docLoad(env);
     const mQ = docQ.members.find((x) => Number(x.id) === memQ);
     if (!mQ) return bad("الفرد مش موجود", 404);
     if (sc && String(mQ.sector || "") !== sc) return json({ error: "ممنوع — الفرد ده بره قطاعك", code: 403 }, 403);
+    /* صاحب الكارت: الحساب المرتبط بفرد بيطلب على كارته هو بس */
+    if (sess.memberKey && String(sess.memberKey) !== String(mQ.k)) {
+      return json({ error: "تقدر تطلب تعديل كارتك انت بس", code: 403 }, 403);
+    }
+    /* تحقق كل حقل بنفس قواعد التعديل المباشر + تطابق الرقم القومي مع الميلاد */
+    const errsQ = {};
+    const chOut = [];
+    for (const k of keysQ) {
+      if (REQ_FIELDS.indexOf(k) < 0) { errsQ[k] = "الحقل ده مش من الحقول اللي بتتطلب"; continue; }
+      const f = MEMBER_FIELDS[k];
+      if (!f) { errsQ[k] = "حقل مش معروف"; continue; }
+      const v = String(chQ[k]).trim().slice(0, 300);
+      if (v.length > (f.max || 200)) { errsQ[k] = "القيمة طويلة أوي"; continue; }
+      if (f.check) { const e = f.check(v); if (e) { errsQ[k] = e; continue; } }
+      const nidNow = String(chQ.nid != null && String(chQ.nid).trim() !== "" ? String(chQ.nid).trim() : (k === "nid" ? v : mQ.nid || ""));
+      const birthNow = String(chQ.birth != null && String(chQ.birth).trim() !== "" ? String(chQ.birth).trim() : (k === "birth" ? v : mQ.birth || ""));
+      if (nidNow && birthNow && nidDigits(nidNow).length === 14 && nidBirth(nidNow) && nidBirth(nidNow) !== birthNow) {
+        errsQ[k] = "الرقم القومي مش مطابق لتاريخ الميلاد (" + nidBirth(nidNow) + ")";
+        continue;
+      }
+      chOut.push({ field: k, oldValue: String(mQ[k] == null ? "" : mQ[k]).slice(0, 200), value: v });
+    }
+    if (Object.keys(errsQ).length) {
+      const firstQ = Object.keys(errsQ)[0];
+      return json({ error: errsQ[firstQ], field: firstQ, errors: errsQ, code: 400 }, 400);
+    }
     const listQ = await editReqLoad(env);
-    const dupQ = listQ.find((x) => x.status === "pending" && Number(x.member) === memQ && x.field === fldQ);
-    if (dupQ) return json({ error: "فيه طلب معلّق بالفعل على الحقل ده للفرد", code: 409, id: dupQ.id }, 409);
-    const rowQ = { id: "er" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), member: memQ, memberName: String(mQ.name || ""), key: String(mQ.k || ""), field: fldQ, oldValue: String(mQ[fldQ] == null ? "" : mQ[fldQ]).slice(0, 200), value: valQ, reason: whyQ, by: String(sess.user || ""), byName: String(sess.name || sess.user || ""), at: (new Date()).toISOString(), status: "pending", decidedBy: "", decidedAt: "", note: "", applied: false };
+    const dupQ = listQ.find((x) => x.status === "pending" && Number(x.member) === memQ && (x.changes || []).some((c) => chOut.some((n) => n.field === c.field)));
+    if (dupQ) return json({ error: "فيه طلب معلّق بالفعل على واحد من الحقول دي للفرد", code: 409, id: dupQ.id }, 409);
+    const rowQ = { id: "er" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), member: memQ, memberName: String(mQ.name || ""), key: String(mQ.k || ""), field: chOut[0].field, changes: chOut, reason: whyQ, by: String(sess.user || ""), byName: String(sess.name || sess.user || ""), at: (new Date()).toISOString(), status: "pending", decidedBy: "", decidedAt: "", note: "", applied: false };
     listQ.push(rowQ);
     await editReqSave(env, listQ);
     return json({ ok: true, request: rowQ });
@@ -3682,14 +3712,31 @@ async function docRoute(p, req, env, sess, u) {
     const docD = await docLoad(env);
     const mD = docD.members.find((x) => Number(x.id) === Number(rowD.member));
     if (!mD) return json({ error: "الفرد مش موجود دلوقتي — ارفض الطلب", code: 404 }, 404);
-    const fD = MEMBER_FIELDS[rowD.field];
-    if (!fD) return json({ error: "الحقل مش معروف", code: 400 }, 400);
-    if (fD.check) { const eD = fD.check(rowD.value); if (eD) return json({ error: "القيمة الجديدة مرفوضة: " + eD, code: 400 }, 400); }
     const fzD = await freezeHitFor(env, mD.k);
     if (fzD) return json({ error: "سجل الفرد متجمّد — لازم فك التجميد الأول", code: 409 }, 409);
-    const beforeD = String(mD[rowD.field] == null ? "" : mD[rowD.field]).slice(0, 200);
-    mD[rowD.field] = rowD.value;
-    docLog(docD, { at: atD, actor: whoD, kind: "editreq", field: rowD.field, before: beforeD, after: String(rowD.value).slice(0, 200) });
+    const chD = Array.isArray(rowD.changes) && rowD.changes.length ? rowD.changes : [{ field: rowD.field, value: rowD.value, oldValue: rowD.oldValue }];
+    /* تحقق تاني وقت الاعتماد — البيانات ممكن تكون اتغيرت من ساعة الطلب */
+    const errsD = {};
+    for (const c of chD) {
+      const fD = MEMBER_FIELDS[c.field];
+      if (!fD) { errsD[c.field] = "حقل مش معروف"; continue; }
+      if (fD.check) { const eD = fD.check(c.value); if (eD) { errsD[c.field] = eD; continue; } }
+      const chNid = (chD.find((x) => x.field === "nid") || {}).value;
+      const chBirth = (chD.find((x) => x.field === "birth") || {}).value;
+      const nidD2 = String(chNid != null && String(chNid).trim() !== "" ? chNid : mD.nid || "");
+      const birthD2 = String(chBirth != null && String(chBirth).trim() !== "" ? chBirth : mD.birth || "");
+      if (nidD2 && birthD2 && nidDigits(nidD2).length === 14 && nidBirth(nidD2) && nidBirth(nidD2) !== birthD2) { errsD[c.field] = "الرقم القومي مش مطابق لتاريخ الميلاد"; }
+    }
+    if (Object.keys(errsD).length) {
+      const firstD = Object.keys(errsD)[0];
+      return json({ error: "القيمة الجديدة مرفوضة: " + errsD[firstD], field: firstD, errors: errsD, code: 400 }, 400);
+    }
+    for (const c of chD) {
+      const beforeD = String(mD[c.field] == null ? "" : mD[c.field]).slice(0, 200);
+      mD[c.field] = c.value;
+      c.appliedValue = c.value;
+      docLog(docD, { at: atD, actor: whoD, kind: "editreq", field: c.field, before: beforeD, after: String(c.value).slice(0, 200) });
+    }
     await docSave(env, docD);
     rowD.status = "approved"; rowD.applied = true; rowD.decidedBy = whoD; rowD.decidedAt = atD; rowD.note = String(bD.note || "").slice(0, 300);
     await editReqSave(env, listD);
