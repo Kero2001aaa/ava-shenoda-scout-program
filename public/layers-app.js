@@ -642,7 +642,7 @@
       try { d = await fetch('/api/campfin', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) { d = null; }
       if (!d || !d.camps) return;
       const wrap = document.createElement('div');
-      wrap.innerHTML = card('مثلث المعسكر', 'تسجيل ↔ سعر ↔ دفعات',
+      wrap.innerHTML = card('مثلث المعسكر', 'أرقام المجموعة كلها · تسجيل ↔ سعر ↔ دفعات',
         (d.camps.length ? d.camps.map(function (c) {
           return '<div class="v3"><div class="mhead"><b>' + esc(c.name) + '</b><span class="chip">' + nm(c.price) + ' للفرد</span></div>' +
             '<div class="mrow-s">مسجّل ' + nm(c.regs) + ' · متوقع ' + nm(c.expected) + ' · محصّل ' + nm(c.paid) + ' · باقي ' + nm(c.left) + '</div></div>';
@@ -1269,7 +1269,8 @@
           '<div class="stat ok"><div class="v">' + nmS(t.paid) + '</div><div class="l">محصّل</div></div>' +
           '<div class="stat bad"><div class="v">' + nmS(t.left_amt) + '</div><div class="l">باقي</div></div>' +
         '</div>' +
-        '<div class="hint" style="margin-top:8px">دفتر المعسكر لوحده: مطلوب ' + nmS(sp.camp_req || 0) + ' · محصّل ' + nmS(sp.camp_paid || 0) + ' — مايتجمعش مع الاشتراك.</div></div>' +
+        '<div class="hint" style="margin-top:8px">دفتر المعسكر لوحده' + (window.ME && window.ME.sector ? ' (قطاعك)' : '') + ': مطلوب ' + nmS(sp.camp_req || 0) + ' · محصّل ' + nmS(sp.camp_paid || 0) + ' — مايتجمعش مع الاشتراك.</div>' +
+        '<div class="hint">الأرقام فوق على ' + (window.ME && window.ME.sector ? 'قطاعك' : 'المجموعة كلها') + '؛ كروت «مثلث المعسكر» تحت أرقام المجموعة كلها.</div></div>' +
         '<div class="card"><div class="cardhead"><b>آخر الدفعات</b><span class="hint">' + (p && p.total ? p.total + ' دفعة' : "") + '</span></div>' + paysHtml + '</div>' +
         '<div class="card"><div class="cardhead"><b>سجّل دفعة</b></div>' +
           '<div class="hint">دوّر على الفرد بالاسم، اختاره، واكتب المبلغ.</div>' +

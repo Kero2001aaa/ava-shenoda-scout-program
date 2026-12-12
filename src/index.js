@@ -4961,13 +4961,13 @@ async function tblDocLoad(env) {
     doc.members.forEach((m) => { if (m.id > maxId) maxId = m.id; });
   } catch (e) {}
   try {
-    const rp = await env.DB.prepare("SELECT id, member_id, camp_id, camp_key, amount, kind, receipt, sector, raw_key, actor, ts, voided, voided_by, voided_ts, extra, extra_reason FROM rel_payment").all();
+    const rp = await env.DB.prepare("SELECT p.id, p.member_id, p.camp_id, p.camp_key, p.amount, p.kind, p.receipt, p.sector, p.raw_key, p.actor, p.ts, p.voided, p.voided_by, p.voided_ts, p.extra, p.extra_reason, m.name AS member_name FROM rel_payment p LEFT JOIN members m ON m.id = p.member_id").all();
     doc.payments = (rp.results || []).map((p) => {
       const o = {
         id: Number(p.id), memberId: Number(p.member_id), campId: p.camp_key ? String(p.camp_key) : (p.camp_id == null ? null : Number(p.camp_id)),
         amount: Number(p.amount || 0), way: p.kind || "", receipt: p.receipt || "", sector: p.sector || "",
         extra: p.extra === true || String(p.extra) === "true" || String(p.extra) === "1", extra_reason: p.extra_reason || "",
-        key: p.raw_key || "", actor: p.actor || "", ts: p.ts ? new Date(p.ts).toISOString() : "",
+        key: p.raw_key || "", name: p.member_name || "", actor: p.actor || "", ts: p.ts ? new Date(p.ts).toISOString() : "",
         voided: String(p.voided == null ? "0" : p.voided) === "1" || p.voided === true
       };
       if (o.voided) { o.voided_by = p.voided_by || ""; o.voided_ts = p.voided_ts ? new Date(p.voided_ts).toISOString() : ""; }
