@@ -2,8 +2,11 @@ import json, subprocess, urllib.request, urllib.error, re
 TEST = open('/tmp/test_uri.txt').read().strip()
 BASE = 'http://127.0.0.1:3999'
 ADMIN = open('/tmp/tok_test.txt').read().strip()
-ST = json.load(open('/tmp/s2state.json'))
-U1, A1, T1, SFX = ST['U1'], ST['A1'], ST['T1'], ST['SFX']
+import time as _t
+SFX = str(int(_t.time()))[-6:]
+U1 = 's2b' + SFX
+A1 = ''
+T1 = ''
 R = []
 SQL = []
 
@@ -53,8 +56,18 @@ def tok_of(sc, j):
     return ''
 
 PW = 'Test1234!'
+PWA = 'NewPass1234!'   # كلمة السر اللي «الجزء أ» بيحطها
+# الجزء أ: الاختبار بيعمل حسابه بنفسه (مش بيقرأ حالة من ملف اتعمل في تشغيل تاني)
+st, j, _ = req('POST', '/api/accounts', {'op': 'add', 'name': 'مراقب تجربة', 'user': U1, 'pass': PW, 'roleId': 'r2'}, tok=ADMIN)
+A1 = ((j or {}).get('account') or {}).get('id', '') if isinstance(j, dict) else ''
+chk('part A: a fresh account is created for this test', st == 200 and isinstance(j, dict) and j.get('ok') and bool(A1), '%s %s' % (st, str(j)[:90]))
+st, j, sc = req('POST', '/api/login', {'user': U1, 'pass': PW})
+T1 = tok_of(sc, j)
+chk('part A: the fresh account logs in with its first password', st == 200 and bool(T1), '%s' % st)
+st, j, _ = req('POST', '/api/account/pass', {'old': PW, 'new': PWA}, tok=T1)
+chk('part A: the account sets its own password', st == 200 and isinstance(j, dict) and j.get('ok'), '%s %s' % (st, str(j)[:90]))
 # refresh T1 with the password set in part A
-st, j, sc = req('POST', '/api/login', {'user': U1, 'pass': 'Another1234!'})
+st, j, sc = req('POST', '/api/login', {'user': U1, 'pass': PWA})
 T1 = tok_of(sc, j) or T1
 chk('part A password still works', st == 200 and bool(T1), st)
 

@@ -155,14 +155,13 @@ class Server:
         return killed
 
     def start(self, wait=90):
-        was_up, _ = health(timeout=2)
-        if was_up:
-            killed = self.kill_strays()
+        killed = self.kill_strays()
+        if killed:
             deadline0 = time.time() + 20
             while time.time() < deadline0 and health(timeout=2)[0]:
                 time.sleep(1)
             if health(timeout=2)[0]:
-                return False, ("فيه سيرفر تاني ماسك البورت %d ومش راضي يقفل (%s) — اقفله وشغّل تاني" % (PORT, killed))
+                return False, ("فيه سيرفر تاني ماسك البورت %d ومش راضي يقفل (%s) — اقفله وشغّلت تاني" % (PORT, killed))
             print("قفلت سيرفر قديم كان ماسك البورت: %s" % killed, flush=True)
         env = dict(os.environ)
         env.update({
