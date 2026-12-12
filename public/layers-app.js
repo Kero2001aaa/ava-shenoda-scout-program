@@ -1111,7 +1111,7 @@
     };
     /* مهلة لكل طلب: طلب معلّق من غير رد كان بيخلي الرئيسية على «بيحمّل الأرقام…» للأبد */
     const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
-    const killer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 12000) : null;
+    const killer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 30000) : null;
     return fetch(u, { cache: 'no-store', credentials: 'same-origin', signal: ctl ? ctl.signal : undefined })
       .then(function (r) {
         if (killer) clearTimeout(killer);
