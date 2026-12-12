@@ -642,7 +642,8 @@ var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
   const who = mem ? mem.name : String(o.name || "");
   const note = String(o.note || "\u062F\u0641\u0639\u0629 " + who).slice(0, 120);
   const rawId = String(Date.now());
-  const stmts = [
+  const buildStmts = async () => {
+   const stmts = [
     env.DB.prepare("INSERT INTO rel_payment(id, member_id, amount, kind, receipt, ts, voided, raw_key, actor, reflected, camp_id, year_id, extra, extra_reason) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM rel_payment),?,?,?,?,?,0,?,?,1, (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?), (SELECT c.year_id FROM rel_camp c WHERE c.id = (SELECT CASE WHEN COUNT(*) = 1 THEN MIN(camp_id) END FROM rel_camp_reg WHERE member_id = ?)), ?, ?)").bind(mem ? mem.id : null, amount, way, receipt, ts, String(o.key || "").slice(0, 120), actor, mem ? mem.id : -1, mem ? mem.id : -1, o.extra ? true : false, String(o.extra_reason || "").slice(0, 200)),
     env.DB.prepare("INSERT INTO rel_cash(id, book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT (SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE receipt = ?").bind(o.book || "camp2027", ts, "in", amount, note, rawId, actor, receipt)
   ];
@@ -664,7 +665,9 @@ var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
   if (yearId != null) stmts.push(env.DB.prepare("UPDATE rel_payment SET year_id = ? WHERE receipt = ?").bind(yearId, receipt));
   if (mem) stmts.push(env.DB.prepare("UPDATE members SET paid = paid + ?, left_amt = CASE WHEN req > 0 THEN MAX(req - (paid + ?), 0) ELSE 0 END, updated_at = ? WHERE id = ?").bind(amount, amount, ts, mem.id));
   (o.extra || []).forEach((x2) => stmts.push(x2));
-  await env.DB.batch(stmts);
+   return stmts;
+  };
+  await batchRetry(env, buildStmts);
   const pay = { key: String(o.key || ""), amount, way, actor, name: who, ts, receipt };
   try {
     const ledger = await kvJson(env, "ledger", []);
@@ -4427,6 +4430,14 @@ var nextId = /* @__PURE__ */ __name(async (env, table) => {
   return Number((r0 && r0.n) || 1);
 }, "nextId");
 var isDupErr = /* @__PURE__ */ __name((e) => /duplicate|unique|conflict|23505|UNIQUE/i.test(String((e && e.message) || e || "")), "isDupErr");
+// نفس الفكرة للـbatch: الجمل بتحسب الـid جواها، فإعادة بناءها بعد تعارض بتجيب id جديد
+async function batchRetry(env, makeStmts, tries = 2) {
+  let last = null;
+  for (let i = 0; i < tries; i++) {
+    try { return await env.DB.batch(await makeStmts()); } catch (e) { last = e; if (!isDupErr(e)) throw e; }
+  }
+  throw last;
+}
 async function insertWithNextId(env, table, makeStmt, tries = 2) {
   let last = null;
   for (let i = 0; i < tries; i++) {
