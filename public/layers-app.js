@@ -1091,13 +1091,23 @@
   };
   /* إعادة محاولة: السيرفر المجاني بينام، وأول دفعة طلبات بترجع 502 وهي صاحية.
      من غير إعادة محاولة الصفحة بتفضل على «بيحمّل الأرقام…» للأبد. */
-  const RETRY_WAIT = [2000, 5000, 10000];
+  const RETRY_WAIT = [3000];
+  /* طلب واحد لكل عنوان: الشاشة بتترسم أكتر من مرة، وكانت بتفتح طلبات مكررة على نفس المسار
+     فالسيرفر الضعيف بيتخنق والطلبات تفضل معلّقة. */
+  const INFLIGHT = {};
   const get = function (u, left) {
+    if (INFLIGHT[u]) return INFLIGHT[u];
+    const p = get0(u, left);
+    INFLIGHT[u] = p;
+    p.then(function () { delete INFLIGHT[u]; }, function () { delete INFLIGHT[u]; });
+    return p;
+  };
+  const get0 = function (u, left) {
     const n = left == null ? RETRY_WAIT.length : left;
     const again = function () {
       if (n <= 0) return { failed: true };
       const wait = RETRY_WAIT[RETRY_WAIT.length - n] || 10000;
-      return new Promise(function (res) { setTimeout(res, wait); }).then(function () { return get(u, n - 1); });
+      return new Promise(function (res) { setTimeout(res, wait); }).then(function () { return get0(u, n - 1); });
     };
     /* مهلة لكل طلب: طلب معلّق من غير رد كان بيخلي الرئيسية على «بيحمّل الأرقام…» للأبد */
     const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
