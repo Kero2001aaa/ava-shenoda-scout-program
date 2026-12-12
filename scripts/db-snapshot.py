@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 
-DB_URI_FILE = "/tmp/test_uri.txt"
+DB_URI_FILE = os.environ.get("SCOUT_DB_URI_FILE", "/tmp/test_uri.txt")
 
 
 def uri():

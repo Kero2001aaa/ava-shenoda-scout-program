@@ -8,7 +8,7 @@ import urllib.request
 
 BASE = 'http://127.0.0.1:3999'
 ADMIN = open('/tmp/tok_test.txt').read().strip()
-URI = open('/tmp/test_uri.txt').read().strip()
+URI = open(__import__('os').environ.get('SCOUT_DB_URI_FILE','/tmp/test_uri.txt')).read().strip()
 R = []
 
 

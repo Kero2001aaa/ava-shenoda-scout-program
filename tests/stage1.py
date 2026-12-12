@@ -1,5 +1,5 @@
 import json, os, re, subprocess, sys, time, urllib.request, urllib.error
-PROTO='/home/sandbox/proto'; TEST=open('/tmp/test_uri.txt').read().strip(); TOK=open('/tmp/tok_test.txt').read().strip(); BASE='http://127.0.0.1:3999'
+PROTO='/home/sandbox/proto'; TEST=open(__import__('os').environ.get('SCOUT_DB_URI_FILE','/tmp/test_uri.txt')).read().strip(); TOK=open('/tmp/tok_test.txt').read().strip(); BASE='http://127.0.0.1:3999'
 R=[]
 def chk(n,c,d=''):
     R.append((n,bool(c),d)); print(('PASS  ' if c else 'FAIL  ')+n+('   ['+str(d)[:130]+']' if d!='' else ''),flush=True)

@@ -8,7 +8,7 @@ import json, os, subprocess, urllib.request, urllib.error
 
 BASE = os.environ.get("BASE", "http://127.0.0.1:3999")
 TOK = open("/tmp/tok_test.txt").read().strip()
-URI = open("/tmp/test_uri.txt").read().strip()
+URI = open(__import__('os').environ.get('SCOUT_DB_URI_FILE','/tmp/test_uri.txt')).read().strip()
 MEMBER = int(os.environ.get("MEMBER", "35"))
 AMOUNT = 50
 P = F = 0

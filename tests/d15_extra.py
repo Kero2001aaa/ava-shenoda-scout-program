@@ -4,7 +4,7 @@
 # متغيرش عدد الأقساط ولا حالة الدفع، وتظهر في البيان والتدقيق والخزنة معلم عليها إنها إضافية.
 import json, subprocess, urllib.request, urllib.error, urllib.parse, time, random
 
-TEST = open('/tmp/test_uri.txt').read().strip()
+TEST = open(__import__('os').environ.get('SCOUT_DB_URI_FILE','/tmp/test_uri.txt')).read().strip()
 BASE = 'http://127.0.0.1:3999'
 ADMIN = open('/tmp/tok_test.txt').read().strip()
 R = []

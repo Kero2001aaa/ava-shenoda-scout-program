@@ -2,7 +2,7 @@
 """٢.٢.١ — تخصيص id موحّد: اختبار تزامن حقيقي.
 دفعتين متزامنتين على نفس الفرد → إيصالين مختلفين · صفين في rel_payment · صفين في rel_cash · مفيش خطأ."""
 import json, subprocess, threading, time, urllib.request, urllib.error, random
-TEST = open('/tmp/test_uri.txt').read().strip()
+TEST = open(__import__('os').environ.get('SCOUT_DB_URI_FILE','/tmp/test_uri.txt')).read().strip()
 BASE = 'http://127.0.0.1:3999'
 ADMIN = open('/tmp/tok_test.txt').read().strip()
 R = []

@@ -8,7 +8,7 @@ import json, os, subprocess, urllib.request, urllib.error
 
 BASE = os.environ.get("BASE", "http://127.0.0.1:3999")
 TOK = open("/tmp/tok_test.txt").read().strip()
-URI = open("/tmp/test_uri.txt").read().strip()
+URI = open(__import__('os').environ.get('SCOUT_DB_URI_FILE','/tmp/test_uri.txt')).read().strip()
 # الفرد اللي الفحص بيشتغل عليه: أول فرد موجود فعلًا (الرقم ٣٥ كان من بيانات قديمة)
 MEMBER = int(os.environ.get("MEMBER", "0")) or int(subprocess.run(["psql", URI, "-tAc", "select min(id) from members"], capture_output=True, text=True).stdout.strip() or 0)
 AMOUNT = 50

@@ -6,7 +6,7 @@ import json, os, subprocess, urllib.request, urllib.error, uuid
 
 BASE = os.environ.get("BASE", "http://127.0.0.1:3999")
 TOK = open("/tmp/tok_test.txt").read().strip()
-URI = open("/tmp/test_uri.txt").read().strip()
+URI = open(__import__('os').environ.get('SCOUT_DB_URI_FILE','/tmp/test_uri.txt')).read().strip()
 SEC = os.environ.get("SECTOR", "كشافة")
 P = F = 0
 

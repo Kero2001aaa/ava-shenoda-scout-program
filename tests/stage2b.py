@@ -1,5 +1,5 @@
 import json, subprocess, urllib.request, urllib.error, re
-TEST = open('/tmp/test_uri.txt').read().strip()
+TEST = open(__import__('os').environ.get('SCOUT_DB_URI_FILE','/tmp/test_uri.txt')).read().strip()
 BASE = 'http://127.0.0.1:3999'
 ADMIN = open('/tmp/tok_test.txt').read().strip()
 import time as _t

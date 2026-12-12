@@ -12,7 +12,7 @@ try:
     LEAD = open('/tmp/tok_lead.txt').read().strip()
 except Exception:
     LEAD = ''
-URI = open('/tmp/test_uri.txt').read().strip()
+URI = open(__import__('os').environ.get('SCOUT_DB_URI_FILE','/tmp/test_uri.txt')).read().strip()
 R = []
 
 

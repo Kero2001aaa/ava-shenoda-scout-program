@@ -40,7 +40,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS_DIR = os.path.join(ROOT, "tests")
 PORT = 3999
 BASE = "http://127.0.0.1:%d" % PORT
-DB_URI_FILE = "/tmp/test_uri.txt"
+DB_URI_FILE = os.environ.get("SCOUT_DB_URI_FILE", "/tmp/test_uri.txt")
 
 NOT_TESTS = {"_ledger_common.py"}
 

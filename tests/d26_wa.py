@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 
 BASE = 'http://127.0.0.1:3999'
-URI = open('/tmp/test_uri.txt').read().strip()
+URI = open(__import__('os').environ.get('SCOUT_DB_URI_FILE','/tmp/test_uri.txt')).read().strip()
 R = []
 
 
