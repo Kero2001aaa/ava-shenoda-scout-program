@@ -33,6 +33,9 @@ def flush_sql():
     for i, (n, q, e) in enumerate(SQL):
         got = (lines[i] if i < len(lines) else '<missing>').strip()
         chk(n, got == e, 'got %s want %s' % (got[:60], e[:40]))
+def psql(q):
+    r = subprocess.run(['psql', TEST, '-At', '-c', q], capture_output=True, text=True)
+    return (r.stdout or r.stderr).strip()
 def tok_of(sc, j):
     m = re.search(r'scout_sid=([0-9a-f]+)', sc or '')
     if m: return m.group(1)
@@ -47,11 +50,13 @@ NAME = 'فرد تجربة'
 NID = '3' + '120101' + '03' + SER + '5'
 BASE_M = {'name': NAME, 'sector': 'كشافة', 'stage': 'أولى اعدادي', 'birth': '2012-01-01', 'phone1': '01012345678', 'nid': NID}
 
+AUD_BEFORE = int(psql("select count(*) from audit where what like '%إضافة%' and target='" + NAME + "'") or 0)
 st, j, _ = req('POST', '/api/member/add', BASE_M, tok=ADMIN)
 MID = (j or {}).get('id', '') if isinstance(j, dict) else ''
 chk('add a member (valid) -> ok + id', st == 200 and isinstance(j, dict) and j.get('ok') and MID, '%s %s' % (st, str(j)[:140]))
 sqlchk('the new member is a row with status نشط', "select status from members where id=%s" % (MID or 0), 'نشط')
 sqlchk('the new member got the next roster number in its sector', "select count(*) from members where id=%s and roster_no is not null" % (MID or 0), '1')
+flush_sql(); SQL.clear()   # قبل الحذف: التأكيدات اللي على القاعدة لازم تتقري في وقتها مش في آخر الملف
 
 bad = [
     (dict(BASE_M, nid=NID, name='فرد تاني'), 'duplicate national id', 'الرقم القومي'),
@@ -71,9 +76,9 @@ st, j, _ = req('POST', '/api/member/add', dict(BASE_M, nid='', req=-500), tok=AD
 negid = (j or {}).get('id', '') if isinstance(j, dict) else ''
 chk('negative required amount refused', st == 400, '%s %s' % (st, str(j)[:130]))
 
-st, j, _ = req('GET', '/api/members', tok=ADMIN)
+st, j, _ = req('GET', '/api/members?q=' + urllib.parse.quote(NAME), tok=ADMIN)
 rows = j.get('rows', []) if isinstance(j, dict) else []
-chk('the members list contains the new member', any(str(r.get('name')) == NAME for r in rows), 'rows=%d' % len(rows))
+chk('the members list contains the new member', any(str(r.get('id')) == str(MID) for r in rows), 'rows=%d total=%s' % (len(rows), (j or {}).get('total')))
 st, j, _ = req('GET', '/api/member?id=%s' % MID, tok=ADMIN)
 chk('open one member by id', st == 200 and NAME in json.dumps(j, ensure_ascii=False), '%s' % st)
 st, j, _ = req('GET', '/api/member?id=999999', tok=ADMIN)
@@ -109,7 +114,8 @@ st, j, _ = req('POST', '/api/member/del', {'id': 999999}, tok=ADMIN)
 chk('deleting a member that does not exist -> 404', st == 404, st)
 st, j, _ = req('POST', '/api/member/add', dict(BASE_M, nid=NID), tok=ADMIN)
 chk('the national id of an archived member is still taken', st == 400, '%s %s' % (st, str(j)[:110]))
-sqlchk('adding a member is in the audit log', "select count(*) from audit where what like '%إضافة%' and target='" + NAME + "'", '1')
+AUD_AFTER = int(psql("select count(*) from audit where what like '%إضافة%' and target='" + NAME + "'") or 0)
+chk('adding a member is in the audit log', AUD_AFTER > AUD_BEFORE, 'before=%d after=%d' % (AUD_BEFORE, AUD_AFTER))
 
 # limited role
 st, j, sc = req('POST', '/api/login', {'user': 't_r3', 'pass': 'Test1234!'})

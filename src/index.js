@@ -3612,7 +3612,9 @@ async function docRoute(p, req, env, sess, u) {
     if (!mD) return bad("الفرد مش موجود", 404);
     if (sc && mD.sector !== sc) return bad("ممنوع — الفرد ده بره قطاعك", 403);
     const beforeD = memberStatusOf(mD);
-    if (beforeD === "محذوف") return json({ ok: true, already: true, id: mD.id, status: "محذوف" });
+    // الحالة الخام مش المطبّعة: memberStatusOf بتحوّل «محذوف» لـ«غير نشط»، فالفحص القديم
+    // كان مستحيل يشتغل، والحذف التاني كان بيرجع نجاح كامل ويكتب سطر تدقيق مكرر.
+    if (String(mD.status || "").trim() === "محذوف") return json({ ok: true, already: true, id: mD.id, status: "محذوف" });
     const nowD = (/* @__PURE__ */ new Date()).toISOString();
     const whoD = String(sess.name || "الادمن").slice(0, 40);
     mD.status = "محذوف";

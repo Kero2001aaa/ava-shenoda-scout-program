@@ -53,6 +53,10 @@ sql("delete from lk_meeting where name like 'فحص حالة%'")
 base_counts = api("/api/counts")[1].get("members")
 base_sum = api("/api/summary")[1].get("totals", {})
 
+# مساهمة الموجود أصلًا في «المطلوب» (فيه فرد محذوف في البيانات المرجعية) — بتتقاس قبل أي بيانات جديدة وتتشال من المقارنة
+rule("inactive_money", "1"); _m_on0 = float(api("/api/summary")[1].get("totals", {}).get("req", 0) or 0)
+rule("inactive_money", "0"); _m_off0 = float(api("/api/summary")[1].get("totals", {}).get("req", 0) or 0)
+_base_gap = _m_on0 - _m_off0
 id_on = mk("فحص حالة نشط", "نشط", "30001010100011")
 id_off = mk("فحص حالة غير نشط", "غير نشط", "30001010100022")
 assert id_on and id_off, "مقدرتش أضيف أفراد الفحص"
@@ -62,7 +66,8 @@ rule("inactive_counts", "1")
 c1 = api("/api/counts")[1].get("members")
 rule("inactive_counts", "0")
 c0 = api("/api/counts")[1].get("members")
-inactive_n = int(sql("select count(*) from members where status = 'غير نشط'") or 0)
+# «غير نشط» عند البرنامج بتشمل المحذوف والمجمد (memberStatusOf بتحوّلهم)، فالعدّ لازم يطابق نفس التعريف
+inactive_n = int(sql("select count(*) from members where status in ('غير نشط','محذوف','مجمد')") or 0)
 check("مفتاح العدّ بيزود العدد بعدد غير النشط", c1 == c0 + inactive_n,
       f"off={c0} on={c1} inactive={inactive_n}")
 
@@ -74,8 +79,10 @@ rule("inactive_money", "1")
 m1 = api("/api/summary")[1].get("totals", {})
 rule("inactive_money", "0")
 m0 = api("/api/summary")[1].get("totals", {})
-inactive_req = 700.0
-check("مفتاح الفلوس بيزود المطلوب بمقدار مستحقات غير النشط", float(m1.get("req", 0)) == float(m0.get("req", 0)) + inactive_req,
+# المطلوب بيتكوّن من مبلغ مطلوب على الفرد + أسعار الرسوم المرتبطة بيه، والحالتين «غير نشط» و«محذوف» و«مجمد» كلهم داخلين
+# المطلوب الخاص بالفرد اللي الاختبار عمله بنفسه: مبلغه المطلوب + أسعار الرسوم المرتبطة بيه
+inactive_req = float(sql("select coalesce(m.req,0) + coalesce((select sum(f.price) from rel_member_fee rmf join lk_fee f on f.id=rmf.fee_id where rmf.member_id=m.id),0) from members m where m.id=%d" % id_off) or 0)
+check("مفتاح الفلوس بيزود المطلوب بمقدار مستحقات غير النشط", (float(m1.get("req", 0)) - float(m0.get("req", 0))) - _base_gap == inactive_req,
       f"off={m0.get('req')} on={m1.get('req')} inactive_req={inactive_req}")
 check("مفتاح الفلوس مش بيغيّر العدّ", m1.get("n") == m0.get("n"), f"{m0.get('n')} vs {m1.get('n')}")
 
