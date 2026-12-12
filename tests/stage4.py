@@ -74,10 +74,14 @@ chk('a payment above an undefined requirement is recorded, not blocked (D-04)', 
 st, j, _ = req('POST', '/api/pay2', {'key': KEY, 'amount': 5000, 'way': 'Cash', 'over_reason': 'دفع زيادة تجربة'}, tok=ADMIN)
 chk('the same overpayment with a written reason is accepted', st == 200 and isinstance(j, dict) and j.get('ok'), '%s %s' % (st, str(j)[:150]))
 st, j, _ = req('POST', '/api/pay2', {'key': KEY, 'amount': 100, 'way': 'Cash'}, tok=ADMIN)
-chk('a further payment on a full installment plan is refused (400)', st == 400 and isinstance(j, dict), '%s %s' % (st, str(j)[:120]))
+# قرار D-15 (٧:٣٧): لما التلاتة أقساط مليانين، الدفعة من غير سبب بترجع 409 بتطلب سبب — مش 400 رفض نهائي.
+# السلوك القديم: 400 «التلاتة أقساط مليانين — محتاج مبلغ زيادة». السلوك الحالي صح لأنه بيفتح مسار تسجيل مش بيرفض.
+chk('a further payment on a full installment plan needs a written reason (409)', st == 409 and isinstance(j, dict) and j.get('need_over_reason') is True, '%s %s' % (st, str(j)[:120]))
 st, j, _ = req('POST', '/api/pay2', {'key': KEY, 'amount': 100, 'way': 'Cash', 'over_reason': 'زيادة'}, tok=ADMIN)
-# التلاتة أقساط مليانين: التطبيق بيرفض ورسالته بتقول «محتاج مبلغ زيادة» — مسار الزيادة نفسه مش موجود لسه
-chk('a payment beyond a full plan is refused with the extra-amount message', st == 400 and 'مليانين' in str((j or {}).get('error', '')), '%s %s' % (st, str(j)[:140]))
+# قرار D-15: الدفعة الزيادة بسبب مكتوب بتتسجل كدفعة إضافية (slot 0) مش قسط رابع، والسبب محفوظ معاها.
+# السلوك القديم كان رفض 400؛ ده اتغيّر بقرار الأب إن المسار يبقى تسجيل مش رفض.
+chk('a payment beyond a full plan with a reason is recorded as an extra payment', st == 200 and isinstance(j, dict) and j.get('ok') and j.get('extra') is True and j.get('slot') == 0, '%s %s' % (st, str(j)[:140]))
+chk('the extra payment keeps its written reason', isinstance(j, dict) and j.get('extra_reason') == 'زيادة', str((j or {}).get('extra_reason'))[:60])
 
 st, j, _ = req('GET', '/api/pays', tok=ADMIN)
 chk('the payments screen opens', st == 200, st)
@@ -92,7 +96,8 @@ chk('the payment landed in a cash book', R1 and R1 in cash_txt, 'receipt in cash
 
 st, j, _ = req('POST', '/api/pay2', {'void': R1}, tok=ADMIN)
 chk('voiding the payment -> ok', st == 200 and isinstance(j, dict) and j.get('ok'), '%s %s' % (st, str(j)[:140]))
-sqlchk('the voided payment is marked voided, not deleted', "select count(*) from rel_payment where member_id=%s" % (MID or 0), '3')
+# ٤ صفوف: ٣ دفعات + الدفعة الإضافية من D-15. الإلغاء بيعلّم مش بيمسح، فالصفوف بتفضل موجودة.
+sqlchk('the voided payment is marked voided, not deleted', "select count(*) from rel_payment where member_id=%s" % (MID or 0), '4')
 sqlchk('the first installment is cleared after the void', "select trim(to_char(p1,'999999.99')) from members where id=%s" % (MID or 0), '.00')
 st, j, _ = req('POST', '/api/pay2', {'void': 'R999999'}, tok=ADMIN)
 chk('voiding a receipt that does not exist -> 4xx', st in (400, 404), '%s %s' % (st, str(j)[:110]))
