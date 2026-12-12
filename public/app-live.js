@@ -492,6 +492,12 @@
         <div style="margin-top:8px"><div class="hint">شارة جديدة</div><input class="in" id="bcN" placeholder="اسم الشارة" value="${esc2(PS.catName)}"><input class="in" id="bcS" list="psStages" placeholder="شرط: المرحلة اللي لازم يتجاوزها (اختياري)" style="margin-top:6px" value="${esc2(PS.catStage)}"><input class="in" id="bcNote" placeholder="ملاحظة (اختياري)" style="margin-top:6px" value="${esc2(PS.catNote)}"><button class="btn ghost wide" id="bcAdd" style="margin-top:6px">أضف للكتالوج</button></div>
         ${PS.msg2 ? `<div class="empty" style="margin-top:6px;color:${PS.msg2Kind === 'err' ? '#b42318' : '#0E7A57'}">${esc2(PS.msg2)}</div>` : ''}
       `, n((PS.cat || []).length) + ' شارة')}
+      ${C('كشف نتيجة الفرد', `
+        <div style="margin-top:4px"><div class="hint">الشارة</div><select class="in" id="evB"><option value="">— اختار —</option>${((PS.ev && PS.ev.list) || []).map((b) => `<option value="${b.id}" ${PS.ev && PS.ev.pick === b.id ? 'selected' : ''}>${esc2(b.name)} · ${esc2(b.sector || '')}</option>`).join('')}</select></div>
+        <button class="btn wide" id="evGo" style="margin-top:8px">اعرض كشف النتيجة</button>
+        ${PS.ev && PS.ev.msg ? `<div class="empty" style="margin-top:6px;color:#b42318">${esc2(PS.ev.msg)}</div>` : ''}
+        ${PS.ev && (PS.ev.rows || []).length ? `<div style="margin-top:8px">${PS.ev.rows.map((r) => `<div class="v3"><div class="mhead"><b>${esc2(r.name)}</b><span class="chip ${r.passed ? 'paid' : 'none'}">${esc2(r.verdict)}</span></div><div class="mrow-s">المجموع ${n(r.total)} · درجة الاجتياز ${n((r.badge || {}).pass_mark)} · ${(r.parts || []).map((x) => esc2(x.label) + ' ' + n(x.got)).join(' · ')}</div></div>`).join('')}</div>` : ''}
+      `, PS.ev && (PS.ev.rows || []).length ? n(PS.ev.rows.length) + ' فرد' : 'الدرجات من الأوزان')}
       ${C('منح شارة', `
         <div style="margin-top:4px"><div class="hint">الفرد</div><select class="in" id="bgM"><option value="">— اختار —</option>${inSec.map((m) => `<option value="${esc2(m.k)}" ${PS.gKey === m.k ? 'selected' : ''}>${esc2(m.name)}</option>`).join('')}</select></div>
         <div style="margin-top:8px"><div class="hint">الشارة</div><select class="in" id="bgB"><option value="">— اختار —</option>${(PS.cat || []).map((c) => `<option value="${esc2(c.id)}" ${String(PS.gCat) === String(c.id) ? 'selected' : ''}>${esc2(c.name)}</option>`).join('')}</select></div>
@@ -517,6 +523,36 @@
       PS.msg = d && d.ok ? 'اتحذف' : (d && d.error) || 'مش اتحذف'; PS.msgKind = d && d.ok ? 'ok' : 'err';
       await passLoad(); S.pass(root);
     }));
+    /* ٤.٦.٢: كشف نتيجة الفرد — الحساب من السيرفر بالأوزان اللي في القاعدة */
+    PS.ev = PS.ev || {};
+    if (!PS.ev.loaded) {
+      PS.ev.loaded = true;
+      pPost2('/api/badges2', { op: 'list' }).then((d) => { PS.ev.list = (d && d.badges) || []; S.pass(root); }).catch(() => {});
+    }
+    /* الرابط بيعكس الحالة: #pass?ev=<رقم الشارة> بيفتح كشف النتيجة على طول */
+    try {
+      const mm = String(location.hash || '').match(/[?&]ev=(\d+)/);
+      if (mm) {
+        const want = Number(mm[1]);
+        if (PS.ev.pick !== want || !(PS.ev.rows || []).length) {
+          PS.ev.pick = want;
+          pPost2('/api/badges2', { op: 'roster', badge_id: want }).then((d) => {
+            PS.ev.rows = (d && d.ok && d.rows) || [];
+            PS.ev.msg = d && d.ok ? '' : ((d && d.error) || 'مش قادر أحسب');
+            S.pass(root);
+          }).catch(() => {});
+        }
+      }
+    } catch (e) {}
+    const evB = $('#evB'); if (evB) evB.onchange = () => { PS.ev.pick = Number(evB.value || 0); };
+    const evGo = $('#evGo');
+    if (evGo) evGo.onclick = async () => {
+      const bid = Number(($('#evB') || {}).value || 0);
+      if (!bid) { PS.ev.msg = 'اختار الشارة الأول'; S.pass(root); return; }
+      const d = await pPost2('/api/badges2', { op: 'roster', badge_id: bid });
+      if (!d || !d.ok) { PS.ev.msg = (d && d.error) || 'مش قادر أحسب'; PS.ev.rows = []; S.pass(root); return; }
+      PS.ev.msg = ''; PS.ev.rows = d.rows || []; PS.ev.pick = bid; S.pass(root);
+    };
     const mS = $('#pfM'); if (mS) mS.onchange = () => { PS.key = mS.value; };
     const sS = $('#pfS'); if (sS) sS.oninput = () => { PS.stage = sS.value; };
     const dS = $('#pfD'); if (dS) dS.onchange = () => { PS.date = dS.value; };
