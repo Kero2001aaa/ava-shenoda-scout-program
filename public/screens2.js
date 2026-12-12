@@ -334,6 +334,13 @@
     { id: 'search', perm: 'view', name: 'بحث شامل', ic: '🔎', desc: 'دوّر على أي حاجة' },
     { id: 'reqs', perm: '', name: 'طلباتك', ic: '📋', desc: 'الـ٥٣ طلب وكل واحد فين' },
     { id: 'freeze', perm: 'view', name: 'التجميد والطلبات', ic: '🧊', desc: 'سجلات متجمدة وطلبات موافقة' },
+    { id: 'actdash', perm: 'view', name: 'لوحة الأنشطة', ic: '📈', desc: 'المسجلين والمحصّل والمتأخر لكل نشاط' },
+    { id: 'uikit', perm: 'view', name: 'مكتبة المكوّنات', ic: '🧩', desc: 'شكل واحد للأزرار والشرائح والأرقام' },
+    { id: 'settings', perm: 'view', name: 'الإعدادات', ic: '⚙️', desc: 'إعدادات البرنامج والقواعد' },
+    { id: 'rules', perm: 'view', name: 'القواعد', ic: '📐', desc: 'حدود ومنطق البرنامج — تتعدل من غير كود' },
+    { id: 'depts', perm: 'view', name: 'الإدارات', ic: '🏢', desc: 'إدارات المجموعة وأعضاؤها' },
+    { id: 'tpl', perm: 'view', name: 'القوالب', ic: '📄', desc: 'قوالب الكشوف والاستمارات' },
+    { id: 'imp', perm: 'add', name: 'الاستيراد', ic: '📥', desc: 'استيراد أفراد من ملف' },
   ];
   if (typeof MORE !== 'undefined') { MORE.length = 0; MORE.push(...window.AREAS); }
 })();
