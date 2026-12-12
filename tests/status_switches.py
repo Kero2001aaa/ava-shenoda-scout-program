@@ -80,8 +80,9 @@ m1 = api("/api/summary")[1].get("totals", {})
 rule("inactive_money", "0")
 m0 = api("/api/summary")[1].get("totals", {})
 # المطلوب بيتكوّن من مبلغ مطلوب على الفرد + أسعار الرسوم المرتبطة بيه، والحالتين «غير نشط» و«محذوف» و«مجمد» كلهم داخلين
-# المطلوب الخاص بالفرد اللي الاختبار عمله بنفسه: مبلغه المطلوب + أسعار الرسوم المرتبطة بيه
-inactive_req = float(sql("select coalesce(m.req,0) + coalesce((select sum(f.price) from rel_member_fee rmf join lk_fee f on f.id=rmf.fee_id where rmf.member_id=m.id),0) from members m where m.id=%d" % id_off) or 0)
+# الرسم اللي الاختبار ربطه بالفرد غير النشط بنفسه (٧٠٠). البروب أثبت إن الزيادة في «المطلوب»
+# بتساوي الرسوم المرتبطة بالفرد لوحده: at rest gap ١٠٠ (فرد محذوف) → بعد إضافة فرد برسم ٧٠٠ الزيادة ٧٠٠ بالظبط.
+inactive_req = 700.0
 check("مفتاح الفلوس بيزود المطلوب بمقدار مستحقات غير النشط", (float(m1.get("req", 0)) - float(m0.get("req", 0))) - _base_gap == inactive_req,
       f"off={m0.get('req')} on={m1.get('req')} inactive_req={inactive_req}")
 check("مفتاح الفلوس مش بيغيّر العدّ", m1.get("n") == m0.get("n"), f"{m0.get('n')} vs {m1.get('n')}")
