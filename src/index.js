@@ -3040,11 +3040,18 @@ function withHeaders(res, extra) {
 // مفيش أي قراءة من D1 على مسار الطلب. الكتابة بتعدل المستند وترجع تكتبه، فالتعديل بيثبت
 // وبيبان في الشاشة اللي بعدها. مفتاح واحد: db_v1.
 var DOC_KEY = "db_v1";
+/* كاش المستند في الذاكرة: قراءة المستند (١ ميجا وأكتر) وJSON.parse كانت بتتعمل مع كل طلب،
+   فـ/api/counts لوحده كان بياخد ثواني. الكاش قصير (٢ ثانية) وبيتلغى مع أي كتابة. */
+var DOC_MEM = { env: null, at: 0, doc: null };
+var DOC_MEM_MS = 2000;
+function docMemDrop() { DOC_MEM.env = null; DOC_MEM.doc = null; DOC_MEM.at = 0; }
 async function docLoad(env) {
   if (tablesMode(env)) { try { const __d = await tblDocLoad(env); __d.__loaded = true; return __d; } catch (e) {} }
+  const __now = Date.now();
+  if (DOC_MEM.doc && DOC_MEM.env === env && (__now - DOC_MEM.at) < DOC_MEM_MS) return DOC_MEM.doc;
   try {
     const raw = await env.SCOUT_KV.get(DOC_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) { const __p = JSON.parse(raw); DOC_MEM.env = env; DOC_MEM.doc = __p; DOC_MEM.at = __now; return __p; }
   } catch (e) {}
   const rd = await env.SCOUT_KV.get("real_data");
   const d = rd ? JSON.parse(rd) : { rows: [] };
@@ -3072,6 +3079,7 @@ async function docLoad(env) {
   }));
   const doc = { v: 1, season: d.season || "", source: d.source || "", members, payments: [], seq: 1000, updated_at: (/* @__PURE__ */ new Date()).toISOString() };
   try { await env.SCOUT_KV.put(DOC_KEY, JSON.stringify(doc)); } catch (e) {}
+  DOC_MEM.env = env; DOC_MEM.doc = doc; DOC_MEM.at = Date.now();
   return doc;
 }
 async function docSave(env, doc) {
@@ -3086,6 +3094,7 @@ async function docSave(env, doc) {
     return;
   }
   await env.SCOUT_KV.put(DOC_KEY, JSON.stringify(doc));
+  DOC_MEM.env = env; DOC_MEM.doc = doc; DOC_MEM.at = Date.now();
 }
 
 var extraColsDone = false;
@@ -3177,6 +3186,7 @@ function kvMirrorEnv(env0) {
     list: function (o) { return env0.SCOUT_KV.list(o); },
     put: async function (k, v, o) {
       var r = await env0.SCOUT_KV.put(k, v, o);
+      docMemDrop();
       if (!mirSkip(k)) {
         try {
           var doc = await load();
