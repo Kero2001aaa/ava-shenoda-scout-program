@@ -1476,3 +1476,71 @@
     }
   };
 })();
+
+/* ===== ٦.٢.٢ (ج) — «محتاج قرار النهاردة» فوق الرئيسية (الشكل الحالي زي ما هو) ===== */
+(function () {
+  if (!window.SCREENS || typeof document === 'undefined') return;
+  function escT(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function getJ(p) {
+    return fetch(p, { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+  }
+  let busy = false;
+  function paintDecisions() {
+    if (String(window.__curScreen || '') !== 'home') return;
+    const page = document.getElementById('page');
+    if (!page) return;
+    if (document.getElementById('todayDecisions')) return;
+    if (busy) return;
+    busy = true;
+    const box = document.createElement('div');
+    box.id = 'todayDecisions';
+    box.className = 'card';
+    box.innerHTML = '<div class="sec-h"><span class="sec-n">محتاج قرار النهاردة</span><span class="sec-c">بيتحسب…</span></div><div class="hint">بنجهّز اللي مستني قرارك…</div>';
+    page.insertBefore(box, page.firstChild);
+    Promise.all([getJ('/api/approvals'), getJ('/api/editreqs'), getJ('/api/alarms')]).then(function (res) {
+      busy = false;
+      const ap = res[0] || {}, er = res[1] || {}, al = res[2] || {};
+      const items = [];
+      const pend = (ap.pending || []).length, resets = (ap.resets || []).length;
+      if (pend) items.push({ n: pend, t: 'حساب مستني موافقة', go: 'perms', ic: '👤' });
+      if (resets) items.push({ n: resets, t: 'طلب كلمة سر مؤقتة', go: 'perms', ic: '🔑' });
+      const reqs = (er.pending || []).length;
+      if (reqs) items.push({ n: reqs, t: 'طلب تعديل بيانات', go: 'edreqs', ic: '✏️' });
+      (al.alarms || []).forEach(function (a) {
+        const c = Number(a && a.count || 0);
+        if (c > 0) items.push({ n: c, t: a.title || 'تنبيه محتاج مراجعة', alarm: a, ic: '⚠️' });
+      });
+      const total = items.reduce(function (a, x) { return a + Number(x.n || 0); }, 0);
+      if (!box.parentNode) return;
+      box.innerHTML = '<div class="sec-h"><span class="sec-n">محتاج قرار النهاردة</span><span class="sec-c">' +
+        (items.length ? String(total) + ' حاجة' : 'مفيش') + '</span></div>' +
+        (items.length ? items.map(function (x, i) {
+          return '<button class="row between" data-dec="' + i + '" style="width:100%;background:none;border:0;border-bottom:1px solid #f1f2f6;padding:10px 2px;font:inherit;text-align:start;cursor:pointer">' +
+            '<span style="display:flex;align-items:center;gap:8px"><span>' + x.ic + '</span><span>' + escT(x.t) + '</span></span>' +
+            '<span style="display:flex;align-items:center;gap:8px"><b style="color:#b42318">' + String(x.n) + '</b><span class="hint">›</span></span></button>';
+        }).join('') : '<div class="empty">مفيش حاجة مستنية قرار النهاردة — كله متظبط.</div>');
+      box.querySelectorAll('[data-dec]').forEach(function (b) {
+        b.onclick = function () {
+          const x = items[Number(b.dataset.dec)];
+          if (!x) return;
+          if (x.alarm) { if (typeof window.openAlarm === 'function') window.openAlarm(x.alarm); return; }
+          if (x.go && window.go) window.go(x.go);
+        };
+      });
+    });
+  }
+  const page = document.getElementById('page');
+  if (page && window.MutationObserver) {
+    let t = null;
+    new MutationObserver(function () {
+      clearTimeout(t);
+      t = setTimeout(paintDecisions, 150);
+    }).observe(page, { childList: true });
+  }
+  document.addEventListener('DOMContentLoaded', function () { setTimeout(paintDecisions, 700); });
+  setTimeout(paintDecisions, 1200);
+})();
