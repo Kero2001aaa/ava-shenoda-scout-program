@@ -76,3 +76,17 @@ body{font-family:'Tajawal',system-ui,sans-serif;background:var(--paper);color:va
 .more{display:block;width:100%;margin:12px 0 4px;padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--teal);font-family:'Cairo';font-weight:700;font-size:14px}
 .mi small.camp.ok{color:var(--teal)}
 .mi small.camp.due{color:var(--gold)}
+
+.phead{padding:8px 2px 12px}
+.phead .back{font-size:12.5px;color:var(--teal);text-decoration:none;font-weight:700}
+.phead h1{font-family:'Cairo';font-size:22px;font-weight:900;margin:6px 0 2px}
+.phead .psub{color:var(--ink3);font-size:13px}
+.pcard{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-bottom:10px;box-shadow:var(--shadow)}
+.pcard h3{font-family:'Cairo';font-size:13px;color:var(--ink2);margin:0 0 8px}
+.prow{display:flex;justify-content:space-between;align-items:baseline;padding:6px 0;border-bottom:1px dashed var(--line);font-size:14px}
+.prow:last-child{border-bottom:0}
+.prow span{color:var(--ink3);font-size:13px}
+.prow b{font-family:'Cairo';font-weight:700}
+.prow.small{font-size:12.5px}
+.pacts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 4px}
+.pacts .act{display:block;text-align:center;padding:11px 6px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:var(--teal);font-family:'Cairo';font-weight:700;font-size:13px;text-decoration:none}

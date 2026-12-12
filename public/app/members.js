@@ -15,6 +15,8 @@
     state.q = p.get('q') || '';
     state.sector = p.get('sector') || '';
     state.stage = p.get('stage') || '';
+    state.tab = p.get('tab') || 'members';
+    state.id = p.get('id') || '';
   }
   function hashFor() {
     var p = new URLSearchParams();
@@ -31,7 +33,9 @@
 
   function num(n) {
     if (n === null || n === undefined || n === '') return '٠';
-    return Number(n).toLocaleString('ar-EG', { maximumFractionDigits: 0 });
+    var v = Number(n);
+    if (isNaN(v)) return '—';   // مش رقم (زي قيمة مش موجودة) — بنكتب شرطة مش «ليس رقمًا»
+    return v.toLocaleString('ar-EG', { maximumFractionDigits: 0 });
   }
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -202,11 +206,105 @@
     if (sel && sel.value !== state.stage) sel.value = state.stage;
   }
 
+  /* ===== ملف الفرد: قراءة مجمّعة من /api/card (فرد · فلوس · حضور · معسكر · عهدة · منصب · سجل) ===== */
+  function moneySplit(m, moneyObj) {
+    var prog = moneyObj && moneyObj.program ? moneyObj.program : null;
+    var camp = moneyObj && moneyObj.camp ? moneyObj.camp : null;
+    return { prog: prog, camp: camp };
+  }
+
+  function profileHtml(c) {
+    var m = c.member || {};
+    var mo = c.money || {};
+    var mm = money(m);
+    var att = c.att || {};
+    var camp = c.camp || null;
+    var pos = c.position || null;
+    var fam = c.family || null;
+    var audit = Array.isArray(c.audit) ? c.audit.slice(0, 5) : [];
+    // الفصل من req_rows بتاعة السيرفر (sub = برنامج · act = معسكر) — نفس قاعدة القايمة.
+    var progPaid = mm.sub.seen ? mm.sub.paid : null;
+    var progDue = mm.sub.seen ? mm.sub.left : null;
+    var campPaid = mm.act.seen ? mm.act.paid : null;
+    var campDue = mm.act.seen ? mm.act.left : null;
+    function line(k, v) { return '<div class="prow"><span>' + esc(k) + '</span><b>' + esc(v) + '</b></div>'; }
+    var out = '';
+    out += '<div class="phead"><a class="back" href="#tab=members">→ رجوع للقايمة</a>';
+    out += '<h1>' + esc(m.name || '') + '</h1>';
+    out += '<div class="psub">' + esc([m.sector, m.stage, m.roster_no ? 'قيد ' + num(m.roster_no) : ''].filter(Boolean).join(' · ')) + '</div></div>';
+
+    out += '<div class="pcard"><h3>الفلوس</h3>';
+    out += line('برنامج — مدفوع', progPaid == null ? '—' : num(progPaid) + ' ج');
+    out += line('برنامج — باقي', progDue == null ? '—' : num(progDue) + ' ج');
+    if (campDue != null || campPaid != null) {
+      out += line('معسكر — مدفوع', campPaid == null ? '—' : num(campPaid) + ' ج');
+      out += line('معسكر — باقي', campDue == null ? '—' : num(campDue) + ' ج');
+    }
+    out += '</div>';
+
+    out += '<div class="pcard"><h3>الحضور</h3>';
+    out += line('عدد الاجتماعات', num(att.meetings != null ? att.meetings : (Array.isArray(c.att_list) ? c.att_list.length : 0)));
+    out += line('حضر', att.present == null ? '—' : num(att.present));
+    out += line('غاب', att.absent == null ? '—' : num(att.absent));
+    out += '</div>';
+
+    if (camp) {
+      out += '<div class="pcard"><h3>المعسكر</h3>' + line('الحالة', camp.registered ? 'مسجل' : 'مش مسجل') + '</div>';
+    }
+    if (pos) out += '<div class="pcard"><h3>المنصب</h3>' + line('المنصب', pos.title || pos.name || '—') + '</div>';
+    if (fam && (fam.parents || fam.siblings)) {
+      out += '<div class="pcard"><h3>الأسرة</h3>' + line('أخوات', String((fam.siblings || []).length)) + '</div>';
+    }
+    if (audit.length) {
+      out += '<div class="pcard"><h3>آخر التعديلات</h3>';
+      audit.forEach(function (a) { out += '<div class="prow small"><span>' + esc(a.field || a.what || '') + '</span><b>' + esc(String(a.after || '').slice(0, 24)) + '</b></div>'; });
+      out += '</div>';
+    }
+    out += '<div class="pacts"><a class="act" href="#tab=finance&id=' + esc(m.id) + '">سجل دفعة</a>' +
+           '<a class="act" href="#tab=attendance&id=' + esc(m.id) + '">شوف الحضور</a>' +
+           '<a class="act" href="#tab=member&id=' + esc(m.id) + '&op=edit">تعديل</a></div>';
+    return out;
+  }
+
+  function showProfile(id) {
+    var box = el('profile');
+    if (!box) return;
+    box.hidden = false;
+    if (el('list')) el('list').hidden = true;
+    if (el('more')) el('more').style.display = 'none';
+    box.innerHTML = skeleton(3);
+    Promise.all([
+      api('/api/member?id=' + encodeURIComponent(id)),
+      api('/api/card?id=' + encodeURIComponent(id)).catch(function () { return {}; })
+    ]).then(function (res) {
+      var c = res[1] || {};
+      c.member = (res[0] && res[0].member) || c.member || {};
+      c.audit = (res[0] && res[0].audit) || c.audit || [];
+      box.innerHTML = profileHtml(c);
+      if (el('count')) el('count').textContent = '';
+    }).catch(function (e) {
+      if (e && e.status === 403) { box.innerHTML = emptyBox('ملف الفرد مش متاح لدورك', 'كلّم قائد القطاع', true); return; }
+      box.innerHTML = emptyBox('مش قادر أحمّل ملف الفرد', 'جرّب تاني');
+    });
+  }
+  function hideProfile() {
+    var box = el('profile');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+    if (el('list')) el('list').hidden = false;
+  }
+
+  function route() {
+    parseHash();
+    if (state.tab === 'member' && state.id) showProfile(state.id);
+    else { hideProfile(); load(true); }
+  }
+
   function boot() {
     parseHash();
-    pushHash(true);
-    window.addEventListener('popstate', function () { parseHash(); syncInputs(); renderStageOptions(); load(true); });
-    window.addEventListener('hashchange', function () { parseHash(); syncInputs(); renderStageOptions(); load(true); });
+    // ممنوع نكتب فوق الـhash لو الرابط جاي على ملف فرد — كان بيمسح #tab=member&id=...
+    if (!(state.tab === 'member' && state.id)) pushHash(true);
+    window.addEventListener('popstate', function () { syncInputs(); renderStageOptions(); route(); });
+    window.addEventListener('hashchange', function () { syncInputs(); renderStageOptions(); route(); });
 
     var box = el('q');
     if (box) {
@@ -233,7 +331,8 @@
     });
     api('/api/data').then(function (d) { buildStages(d.rows); renderStageOptions(); })
       .catch(function () { renderStageOptions(); });
-    load(true);
+    if (state.tab === 'member' && state.id) route();
+    else load(true);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
