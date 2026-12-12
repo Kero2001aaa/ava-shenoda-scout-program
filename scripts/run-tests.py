@@ -219,6 +219,13 @@ def main():
         }
         before = after
         results.append(row)
+        # نسخة جزئية بعد كل ملف، عشان لو التشغيل اتقطع ما نضيّعش اللي خلص
+        try:
+            with open(os.path.join(outdir, "results.partial.json"), "w", encoding="utf-8") as pf:
+                json.dump({"done": len(results), "of": len(tests), "results": results}, pf,
+                          ensure_ascii=False, indent=1)
+        except Exception:  # noqa: BLE001
+            pass
         print("[%d/%d] %-28s %-13s pass=%-4d fail=%-3d %5.1fs (عزل %.1fs)" % (
             i, len(tests), name, status, p, fl, dur, restore_s), flush=True)
 
