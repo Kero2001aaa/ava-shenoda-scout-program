@@ -3,8 +3,8 @@
 كل مسار `/api/...` في `src/index.js` — أي ملف اختبار بيلف عليه. ده فحص نصي: وجود المسار في الاختبار مش دليل إنه متغطي بكل حالاته.
 
 - المسارات في الكود: 84
-- ليها اختبار: 76
-- من غير اختبار: 8
+- ليها اختبار: 84
+- من غير اختبار: 0
 
 | المسار | الاختبارات |
 |---|---|
@@ -22,7 +22,7 @@
 | `/api/badges` | badges_engine.py · s10c.py · s8a.py · stage1.py |
 | `/api/badges2` | badges_engine.py |
 | `/api/books/recon` | camp_custody.py · ledger_invariants.py · ledger_money.py |
-| `/api/build` | **مفيش** |
+| `/api/build` | d20_routes3.py |
 | `/api/camp` | camp_custody.py · ledger_invariants.py · stage5.py · stage5b.py |
 | `/api/campfin` | camp_custody.py · ledger_invariants.py · stage5.py · stage5b.py |
 | `/api/camptiers` | stage5.py · stage5b.py |
@@ -30,8 +30,8 @@
 | `/api/cash` | ledger_invariants.py · ledger_money.py · s10a.py · stage1.py |
 | `/api/counts` | stage1.py · status_switches.py |
 | `/api/data` | stage1.py |
-| `/api/doc/export` | **مفيش** |
-| `/api/doc/seed` | **مفيش** |
+| `/api/doc/export` | d20_routes3.py |
+| `/api/doc/seed` | d20_routes3.py |
 | `/api/events` | camp_custody.py · ledger_invariants.py · s8c.py · stage1.py |
 | `/api/export` | d20_destructive.py · d20_routes2.py · s9b.py · stage1.py |
 | `/api/export/csv` | d20_destructive.py · s9b.py |
@@ -60,9 +60,9 @@
 | `/api/member/move` | d25_move.py |
 | `/api/members` | ar_norm.py · d18_unknown_role.py · d20_destructive.py · s10a.py |
 | `/api/members/csv` | d20_destructive.py |
-| `/api/migrate21` | **مفيش** |
+| `/api/migrate21` | d20_routes3.py |
 | `/api/money` | fee_exempt.py · fee_rollover.py · stage1.py · stage2.py |
-| `/api/pass` | **مفيش** |
+| `/api/pass` | d20_routes3.py |
 | `/api/pay` | archtest.py · atomic.py · atomic2.py · camp_custody.py |
 | `/api/pay2` | archtest.py · atomic.py · camp_custody.py · d15_extra.py |
 | `/api/pays` | d15_extra.py · s10a.py · stage1.py · stage4.py |
@@ -76,7 +76,7 @@
 | `/api/sectors-public` | d20_routes2.py |
 | `/api/selftest` | d20_routes2.py |
 | `/api/settings` | s9a.py · s9c.py · s9d.py · stage1.py |
-| `/api/setup` | **مفيش** |
+| `/api/setup` | d20_routes3.py |
 | `/api/signup` | stage2.py · stage2b.py · stage2b2.py · stage2c.py |
 | `/api/store` | atomic.py · camp_custody.py · ledger_invariants.py · s10c.py |
 | `/api/struct/parse` | s7d.py |
@@ -87,8 +87,8 @@
 | `/api/tpl` | s8c.py · stage1.py |
 | `/api/verify/status` | d20_routes2.py |
 | `/api/version` | d20_destructive.py |
-| `/api/visit` | **مفيش** |
-| `/api/wa/inbound` | **مفيش** |
+| `/api/visit` | d20_routes3.py |
+| `/api/wa/inbound` | d20_routes3.py |
 | `/api/year` | d20_routes2.py · stage5c.py |
 | `/api/years` | d20_routes2.py · stage5c.py |
 | `/api/years/plan` | d20_routes2.py |
