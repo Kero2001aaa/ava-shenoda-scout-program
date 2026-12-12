@@ -16,10 +16,12 @@ def run():
     sql("delete from rel_member_fee where fee_id = '%s'" % NEW)
     sql("delete from lk_fee where id = '%s'" % NEW)
     base = req()
-    n = int(sql("select count(*) from members") or 0)
+    # الأفراد المحذوفين (أرشيف) مالهمش مستحقات، فالعدد المفروض يتقاس على النشطين بس
+    n = int(sql("select count(*) from members where coalesce(status,'') <> 'محذوف'") or 0)
     price = float(sql("select price from lk_fee where id = '%s'" % FEE) or 0)
     check("قبل التجديد: المطلوب = الأفراد × سعر ٢٠٢٦", abs(base - n * price) < 0.01, (base, n, price))
 
+    rows_2026_before = int(sql("select count(*) from rel_member_fee where fee_id = '%s'" % FEE) or 0)
     # استثناء فرد واحد قبل التجديد
     one = sql("select id from members order by id limit 1")
     api("/api/fees2", "POST", {"op": "exempt", "fee_id": FEE, "member_id": int(one), "exempt": True, "reason": "سبب تجربة"})
@@ -41,7 +43,8 @@ def run():
     check("الاستثناء انتقل ومعلّم للمراجعة", sql("select count(*) from rel_member_fee where fee_id = '%s' and exempt and exempt_review" % NEW) == "1", sql("select count(*) from rel_member_fee where fee_id = '%s' and exempt and exempt_review" % NEW))
     st, rl = api("/api/fees2", "POST", {"op": "review_list"})
     check("قائمة المراجعة فيها الفرد", st == 200 and rl.get("count") == 1, rl.get("count"))
-    check("رسم ٢٠٢٦ ما اتغيرش", sql("select count(*) from rel_member_fee where fee_id = '%s'" % FEE) == str(n), sql("select count(*) from rel_member_fee where fee_id = '%s'" % FEE))
+    # رسم ٢٠٢٦ بيفضل زي ما هو بعد التجديد (بعدد صفوفه اللي قبل التجديد، بما فيهم صف الفرد المؤرشف)
+    check("رسم ٢٠٢٦ ما اتغيرش", sql("select count(*) from rel_member_fee where fee_id = '%s'" % FEE) == str(rows_2026_before), sql("select count(*) from rel_member_fee where fee_id = '%s'" % FEE))
 
     # تنضيف: نرجع لسنة ٢٠٢٦
     sql("delete from rel_member_fee where fee_id = '%s'" % NEW)
