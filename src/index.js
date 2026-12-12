@@ -443,6 +443,14 @@ function referenceDownload(u) {
     "cache-control": "no-store" } });
 }
 
+
+/* ZIP على fflate اللي المشروع بيستخدمه أصلاً — مفيش أي مكتبة جديدة، ومفيش تبعية على السيرفر */
+function zipOf(files) {
+  const obj = {};
+  for (const [name, text] of files) obj[name] = strToU8(text);
+  return zipSync(obj, { level: 6 });
+}
+
 var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(pass)), "PBKDF2", false, ["deriveBits"]);
   const bits2 = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode(String(salt)), iterations: 1e5, hash: "SHA-256" }, key, 256);
@@ -3294,6 +3302,72 @@ async function docRoute(p, req, env, sess, u) {
     return new Response(JSON.stringify(doc, null, 1), { status: 200, headers: {
       "content-type": "application/json; charset=utf-8",
       "content-disposition": 'attachment; filename="scout-doc-' + doc.updated_at.slice(0, 10) + '.json"',
+      "cache-control": "no-store" } });
+  }
+  if (p === "/api/export/word") {
+    /* مستند Word حقيقي (.docx) من غير أي مكتبة خارجية: ZIP مبني بـzlib المدمج في Node،
+       والمحتوى XML بسيط. مفيش تبعيات على السيرفر خالص. */
+    /* نفس مصدر شاشة الأرقام (dataDoc) مش مستند KV القديم — عشان التقرير يطابق الشاشة بالقرش.
+       loadStatusFlags لازم قبلها: من غيرها الرسوم المتغيّرة/الاستثناءات مش محمّلة والمطلوب بيطلع ناقص. */
+    await loadStatusFlags(env);
+    const scW = scopeSectorOf(sess);
+    /* نفس مصدر وتعبيرات شاشة الأرقام بالظبط (نفس SQL) — عشان التقرير يطابق الشاشة بالقرش */
+    let secsW = [];
+    let memW = [];
+    if (tablesMode(env)) {
+      /* المدفوع = قيمة الشيت المحفوظة + دفعات التطبيق (نفس قاعدة المستند المرجعي) */
+      const PAID_W = "(m.sheet_paid + COALESCE((SELECT SUM(r.amount) FROM rel_payment r WHERE r.member_id = m.id AND r.voided::text = '0'), 0))";
+      const wW = scW ? "WHERE m.sector = ?" : "";
+      const bW = scW ? [scW] : [];
+      secsW = ((await env.DB.prepare("SELECT m.sector, COUNT(*) AS n, SUM(" + PAID_W + ") AS paid, SUM(" + REQ_EXPR("m") + ") AS req, SUM(GREATEST(" + REQ_EXPR("m") + " - " + PAID_W + ", 0)) AS left_amt FROM members m " + wW + " GROUP BY m.sector ORDER BY n DESC").bind(...bW).all()).results) || [];
+      memW = ((await env.DB.prepare("SELECT m.name, m.sector, m.stage, m.roster_no, " + PAID_W + " AS paid, " + REQ_EXPR("m") + " AS req, GREATEST(" + REQ_EXPR("m") + " - " + PAID_W + ", 0) AS left_amt FROM members m " + wW + " ORDER BY m.sector, m.roster_no").bind(...bW).all()).results) || [];
+    } else {
+      const docW = await dataDoc(env);
+      memW = (docW.members || []).filter((m) => !scW || String(m.sector || "") === scW);
+      secsW = docSectorAgg(memW, docW);
+    }
+    const xh = (v) => String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const para = (txt, bold) => '<w:p><w:pPr><w:bidi/>' + (bold ? '<w:rPr><w:b/></w:rPr>' : "") + '</w:pPr><w:r>' + (bold ? '<w:rPr><w:b/></w:rPr>' : "") + '<w:t xml:space="preserve">' + xh(txt) + "</w:t></w:r></w:p>";
+    /* عرض كل عمود بالـtwips: من غير tblGrid وأعمدة بعرض صريح، Word/LibreOffice بيرندروا الجدول فاضي */
+    const cell = (txt, bold, w) => '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/></w:tcPr>' + para(txt, bold) + "</w:tc>";
+    const rowW = (cells, head, widths) => "<w:tr>" + cells.map((c, i) => cell(c, head, widths[i])).join("") + "</w:tr>";
+    const table = (rows, widths) => '<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="' + widths.reduce((a, b) => a + b, 0) + '" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders>' +
+      ["top", "left", "bottom", "right", "insideH", "insideV"].map((b) => '<w:' + b + ' w:val="single" w:sz="6" w:color="C9CFCB"/>').join("") +
+      "</w:tblBorders></w:tblPr><w:tblGrid>" + widths.map((w) => '<w:gridCol w:w="' + w + '"/>').join("") + "</w:tblGrid>" + rows.join("") + "</w:tbl>";
+    const today = (new Date()).toISOString().slice(0, 10);
+    /* الأرقام بتتقرب قبل الكتابة: جمع الفلوس بيرجّع كسور عشرية، والتقرير بيتقري بأرقام صحيحة */
+    const n0 = (v) => String(Math.round(Number(v || 0)));
+    let body = para("برنامج مجموعة أڤا شنودة", true) + para("تقرير مجمّع — " + today) + para("");
+    body += para("الأرقام العامة", true);
+    const W5 = [2400, 1300, 1700, 1700, 1700];
+    const W7 = [2500, 1300, 1700, 900, 1000, 1100, 1100];
+    body += table([
+      rowW(["القطاع", "أفراد", "المحصّل", "المطلوب", "الباقي"], true, W5),
+      ...secsW.map((x) => rowW([String(x.sector || "بدون قطاع"), n0(x.n), n0(x.paid), n0(x.req), n0(x.left_amt)], false, W5)),
+      rowW(["الإجمالي", n0(secsW.reduce((a, x) => a + Number(x.n || 0), 0)), n0(secsW.reduce((a, x) => a + Number(x.paid || 0), 0)),
+        n0(secsW.reduce((a, x) => a + Number(x.req || 0), 0)), n0(secsW.reduce((a, x) => a + Number(x.left_amt || 0), 0))], true, W5)
+    ], W5);
+    body += para("");
+    body += para("الأفراد (" + memW.length + ")", true);
+    body += table([rowW(["الاسم", "القطاع", "المرحلة", "قيد", "دفع", "مطلوب", "باقي"], true, W7)].concat(
+      memW.slice(0, 2000).map((m) => rowW([String(m.name || ""), String(m.sector || ""), String(m.stage || ""), String(m.roster_no || ""),
+        n0(m.paid), n0(m.req), n0(m.left_amt)], false, W7))
+    ), W7);
+    const documentXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + body +
+      '<w:sectPr><w:bidi/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>';
+    const contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
+    const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
+    const files = [["[Content_Types].xml", contentTypes], ["_rels/.rels", rels], ["word/document.xml", documentXml]];
+    return new Response(zipOf(files), { status: 200, headers: {
+      "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "content-disposition": 'attachment; filename="scout-report-' + today + '.docx"',
       "cache-control": "no-store" } });
   }
   if (p === "/api/export/csv") {

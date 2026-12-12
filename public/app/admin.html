@@ -45,8 +45,10 @@
 
   <section class="pcard" id="exportcard" hidden>
     <h3>تصدير</h3>
-    <p class="hint">تنزيل ملف الأفراد (CSV) بكل الأعمدة المسموح بيها لدورك.</p>
-    <a class="primary" id="exportbtn" href="/api/export/members" download>نزّل ملف الأفراد</a>
+    <p class="hint">تنزيل الأفراد والمدفوعات (CSV)، أو تقرير مجمّع يفتح على Word.</p>
+    <a class="primary" id="exportbtn" href="/api/export/csv?table=members" download>الأفراد — CSV</a>
+    <a class="primary" id="exportpay" href="/api/export/csv?table=payments" download>المدفوعات — CSV</a>
+    <a class="primary" id="exportword" href="/api/export/word" download>تقرير مجمّع — Word</a>
     <div class="formmsg" id="expmsg" hidden></div>
   </section>
 </main>
