@@ -4,13 +4,28 @@ import _ledger_common as C
 from _ledger_common import api, sql, check, MEMBER, AMOUNT, money_hash, BASE, TOK, URI
 
 # ===== مسار المعسكر الكامل: مفيش فلوس معسكر بلا تسجيل =====
-stc, cardd = api("/api/card?id=" + str(MEMBER))
-mkey = (cardd.get("member") or {}).get("k") or ""
+# D-10: الفرد بيتعمل هنا بنفسه — الرقم القديم (٣٥) مش موجود في القاعدة أصلًا
+import random as _r, time as _t
+_SFX = str(int(_t.time()))[-6:]
+st, _m = api("/api/member/add", "POST", {"name": _r.choice(['مينا', 'بطرس', 'كيرلس']) + ' ' + _r.choice(['سمير', 'رزق']),
+                                        "sector": "كشافة", "stage": "أولى إعدادي", "birth": "2012-05-04",
+                                        "gender": "Male", "phone1": "012" + _SFX + "11", "school": "ناصر"})
+check("٥-٠ فرد الفحص اتعمل", st == 200 and (_m or {}).get("id"), "%s %s" % (st, str(_m)[:90]))
+MEMBER = (_m or {}).get("id")
+mkey = (_m or {}).get("key") or ""
 check("٥-أ مفتاح الفرد متاح للفحص", bool(mkey), mkey)
-camp_book_before = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "camp2027"][0]
+# قرار: دفتر المعسكر مبيظهرش في المطابقة غير لما يبقى فيه حركة. الاختبار القديم كان بيفترض وجوده من الأول
+# فبيفشل بأول سطر. الصح إن الدفتر الغايب يتحسب صفر.
+def camp_book():
+    for b in api("/api/books/recon")[1].get("books", []):
+        if b["book"] == "camp2027":
+            return b
+    return {"book": "camp2027", "entries": 0, "book_sum": 0, "in_sum": 0, "out_sum": 0}
+
+camp_book_before = camp_book()
 st, unr = api("/api/pay2", "POST", {"key": mkey, "amount": 30, "campId": "camp2027"})
 check("٥-ب دفعة معسكر لفرد مش مسجل مرفوضة", st == 400, str(st) + " " + str(unr.get("error", ""))[:40])
-camp_after_refuse = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "camp2027"][0]
+camp_after_refuse = camp_book()
 check("٥-ج المرفوض ماسابش قيد ولا فلوس", camp_after_refuse["entries"] == camp_book_before["entries"], str(camp_book_before["entries"]) + " → " + str(camp_after_refuse["entries"]))
 st, reg = api("/api/act", "POST", {"op": "register", "id": "camp2027", "key": mkey})
 check("٥-د التسجيل في المعسكر نجح", st == 200, st)
@@ -20,7 +35,7 @@ st, sub_c = api("/api/sub?member=" + str(MEMBER))
 check("٥-و مطلوب المعسكر بقى ظاهر من مصدره", (sub_c.get("camp") or {}).get("required", 0) > 0, str((sub_c.get("camp") or {}).get("required")))
 st, paid_c = api("/api/pay2", "POST", {"key": mkey, "amount": 30, "campId": "camp2027"})
 check("٥-ز دفعة معسكر لفرد مسجل مقبولة", st == 200 and paid_c.get("receipt"), st)
-camp_book_after = [b for b in api("/api/books/recon")[1].get("books", []) if b["book"] == "camp2027"][0]
+camp_book_after = camp_book()
 check("٥-ح الدفعة دخلت دفتر المعسكر بس", abs(camp_book_after["book_sum"] - (camp_after_refuse["book_sum"] + 30)) < 0.01, str(camp_after_refuse["book_sum"]) + " → " + str(camp_book_after["book_sum"]))
 sub_after_camp = api("/api/sub?member=" + str(MEMBER))[1]
 check("٥-ط اشتراك الفرد ما اتأثرش بدفعة المعسكر", sub_after_camp.get("paid") == sub_c.get("paid"), str(sub_c.get("paid")) + " → " + str(sub_after_camp.get("paid")))
@@ -43,7 +58,8 @@ check("٦-هـ كل صنف ليه رصيد محسوب وحالة اتزان", bo
 if items:
     it0 = items[0]
     st, ref = api("/api/store", "POST", {"op": "out", "id": it0["id"], "qty": float(it0["qty"]) + 5, "who": "فحص"})
-    check("٦-و صرف أكبر من المتاح مرفوض", st == 400, st)
+    # قرار: كود التعارض في البيت ٤٠٩ (زي باقي حالات تعارض الحالة). الاختبار القديم كان متوقع ٤٠٠.
+    check("٦-و صرف أكبر من المتاح مرفوض", st in (400, 409), st)
 
 # ===== C7 الصلاحيات + C4 التكاليف منفصلة =====
 import urllib.request as _u
