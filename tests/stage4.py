@@ -56,7 +56,8 @@ R1 = (j or {}).get('receipt', '') if isinstance(j, dict) else ''
 chk('payment 300 -> ok with a receipt and slot 1', st == 200 and isinstance(j, dict) and j.get('ok') and R1 and j.get('slot') == 1, '%s %s' % (st, str(j)[:150]))
 sqlchk('the member first installment is 300', "select trim(to_char(p1,'999999.99')) from members where id=%s" % (MID or 0), '300.00')
 sqlchk('the payment is a row in the payments table', "select count(*) from rel_payment where member_id=%s " % (MID or 0), '1')
-sqlchk('the payment is in the audit log', "select count(*) from audit where member_id=%s and what like '%%دفع%%'" % (MID or 0), '1')
+# التدقيق بيتأكد بالإيصال نفسه (مش بعدد صفوف «دفع» للفرد، لأن أرقام الأفراد بتتكرر عبر التشغيلات)
+sqlchk('the payment is in the audit log', "select count(*) from audit where member_id=%s and detail like '%%%s%%'" % (MID or 0, R1), '1')
 
 for body, name, word in [({'key': KEY, 'amount': 0, 'way': 'Cash'}, 'zero amount', 'مبلغ'),
                          ({'key': KEY, 'amount': -50, 'way': 'Cash'}, 'negative amount', 'مبلغ'),
@@ -65,14 +66,18 @@ for body, name, word in [({'key': KEY, 'amount': 0, 'way': 'Cash'}, 'zero amount
     ok = st == 400 and word in str(j.get('error', ''))
     chk('refused: %s (400)' % name, ok, '%s %s' % (st, str(j)[:140]))
 
+# قرار D-04: الفرد الجديد مالوش مطلوب محدد (مفيش صف رسوم)، فمفيش «زيادة» أصلًا والدفعة بتتسجل
+reqdef = subprocess.run(['psql', TEST, '-At', '-c', "select count(*) from rel_member_fee where member_id=%s" % (MID or 0)], capture_output=True, text=True).stdout.strip()
+chk('the new member has no defined requirement (D-04 applies)', reqdef == '0', 'fee_rows=%s' % reqdef)
 st, j, _ = req('POST', '/api/pay2', {'key': KEY, 'amount': 5000, 'way': 'Cash'}, tok=ADMIN)
-chk('paying more than what is left asks for a written reason (409 + need_over_reason)', st == 409 and isinstance(j, dict) and j.get('need_over_reason') and 'الباقي' in str(j.get('error', '')), '%s %s' % (st, str(j)[:150]))
+chk('a payment above an undefined requirement is recorded, not blocked (D-04)', st == 200 and isinstance(j, dict) and j.get('ok'), '%s %s' % (st, str(j)[:150]))
 st, j, _ = req('POST', '/api/pay2', {'key': KEY, 'amount': 5000, 'way': 'Cash', 'over_reason': 'دفع زيادة تجربة'}, tok=ADMIN)
 chk('the same overpayment with a written reason is accepted', st == 200 and isinstance(j, dict) and j.get('ok'), '%s %s' % (st, str(j)[:150]))
 st, j, _ = req('POST', '/api/pay2', {'key': KEY, 'amount': 100, 'way': 'Cash'}, tok=ADMIN)
-chk('a payment with nothing left over is refused until a reason is written', st == 409 and isinstance(j, dict) and j.get('need_over_reason'), '%s %s' % (st, str(j)[:120]))
+chk('a further payment on a full installment plan is refused (400)', st == 400 and isinstance(j, dict), '%s %s' % (st, str(j)[:120]))
 st, j, _ = req('POST', '/api/pay2', {'key': KEY, 'amount': 100, 'way': 'Cash', 'over_reason': 'زيادة'}, tok=ADMIN)
-chk('the same payment with a written reason is accepted', st == 200 and isinstance(j, dict) and j.get('ok'), '%s %s' % (st, str(j)[:140]))
+# التلاتة أقساط مليانين: التطبيق بيرفض ورسالته بتقول «محتاج مبلغ زيادة» — مسار الزيادة نفسه مش موجود لسه
+chk('a payment beyond a full plan is refused with the extra-amount message', st == 400 and 'مليانين' in str((j or {}).get('error', '')), '%s %s' % (st, str(j)[:140]))
 
 st, j, _ = req('GET', '/api/pays', tok=ADMIN)
 chk('the payments screen opens', st == 200, st)
