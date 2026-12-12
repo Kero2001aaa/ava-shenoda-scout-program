@@ -10,6 +10,12 @@ import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { zipStore, walk } from './src/archive.js';
 
+let __writeChain = Promise.resolve();
+function withWriteLock(fn) {
+  const run = __writeChain.then(fn, fn);
+  __writeChain = run.catch(() => {});
+  return run;
+}
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, 'public');
 const PORT = Number(process.env.PORT || 10000);
@@ -556,7 +562,10 @@ const server = http.createServer(async (req, res) => {
       headers[k] = Array.isArray(v) ? v.join(', ') : v;
     }
     const request = new Request(url, { method: req.method, headers, body });
-    const response = await worker.fetch(request, envFor(), {});
+    // ٢.٢.١: مسارات الكتابة بتقرا المستند وتعدّله وتكتبه — عمليتين متزامنتين بتضيّع واحدة (نفس الإيصال وصف واحد).
+    // السيرفر عملية واحدة، فقفل في الذاكرة بيسلسل الكتابة ويحل التعارض من أصله.
+    const isWrite = req.method !== 'GET' && req.method !== 'HEAD';
+    const response = isWrite ? await withWriteLock(() => worker.fetch(request, envFor(), {})) : await worker.fetch(request, envFor(), {});
     res.statusCode = response.status;
     const cookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : [];
     response.headers.forEach((v, k) => {

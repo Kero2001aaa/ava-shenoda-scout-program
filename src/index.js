@@ -602,6 +602,15 @@ function feeDefined(m) { return feeReqOf(m) != null; }
 function feesDefinedCount() { return Number((FEE_MAP && FEE_MAP.fees) || 0); }
 function feeExempt(m) { return !!((FEE_MAP && FEE_MAP.exempt) || {})[Number(m && m.id)]; }
 var nextReceipt = /* @__PURE__ */ __name(async (env) => {
+  // ٢.٢.١: تسلسل الإيصال لازم يبقى ذرّي — قراءة ثم كتابة كانت بتخلي نداءين متزامنين ياخدوا نفس الرقم
+  if (tablesMode(env)) {
+    try {
+      const r0 = await env.DB.prepare("INSERT INTO kv (k, v, updated_at) VALUES ('seq', '1', now()) ON CONFLICT (k) DO UPDATE SET v = CAST(CAST(kv.v AS INTEGER)+1 AS TEXT), updated_at = now() RETURNING v").first();
+      const seq0 = parseInt((r0 && r0.v) || "1", 10) || 1;
+      try { await kvRawPut(env, "seq", String(seq0)); } catch (e) { }
+      return { seq: seq0, receipt: "AVS-2026-" + String(seq0).padStart(6, "0") };
+    } catch (e) { }
+  }
   const c = await kvRawGet(env, "seq");
   const seq = (parseInt(c || "0", 10) || 0) + 1;
   await kvRawPut(env, "seq", String(seq));
@@ -690,13 +699,16 @@ var voidPayment = /* @__PURE__ */ __name(async (env, receipt, actor) => {
   const who = String(actor || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40);
   if (p0.voided) return { ok: true, already: true, receipt, id: p0.id };
   const ts = (/* @__PURE__ */ new Date()).toISOString();
-  const stmts = [
+  const buildStmts = async () => {
+   const stmts = [
     env.DB.prepare("UPDATE rel_payment SET voided = 1, voided_by = ?, voided_ts = ? WHERE id = ? AND voided = 0").bind(who, ts, p0.id),
     env.DB.prepare("INSERT INTO rel_cash(id, book, entry_date, direction, amount, note, payment_id, raw_id, who) SELECT (SELECT COALESCE(MAX(id),0)+1 FROM rel_cash), ?,?,?,?,?, id, ?, ? FROM rel_payment WHERE id = ?").bind("camp2027", ts, "out", p0.amount, "\u0639\u0643\u0633 \u062F\u0641\u0639\u0629 " + receipt, String(Date.now()), who, p0.id)
   ];
   const reflected = !!(p0.member_id && p0.reflected);
-  if (reflected) stmts.push(env.DB.prepare("UPDATE members SET paid = MAX(paid - ?, 0), left_amt = CASE WHEN req > 0 THEN MAX(req - MAX(paid - ?, 0), 0) ELSE 0 END, updated_at = ? WHERE id = ?").bind(p0.amount, p0.amount, ts, p0.member_id));
-  await env.DB.batch(stmts);
+   if (reflected) stmts.push(env.DB.prepare("UPDATE members SET paid = MAX(paid - ?, 0), left_amt = CASE WHEN req > 0 THEN MAX(req - MAX(paid - ?, 0), 0) ELSE 0 END, updated_at = ? WHERE id = ?").bind(p0.amount, p0.amount, ts, p0.member_id));
+   return stmts;
+  };
+  await batchRetry(env, buildStmts);
   await cardDrop(env, p0.member_id);
   try {
     const led = await kvJson(env, "ledger", []);
