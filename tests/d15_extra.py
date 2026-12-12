@@ -2,7 +2,7 @@
 # D-15: الدفعة الإضافية — مسار حقيقي لما التلاتة أقساط مليانين
 # القرار (الأب، 07:37): تتسجل دفعة إضافية مش قسط رابع، سبب إلزامي، تتحسب في المدفوع،
 # متغيرش عدد الأقساط ولا حالة الدفع، وتظهر في البيان والتدقيق والخزنة معلم عليها إنها إضافية.
-import json, subprocess, urllib.request, urllib.error, time, random
+import json, subprocess, urllib.request, urllib.error, urllib.parse, time, random
 
 TEST = open('/tmp/test_uri.txt').read().strip()
 BASE = 'http://127.0.0.1:3999'
@@ -100,6 +100,16 @@ sqlchk('مبلغ الخزنة 150', "select amount from public.rel_cash where no
 
 # 8) الدفعة نفسها محفوظة كإضافية في جدول الدفعات
 sqlchk('الدفعة محفوظة في جدول الدفعات', "select amount from public.rel_payment where receipt='" + str(rcpt) + "'", '150.00')
+
+# 9) كشف حساب العضو وشاشة الدفعات بيعرضوا الدفعة معلّم عليها «إضافية»
+s6, pays = req('GET', '/api/pays', tok=ADMIN)
+rows = (pays or {}).get('pays') or []
+row = [r for r in rows if str(r.get('receipt')) == str(rcpt)]
+chk('شاشة الدفعات بتعرض الدفعة', s6 == 200 and len(row) == 1, '%s rows=%s' % (s6, len(row)))
+chk('شاشة الدفعات معلّمة عليها إضافية', bool(row) and row[0].get('extra') is True, str(row[0])[:140] if row else '')
+s7, card = req('GET', '/api/card?key=' + urllib.parse.quote(str(key)), tok=ADMIN)
+crows = [r for r in ((card or {}).get('pays') or []) if str(r.get('receipt')) == str(rcpt)]
+chk('كشف حساب العضو فيه الدفعة معلّمة إضافية', s7 == 200 and bool(crows) and crows[0].get('extra') is True, str(crows[0])[:140] if crows else 'rows=0')
 
 ok = sum(1 for x in R if x[1])
 print('\n== %d/%d ==' % (ok, len(R)))

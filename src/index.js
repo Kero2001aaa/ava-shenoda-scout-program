@@ -602,6 +602,19 @@ var resolveMember = /* @__PURE__ */ __name(async (env, key, name) => {
   if (rowNo) return await env.DB.prepare("SELECT id, name, sector, req, paid FROM members WHERE sector = ? AND sheet_row = ? LIMIT 1").bind(sec, rowNo).first();
   return null;
 }, "resolveMember");
+var extraSetCache = { at: 0, set: /* @__PURE__ */ new Set() };
+var extraReceiptSet = /* @__PURE__ */ __name(async (env) => {
+  const now = Date.now();
+  if (now - extraSetCache.at < 5e3) return extraSetCache.set;
+  const set = /* @__PURE__ */ new Set();
+  try {
+    const r = await env.DB.prepare("SELECT detail FROM audit WHERE what = ? AND detail IS NOT NULL").bind("\u062F\u0641\u0639\u0629 \u0625\u0636\u0627\u0641\u064A\u0629").all();
+    (r.results || []).forEach((x2) => set.add(String(x2.detail)));
+  } catch (e) {
+  }
+  extraSetCache = { at: now, set };
+  return set;
+}, "extraReceiptSet");
 var recordPayment = /* @__PURE__ */ __name(async (env, o) => {
   const amount = Number(o.amount || 0);
   if (!(amount > 0)) return { error: "\u0645\u0628\u0644\u063A \u063A\u064A\u0631 \u0635\u062D\u064A\u062D", code: 400 };
@@ -4249,6 +4262,8 @@ async function docRoute(p, req, env, sess, u) {
     const doc = await docLoad(env);
     const all = (doc.payments || []).slice().reverse().filter((x) => !sc || x.sector === sc);
     const out = all.filter((x) => !x.voided);
+    const exP = await extraReceiptSet(env);
+    all.forEach((x2) => { if (exP.has(String(x2.receipt || ""))) x2.extra = true; });
     return json({ count: out.length, pays: out, voids: all.filter((x) => x.voided), src: "kv-doc" });
   }
   if (p === "/api/pay" && req.method === "POST") {
@@ -7845,7 +7860,11 @@ if (p === "/api/master-pass" && req.method === "POST") {
             return v;
           }
         }, "g");
-        if (what === "pays" || what === "all") out.pays = await g("ledger");
+        if (what === "pays" || what === "all") {
+          out.pays = await g("ledger");
+          const exC = await extraReceiptSet(env);
+          (out.pays || []).forEach((x2) => { if (exC.has(String(x2.receipt || ""))) x2.extra = true; });
+        }
         if (what === "store" || what === "all") out.store = await g("store");
         if (what === "camp" || what === "all") out.camp = await g("camp");
         if (what === "acts" || what === "all") out.acts = await g("acts");
