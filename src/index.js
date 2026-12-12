@@ -7687,22 +7687,37 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const extra = {};
         const a = list.find((x2) => x2.id === b.id);
         if (b.op === "add") {
-          list.push({ id: "a" + Date.now(), name: String(b.name || "\u0646\u0634\u0627\u0637").slice(0, 60), kind: String(b.kind || "\u0646\u0634\u0627\u0637").slice(0, 20), closed: false, regs: [], price: Number(b.price || 0) });
+          list.push({ id: "a" + Date.now(), name: String(b.name || "\u0646\u0634\u0627\u0637").slice(0, 60), kind: String(b.kind || "\u0646\u0634\u0627\u0637").slice(0, 20), closed: false, regs: [], price: String(b.kind || "") === "معسكر" ? Number(b.price || 0) : 0 });
         } else if (!a) return bad("\u0627\u0644\u0646\u0634\u0627\u0637 \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
         else if (b.op === "register") {
           /* C5: النشاط المقفول ما يقبلش تسجيل جديد */
           if (a.closed) return bad("النشاط مقفول — مينفعش تسجيل جديد", 400);
-          if (!a.regs.includes(String(b.key))) a.regs.push(String(b.key));
+          /* مفتاح مش موجود في الأفراد = تسجيل وهمي، فبيرفض بدل ما يقبله ويكتبه في القايمة */
+          const keyReg = String(b.key || "").trim();
+          if (!keyReg) return bad("اختار الفرد", 400);
+          let memReg = null;
+          try { memReg = await env.DB.prepare("SELECT id FROM members WHERE k = ?").bind(keyReg).first(); } catch (e) { memReg = null; }
+          if (!memReg) {
+            const secReg = keyReg.split("|")[0];
+            const noReg = Number(keyReg.split("|")[1] || 0);
+            if (secReg && noReg) { try { memReg = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND roster_no = ?").bind(secReg, noReg).first(); } catch (e) { memReg = null; } }
+          }
+          if (!memReg) return bad("الفرد مش موجود", 404);
+          if (!a.regs.includes(keyReg)) a.regs.push(keyReg);
           if (a.kind === "معسكر") {
             const csR = campCasesOf(a);
             const cR = csR.find((c) => String(c.id) === String(b.caseId || "")) || null;
             if (cR) { a.caseOf = a.caseOf || {}; a.caseOf[String(b.key)] = String(cR.id); await campCharge(env, a, String(b.key), "set", actorX, cR.price); }
             else await campCharge(env, a, String(b.key), "add", actorX);
+          } else {
+            /* النشاط العادي: تسجيل بمبلغ صفر — بيتخزن في نفس جدول تسجيلات المعسكر عشان يفضل بعد التحديث،
+               ومن غير أي أثر على فلوس المعسكر (سعر النشاط صفر). */
+            await campCharge(env, a, String(b.key), "add", actorX, 0);
           }
         } else if (b.op === "unregister") {
           a.regs = a.regs.filter((k) => k !== String(b.key));
           if (a.caseOf) delete a.caseOf[String(b.key)];
-          if (a.kind === "معسكر") await campCharge(env, a, String(b.key), "del", actorX);
+          await campCharge(env, a, String(b.key), "del", actorX);
         } else if (b.op === "addcase") {
           if (a.kind !== "معسكر") return bad("الحالات للمعسكر بس");
           const nmC = String(b.name || "").trim();
