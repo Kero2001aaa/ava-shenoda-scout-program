@@ -614,8 +614,20 @@ async function dailyBackupTick() {
     console.log('[backup] tick failed:', (e && e.message) || e);
   }
 }
+/* فحص صحة دوري: سطر واحد في اللوج كل ساعة، وبيقول على طول لو القاعدة أو المخزن وقعوا */
+async function healthTick() {
+  try {
+    const r = await worker.fetch(new Request('https://local/api/health'), envFor(), {});
+    const d = await r.json();
+    console.log('[health]', d.status, 'db=' + d.db, 'kv=' + d.kv, 'backup_age_h=' + d.backup_age_hours, 'code=' + r.status);
+  } catch (e) {
+    console.log('[health] failed:', (e && e.message) || e);
+  }
+}
 dailyBackupTick();
 setInterval(dailyBackupTick, 3600000).unref();
+healthTick();
+setInterval(healthTick, 3600000).unref();
 setInterval(() => {
   console.log('[store] memory keys:', CACHE.size, 'hits:', cacheHits, 'misses:', cacheMisses, 'ver:', verLocal);
 }, 300000).unref();

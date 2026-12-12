@@ -6892,7 +6892,39 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const hTbl = String((env && env.DATA_MODE) || "kv").toLowerCase() === "tables";
         let hDoc = null;
         try { hDoc = await dataDoc(env); } catch (e) { hDoc = null; }
-        return json({ ok: !!hDoc, members: hDoc ? hDoc.members.filter(function (m) { return memberStatusOf(m) !== "\u0645\u062D\u0630\u0648\u0641"; }).length : 0, src: hTbl ? "tables" : "kv-doc", mode: hTbl ? "tables" : "kv", at: hDoc ? hDoc.updated_at : "", ts: (/* @__PURE__ */ new Date()).toISOString() });
+        /* ٨.٢.١: فحص صحة أوسع — القاعدة والمخزن وآخر نسخة احتياطية، وحالة واحدة مفهومة */
+        let dbOk = false;
+        let kvOk = false;
+        let backupAgeH = null;
+        let bcount = 0;
+        try {
+          const rH = await env.DB.prepare("SELECT COUNT(*) AS n FROM members").first();
+          dbOk = !!rH;
+        } catch (e) { dbOk = false; }
+        try {
+          const rawH = await env.SCOUT_KV.get("backups");
+          kvOk = true;
+          const blH = rawH ? JSON.parse(rawH) : [];
+          bcount = blH.length;
+          const lastH = blH.length ? blH[blH.length - 1] : null;
+          if (lastH && lastH.ts) backupAgeH = Math.round((Date.now() - new Date(lastH.ts).getTime()) / 36e5);
+        } catch (e) { kvOk = false; }
+        const backupOk = backupAgeH != null && backupAgeH <= 36;
+        const status = !dbOk || !kvOk ? "down" : backupOk && hDoc ? "ok" : "degraded";
+        return json({
+          ok: !!hDoc,
+          status,
+          db: dbOk,
+          kv: kvOk,
+          backup_age_hours: backupAgeH,
+          backups: bcount,
+          backup_ok: backupOk,
+          members: hDoc ? hDoc.members.filter(function (m) { return memberStatusOf(m) !== "\u0645\u062D\u0630\u0648\u0641"; }).length : 0,
+          src: hTbl ? "tables" : "kv-doc",
+          mode: hTbl ? "tables" : "kv",
+          at: hDoc ? hDoc.updated_at : "",
+          ts: (/* @__PURE__ */ new Date()).toISOString()
+        }, status === "down" ? 503 : 200);
       }
       if (p === "/api/summary") {
         await loadStatusFlags(env);
