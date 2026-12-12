@@ -3796,29 +3796,6 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     box.querySelectorAll('[data-role]').forEach(function (sel) {
       sel.onchange = function () { ap({ op: 'role', id: sel.dataset.role, roleId: sel.value }); };
     });
-    /* الفرد المرتبط: ربط حساب بسجل فرد (صاحب الكارت) */
-    if (!document.getElementById('linkCard')) {
-      const lc = document.createElement('div');
-      lc.id = 'linkCard';
-      lc.className = 'card';
-      lc.innerHTML = '<div class="sec-h"><span class="sec-n">ربط حساب بفرد</span><span class="sec-c">صاحب الكارت</span></div>' +
-        '<div class="hint">الحساب المرتبط بفرد بيشوف كارته هو بس، وميقدرش يطلب تعديل غير على كارته.</div>' +
-        '<div style="margin-top:8px"><select class="in" id="lkAcc">' + (ACCT.list || []).filter(function (a) { return a.status !== 'pending'; }).map(function (a) { return '<option value="' + esc(a.id) + '">' + esc(a.name || a.user) + (a.memberKey ? ' · مرتبط' : '') + '</option>'; }).join('') + '</select></div>' +
-        '<div style="margin-top:8px"><select class="in" id="lkMem"><option value="">— اختار الفرد —</option></select></div>' +
-        '<div style="margin-top:8px;display:flex;gap:8px"><button class="btn sm" id="lkSave">اربط</button><button class="btn ghost sm" id="lkClear">فك الربط</button></div>';
-      box.parentNode.insertBefore(lc, box.nextSibling);
-      fetch('/api/members?limit=300', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
-        const rows = (d && (d.rows || d.members)) || [];
-        const sel = document.getElementById('lkMem');
-        if (sel) sel.innerHTML = '<option value="">— اختار الفرد —</option>' + rows.map(function (m) { return '<option value="' + esc(m.k || m.id) + '">' + esc(m.name) + ' · ' + esc(m.sector || '') + '</option>'; }).join('');
-      });
-      document.getElementById('lkSave').onclick = function () {
-        const idL = document.getElementById('lkAcc').value, kL = document.getElementById('lkMem').value;
-        if (!kL) { if (typeof toast === 'function') toast('اختار الفرد الأول', 'bad'); return; }
-        ap({ op: 'member', id: idL, memberKey: kL });
-      };
-      document.getElementById('lkClear').onclick = function () { ap({ op: 'member', id: document.getElementById('lkAcc').value, memberKey: '' }); };
-    }
     box.querySelectorAll('[data-acode]').forEach(function (b) {
       b.onclick = function () {
         fetch('/api/reset/code', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: b.dataset.acode }) })

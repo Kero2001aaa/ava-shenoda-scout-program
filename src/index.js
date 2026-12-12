@@ -17,6 +17,63 @@ var bad = /* @__PURE__ */ __name((m, s = 400, extra) => json(Object.assign({ err
 var badField = /* @__PURE__ */ __name((m, field, s = 400, errors) => json({ error: m, field: field, errors: errors || (field ? { [field]: m } : {}), code: s }, s), "badField");
 /* ٥.١.١: تحقق واحد لكل الحقول — نفس القواعد لكل مسار بيكتب حقل من حقول الفرد */
 /* ٥.١.٣: ترقيم واحد لكل قراءة كبيرة: limit و offset مع سقف، وبيترجّع total و has_more */
+/* الربط التلقائي بين الحساب وسجل الفرد بالرقم القومي — مفيش ربط يدوي ولا شاشة */
+var arNum = /* @__PURE__ */ __name((n) => String(Number(n || 0)).replace(/\d/g, (d) => "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669"[Number(d)]), "arNum");
+/* سجل الفرد بيتعمل من التسجيل نفسه لو الرقم القومي مش مطابق لحد — مصدر حقيقة واحد */
+/* الدور «أساسي»: بروفايله هو بس + يطلب تعديل عليه — مفيش قايمة أفراد ولا أي شاشة تانية */
+var BASIC_ROLE_ID = "r_basic";
+var ensureBasicRole = /* @__PURE__ */ __name(async (env) => {
+  const stB = await kvJson(env, "settings", {});
+  const rolesB = Array.isArray(stB.roles) ? stB.roles : [];
+  if (rolesB.some((r) => r && r.id === BASIC_ROLE_ID)) return BASIC_ROLE_ID;
+  const permsB = {};
+  KNOWN_ACTS.forEach((a) => { permsB[a] = "none"; });
+  permsB.req_make = "view";
+  rolesB.push({ id: BASIC_ROLE_ID, name: "\u0623\u0633\u0627\u0633\u064a (\u0628\u0631\u0648\u0641\u0627\u064a\u0644\u0647 \u0628\u0633)", perms: permsB, sort: 99 });
+  stB.roles = rolesB;
+  await kvPut(env, "settings", stB);
+  return BASIC_ROLE_ID;
+}, "ensureBasicRole");
+/* مستحقات الفرد: مصدر واحد للبروفايل ولصفحة «حسابي» — نفس أرقام كارت الفرد */
+var memberDues = /* @__PURE__ */ __name(async (env, m, doc) => {
+  let req = docReq(m), paid = docPaid(m, doc), left = docLeft(m, doc);
+  if (tablesMode(env)) {
+    try {
+      const rD = await env.DB.prepare("SELECT m.req AS req FROM members m WHERE m.id = ?").bind(Number(m.id)).first();
+      if (rD && rD.req != null) { req = Number(rD.req || 0); left = Math.max(req - paid, 0); }
+    } catch (e) {}
+  }
+  return { req, paid, left };
+}, "memberDues");
+var memberFromSignup = /* @__PURE__ */ __name(async (env, o) => {
+  const docS = await docLoad(env);
+  const sectorS = String(o.sector || "").trim();
+  if (!sectorS) return { ok: false, why: "no-sector" };
+  const rosterS = docS.members.filter((x) => String(x.sector || "") === sectorS).reduce((a, x) => Math.max(a, Number(x.roster_no || 0)), 0) + 1;
+  const idS = docS.members.reduce((a, x) => Math.max(a, Number(x.id || 0)), 0) + 1;
+  const nowS = (/* @__PURE__ */ new Date()).toISOString();
+  const mS = { id: idS, k: sectorS + "|" + rosterS, sector: sectorS, roster_no: String(rosterS), sheet_row: "",
+    name: String(o.name || "").slice(0, 80), stage: String(o.stage || ""), ps: "", phone1: String(o.phone || ""),
+    sib: "", sib_name: "", sib_sector: "", p1: "0", p2: "0", p3: "0", sheet_paid: "0", lf: "", req: "0",
+    birth: String(o.birth || ""), health: "", notes: "اتعمل من تسجيل الحساب", nid: String(o.nid || ""), status: "\u0646\u0634\u0637",
+    gender: "", school: "", confessor: "", area: "", address: "", location: "",
+    birth_day: "", birth_month: "", birth_year: "", stage_year: "", hobbies: "",
+    created_at: nowS, created_by: "\u0627\u0644\u062a\u0633\u062c\u064a\u0644" };
+  docS.members.push(mS);
+  docS.updated_at = nowS;
+  docLog(docS, { at: nowS, actor: "\u0627\u0644\u062a\u0633\u062c\u064a\u0644", kind: "add", memberId: Number(idS), member: mS.name, field: "\u0641\u0631\u062f \u062c\u062f\u064a\u062f", before: "", after: [sectorS, mS.stage].join(" \u00b7 "), note: "\u0645\u0646 \u062a\u0633\u062c\u064a\u0644 \u062d\u0633\u0627\u0628" });
+  await docSave(env, docS);
+  return { ok: true, key: mS.k, id: idS, name: mS.name };
+}, "memberFromSignup");
+var memberByNid = /* @__PURE__ */ __name(async (env, nidRaw) => {
+  const nd = nidDigits(nidRaw);
+  if (!nd || nd.length !== 14) return { ok: false, why: "no-nid" };
+  const docL = await docLoad(env);
+  const hits = (docL.members || []).filter((m) => nidDigits(m.nid || "") === nd);
+  if (!hits.length) return { ok: false, why: "not-found" };
+  if (hits.length > 1) return { ok: false, why: "dup", n: hits.length };
+  return { ok: true, key: String(hits[0].k || ""), id: Number(hits[0].id), name: String(hits[0].name || "") };
+}, "memberByNid");
 var pageOf = /* @__PURE__ */ __name((u, dflt, max) => {
   const lim = Math.min(Math.max(parseInt(u.searchParams.get("limit") || String(dflt), 10) || dflt, 1), max);
   const off = Math.max(parseInt(u.searchParams.get("offset") || "0", 10) || 0, 0);
@@ -39,9 +96,12 @@ var validateFields = /* @__PURE__ */ __name((changes, opts) => {
     if (v.length > (f.max || 200)) { errs[k] = "القيمة طويلة أوي في «" + k + "»"; continue; }
     if (f.check) { const e = f.check(v); if (e) { errs[k] = e; continue; } }
     /* الرقم القومي وتاريخ الميلاد لازم يتطابقوا — بالنظر للطلب نفسه الأول وبعدين للسجل */
-    const nidV = String(k === "nid" ? v : (changes.nid != null && String(changes.nid).trim() !== "" ? String(changes.nid).trim() : (base.nid || "")));
-    const birthV = String(k === "birth" ? v : (changes.birth != null && String(changes.birth).trim() !== "" ? String(changes.birth).trim() : (base.birth || "")));
-    if (nidV && birthV && nidDigits(nidV).length === 14 && nidBirth(nidV) && nidBirth(nidV) !== birthV) {
+    /* قاعدة التطابق بتشتغل بس لما الطلب بيلمس الرقم القومي أو تاريخ الميلاد */
+    const touchNid = k === "nid" || (changes.nid != null && String(changes.nid).trim() !== "");
+    const touchBirth = k === "birth" || (changes.birth != null && String(changes.birth).trim() !== "");
+    const nidV = String(k === "nid" ? v : (touchNid ? String(changes.nid).trim() : (base.nid || "")));
+    const birthV = String(k === "birth" ? v : (touchBirth ? String(changes.birth).trim() : (base.birth || "")));
+    if ((touchNid || touchBirth) && nidV && birthV && nidDigits(nidV).length === 14 && nidBirth(nidV) && nidBirth(nidV) !== birthV) {
       errs[k] = "الرقم القومي مش مطابق لتاريخ الميلاد (" + nidBirth(nidV) + ")";
       continue;
     }
@@ -1351,7 +1411,7 @@ var ROUTE_ACT = {
   "/api/settings": "view", "/api/tpl": "view", "/api/rules": "view",
   "/api/structure": "view", "/api/graph": "struct", "/api/struct/parse": "edit",
   "/api/year": "view", "/api/years": "view", "/api/years/plan": "edit", "/api/freeze": "view",
-  "/api/editreq": "view", "/api/editreqs": "req_approve", "/api/editreq/mine": "view", "/api/editreq/decide": "req_approve",
+  "/api/myprofile": "view", "/api/editreq": "view", "/api/editreqs": "req_approve", "/api/editreq/mine": "view", "/api/editreq/decide": "req_approve",
   "/api/store": "view", "/api/att": "view", "/api/att/report": "view", "/api/act/dashboard": "view",
   "/api/att/chain": "view", "/api/camptiers": "view", "/api/export/monthly": "export", "/api/books/recon": "money", "/api/account/pass": "accounts",
   "/api/export/word": "export", "/api/fees2": "money", "/api/selftest": "view"
@@ -1461,12 +1521,14 @@ var resetCheckMember = /* @__PURE__ */ __name((doc, acc, b) => {
 var ACT_AR = { resets: "كلمة سر مؤقتة" };
 /* مسارات بيكتب فيها أي حد شايف بس: طلب تعديل مش كتابة بيانات، هو طلب مستني اعتماد */
 var WRITE_AT_VIEW = ["/api/editreq"];
+var SESSION_ONLY = ["/api/myprofile"];
 var permGate = /* @__PURE__ */ __name((sess, p, method) => {
   if (String(p).indexOf("/api/") !== 0) return null;
   if (PUBLIC_API.indexOf(p) >= 0) return null;
   const isW = method !== "GET" && method !== "HEAD";
   const act = ROUTE_ACT[p] || (isW ? "edit" : "view");
   /* «req_approve» صلاحية يديهالها الأدمن لأي حساب، والأدمن نفسه بيملكها بحكم إنه بيدير الحسابات */
+  if (SESSION_ONLY.indexOf(p) >= 0) return null;
   const seeOk = (a) => (a === "req_approve" ? (canSee(sess, "req_approve") || canWrite(sess, "accounts")) : canSee(sess, a));
   const writeOk = (a) => (a === "req_approve" ? (canWrite(sess, "req_approve") || canWrite(sess, "accounts")) : canWrite(sess, a));
   if (!isW) {
@@ -3644,14 +3706,26 @@ async function docRoute(p, req, env, sess, u) {
     if (!paid) return json({ sectors: secs.map((x) => ({ sector: x.sector, n: x.n })), totals: { n: tot.n }, edits: 0, moneyHidden: true, src: "kv-doc" });
     return json({ sectors: secs, totals: tot, edits: 0, undefined_members: undefAll, exempt_members: exemptAll, fees_defined: feesN, empty_state: emptyState, src: "kv-doc", at: doc.updated_at });
   }
+  /* بروفايل الفرد: بيقرا من سجل الفرد المرتبط بالرقم القومي — بياناته ومستحقاته هو بس */
+  if (p === "/api/myprofile" && req.method === "GET") {
+    if (!sess || sess.kind !== "account") return json({ error: "محتاج تسجيل دخول", code: 401 }, 401);
+    if (!sess.memberKey) return json({ ok: false, linked: false, why: "no-link", message: "رقمك القومي مش مطابق لسجل فرد في البرنامج — كلّم الإدارة" });
+    const docPf = await dataDoc(env);
+    const mPf = (docPf.members || []).find((x) => String(x.k || "") === String(sess.memberKey));
+    if (!mPf) return json({ ok: false, linked: false, why: "gone", message: "سجل الفرد المرتبط مش موجود — كلّم الإدارة" });
+    /* نفس حساب الكارت بالظبط: في وضع الجداول بنقرا بنفس تعبيرات الكارت */
+    const dPf = await memberDues(env, mPf, docPf);
+    const reqPf = dPf.req, paidPf = dPf.paid, leftPf = dPf.left;
+    return json({ ok: true, linked: true,
+      member: { id: Number(mPf.id), name: String(mPf.name || ""), sector: String(mPf.sector || ""), stage: String(mPf.stage || ""),
+        phone1: String(mPf.phone1 || ""), phone2: String(mPf.phone2 || ""), birth: String(mPf.birth || ""),
+        school: String(mPf.school || ""), address: String(mPf.address || ""), notes: String(mPf.notes || "") },
+      dues: { req: reqPf, paid: paidPf, left: leftPf, defined: feeDefined(mPf), exempt: feeExempt(mPf) } });
+  }
   if (p === "/api/members") {
     const doc = await dataDoc(env);
-    /* صاحب الكارت: بيشوف نفسه بس في القايمة */
-    if (sess.memberKey) {
-      const mineM = doc.members.filter((x) => String(x.k || "") === String(sess.memberKey));
-      const rowsM = mineM.map((m) => maskMember(sess, Object.assign(docMemberOut(m, doc), { nid: m.nid || "", status: memberStatusOf(m) })));
-      return json({ total: rowsM.length, rows: rowsM, src: "kv-doc", mine: true });
-    }
+    /* حساب الفرد: مفيش قايمة أفراد خالص — بروفايله من /api/myprofile */
+    if (sess.memberKey) return json({ error: "ممنوع — حسابك بيشوف بروفايله هو بس", need: "profile", code: 403 }, 403);
     const q = String(u.searchParams.get("q") || "").trim();
     const sec = String(u.searchParams.get("sector") || "").trim();
     const lim = Math.min(parseInt(u.searchParams.get("limit") || "60", 10) || 60, 300);
@@ -6036,7 +6110,34 @@ var index_default = {
     if (p === "/account" && req.method === "GET") {
       const sessAcc0 = await getSession(req, env);
       if (!sessAcc0 || sessAcc0.kind !== "account") return Response.redirect(u.origin + "/login", 302);
-      const innerA = '<h1>حسابي</h1><p>' + escH(sessAcc0.name || sessAcc0.user || "") + ' — غيّر كلمة السر.</p>' +
+      /* بروفايل الفرد: من سجل الفرد المرتبط — بياناته ومستحقاته هو بس */
+      let profA = "";
+      try {
+        if (!sessAcc0.memberKey) {
+          profA = '<div style="background:#fff;border:1px solid #e3e3ee;border-radius:12px;padding:12px;margin:10px 0"><b>مفيش سجل فرد مرتبط بحسابك</b><div style="color:#5a6480;font-size:12.5px;margin-top:6px">رقمك القومي مش مطابق لسجل فرد في البرنامج. كلّم الإدارة لو ده مش صح.</div></div>';
+        } else {
+          const docA0 = await dataDoc(env);
+          const mA0 = (docA0.members || []).find((x) => String(x.k || "") === String(sessAcc0.memberKey));
+          if (!mA0) {
+            profA = '<div style="background:#fff;border:1px solid #e3e3ee;border-radius:12px;padding:12px;margin:10px 0"><b>سجل الفرد مش موجود</b><div style="color:#5a6480;font-size:12.5px;margin-top:6px">كلّم الإدارة.</div></div>';
+          } else {
+            const dA0 = await memberDues(env, mA0, docA0);
+            const reqA0 = dA0.req, paidA0 = dA0.paid, leftA0 = dA0.left;
+            const rowA = (k, v) => v ? '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #f1f1f7"><span>' + escH(k) + '</span><b>' + escH(v) + '</b></div>' : "";
+            profA = '<div style="background:#fff;border:1px solid #e3e3ee;border-radius:12px;padding:12px;margin:10px 0"><b>' + escH(mA0.name || "") + '</b>' +
+              rowA("القطاع", String(mA0.sector || "")) + rowA("المرحلة", String(mA0.stage || "")) +
+              rowA("التليفون", String(mA0.phone1 || "")) + rowA("تليفون تاني", String(mA0.phone2 || "")) +
+              rowA("تاريخ الميلاد", String(mA0.birth || "")) + rowA("المدرسة", String(mA0.school || "")) +
+              '</div>' +
+              '<div style="background:#fff;border:1px solid #e3e3ee;border-radius:12px;padding:12px;margin:10px 0"><b>مستحقاتك</b>' +
+              '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #f1f1f7"><span>المطلوب</span><b>' + (feeExempt(mA0) ? "مستثنى" : (feeDefined(mA0) ? arNum(reqA0) + " ج" : "مش محدد")) + '</b></div>' +
+              '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #f1f1f7"><span>المدفوع</span><b>' + arNum(paidA0) + ' ج</b></div>' +
+              '<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #f1f1f7"><span>الباقي</span><b>' + (feeExempt(mA0) ? "—" : arNum(leftA0) + " ج") + '</b></div>' +
+              '<div style="color:#5a6480;font-size:12.5px;margin-top:6px">أرقامك انت بس — مش أرقام حد تاني.</div></div>';
+          }
+        }
+      } catch (e) { profA = ""; }
+      const innerA = '<h1>حسابي</h1><p>' + escH(sessAcc0.name || sessAcc0.user || "") + ' — بروفايلك وكلمة السر.</p>' + profA +
         '<label>كلمة السر الحالية</label><input id="o" type="password" autocomplete="current-password">' +
         '<label>كلمة السر الجديدة (٨ حروف على الأقل)</label><input id="n" type="password" autocomplete="new-password">' +
         '<label>تأكيد الجديدة</label><input id="n2" type="password" autocomplete="new-password">' +
@@ -6312,10 +6413,18 @@ var index_default = {
         created: (/* @__PURE__ */ new Date()).toISOString(),
         source: "signup"
       };
+      /* الربط التلقائي بسجل الفرد بالرقم القومي (مفيش خطوة يدوية) */
+      let lnk = await memberByNid(env, nid);
+      if (!lnk.ok && (lnk.why === "not-found" || lnk.why === "dup")) {
+        /* مفيش سجل مطابق (أو فيه أكتر من واحد): نعمل سجل الفرد من بيانات التسجيل نفسه */
+        const madeS = await memberFromSignup(env, { name, nid, phone, birth, sector, stage });
+        if (madeS.ok) { lnk = { ok: true, key: madeS.key, id: madeS.id, made: true }; }
+      }
+      if (lnk.ok) { acc.memberKey = lnk.key; acc.roleId = await ensureBasicRole(env); }
       accounts.push(acc);
       await kvPut(env, "accounts", accounts);
       await logEdit(env, { who: name, what: "\u0637\u0644\u0628 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F", target: user, field: "\u0627\u0644\u062D\u0627\u0644\u0629", before: "", after: acc.status });
-      return json({ ok: true, user, pass, status: acc.status, pending: !autoActive, approver: appr.name, approver_scope: appr.scope, verify: { code: vcode, number: waNum, link: "https://wa.me/" + waNum + "?text=" + encodeURIComponent(vcode) } });
+      return json({ ok: true, user, pass, status: acc.status, pending: !autoActive, member_linked: !!acc.memberKey, member_why: lnk.ok ? "linked" : lnk.why, approver: appr.name, approver_scope: appr.scope, verify: { code: vcode, number: waNum, link: "https://wa.me/" + waNum + "?text=" + encodeURIComponent(vcode) } });
     }
     if (p === "/map" && req.method === "GET") {
       const gP = await mapGraph(env);
@@ -7482,11 +7591,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
       if (p === "/api/members") {
         const sc = scopeSectorOf(sess);
         const q = (u.searchParams.get("q") || "").trim();
-        if (sess.memberKey) {
-          const meR = await env.DB.prepare("SELECT id, k, name, sector, stage, roster_no FROM members WHERE k = ? LIMIT 1").bind(String(sess.memberKey)).first();
-          if (!meR) return json({ total: 0, rows: [] });
-          return json({ total: 1, rows: [meR], mine: true });
-        }
+        if (sess.memberKey) return json({ error: "ممنوع — حسابك بيشوف بروفايله هو بس", need: "profile", code: 403 }, 403);
         const sec = (u.searchParams.get("sector") || "").trim();
         const lim = Math.min(parseInt(u.searchParams.get("limit") || "60", 10) || 60, 300);
         const off = Math.max(parseInt(u.searchParams.get("offset") || "0", 10) || 0, 0);

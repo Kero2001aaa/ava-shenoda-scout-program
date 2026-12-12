@@ -126,18 +126,16 @@ window.moreItems = moreItems;
     /* صاحب الكارت: حساب مربوط بفرد بيفتح كارته هو، ومفيش قايمة أفراد ولا تنقل لباقي الشاشات */
     if (m.memberKey && !window.__MYCARD) {
       window.__MYCARD = 1;
-      fetch('/api/members', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
-        const row = ((d && (d.rows || d.members)) || [])[0];
-        if (row && row.id && typeof go === 'function') { location.hash = '#card?id=' + row.id; go('card'); }
-        if (window.AREAS) window.AREAS = window.AREAS.filter(function (a) { return a.id === 'members' ? false : true; });
+      /* حساب الفرد: بيدخل على بروفايله هو — مفيش قايمة أفراد ولا شاشات تانية */
+      if (window.AREAS) window.AREAS = window.AREAS.filter(function (a) { return a.id === 'members' ? false : true; });
+      setTimeout(function () {
         try { if (typeof renderTabs === 'function') renderTabs(); } catch (e) {}
-        /* شيل تاب الأفراد من الشريط السفلي: صاحب الكارت مالوش قايمة أفراد */
-        setTimeout(function () {
-          document.querySelectorAll('#tabsbar .tab, #tabsbar button').forEach(function (b) {
-            if (String(b.textContent || '').indexOf('الأفراد') >= 0) b.remove();
-          });
-        }, 300);
-      }).catch(function () {});
+        document.querySelectorAll('#tabsbar .tab, #tabsbar button').forEach(function (b) {
+          const tx = String(b.textContent || '');
+          if (tx.indexOf('الأفراد') >= 0 || tx.indexOf('الأقسام') >= 0 || tx.indexOf('الرئيسية') >= 0) b.remove();
+        });
+        if (location.hash.indexOf('account') < 0 && location.pathname !== '/account') location.href = '/account';
+      }, 250);
       return true;
     }
     try { if (typeof renderTabs === 'function') renderTabs(); } catch (e) {}
