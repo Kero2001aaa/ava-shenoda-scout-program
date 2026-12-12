@@ -456,7 +456,7 @@ var hashPass = /* @__PURE__ */ __name(async (pass, salt) => {
   const bits2 = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode(String(salt)), iterations: 1e5, hash: "SHA-256" }, key, 256);
   return Array.from(new Uint8Array(bits2)).map((x2) => x2.toString(16).padStart(2, "0")).join("");
 }, "hashPass");
-var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit" };
+var FULL_PERMS = { view: "edit", edit: "edit", add: "edit", del: "edit", money: "edit", nid: "edit", health: "edit", paid: "edit", export: "edit", accounts: "edit", req_approve: "edit" };
 /* صلاحيات حساب القمة: نفس FULL_PERMS ومعاها المفاتيح اللي كانت للماستر بس (كلمة سر مؤقتة، السجل، الملاحظات، الهيكل، الإعدادات، كلمة سر الأدمن). */
 var TOP_PERMS = Object.assign({}, FULL_PERMS, { resets: "edit", notes: "edit", audit: "edit", ownerpass: "edit", struct: "edit", settings: "edit" });
 var BUILD_STAMP = "2026-12-09-abs-12";
@@ -1110,7 +1110,7 @@ async function kvPut(env, k, obj) {
     if (k === "years") return yearsSave(env, obj);
     if (k === "structure") return structSave(env, obj);
     if (k === "rules_v1") return rulesBridgeSave(env, obj);
-    if (k === "year_moves" || k === "freezes" || k === "approvers" || k === "seq") return metaSet(env, k, obj);
+    if (k === "year_moves" || k === "freezes" || k === "approvers" || k === "seq" || k === "edit_requests") return metaSet(env, k, obj);
     if (k === "pass_requests") return passSaveTbl(env, obj);
     if (k === "fees_v1") return feesSaveTbl(env, obj);
   }
@@ -1190,7 +1190,7 @@ var lv = /* @__PURE__ */ __name((sess, act) => {
 // lv(sess, act) === "view" || lv(sess, act) === "edit"
 // الصلاحيات بتتفرض على السيرفر: none ممنوع، view قراءة، edit تعديل كامل.
 // جلسة الزائر (قراءة عامة) بتفضل بتقرا زي ما هي بالظبط، ومبتكتبش.
-var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes", "audit", "ownerpass", "resets", "store_approve"];
+var KNOWN_ACTS = ["view", "edit", "add", "del", "money", "paid", "export", "nid", "health", "accounts", "notes", "audit", "ownerpass", "resets", "store_approve", "req_approve"];
 var canSee = /* @__PURE__ */ __name((sess, act) => {
   if (!sess) return false;
   // الزائر بياخد صلاحياته من perms بتاعته بالظبط، مش "أي حاجة": التليفونات والرقم القومي
@@ -1209,7 +1209,9 @@ var canWrite = /* @__PURE__ */ __name((sess, act) => {
   const a0 = KNOWN_ACTS.indexOf(act) >= 0 ? act : "view";
   return lv(sess, a0) === "edit";
 }, "canWrite");
-// فحص على مستوى الحقل: التليفونات والرقم القومي محتاجين nid، الصحة محتاجة health، والفلوس محتاجة paid.
+
+/* الاعتماد على طلبات التعديل: صلاحية «req_approve» للناس اللي الأدمن يديهالهم، والأدمن نفسه داخل بالحكم */
+var canApproveReqs = /* @__PURE__ */ __name((sess) => !!(canWrite(sess, "req_approve") || canWrite(sess, "accounts")), "canApproveReqs");// فحص على مستوى الحقل: التليفونات والرقم القومي محتاجين nid، الصحة محتاجة health، والفلوس محتاجة paid.
 var maskMember = /* @__PURE__ */ __name((sess, o) => {
   if (!o) return o;
   const c = Object.assign({}, o);
@@ -1304,6 +1306,7 @@ var ROUTE_ACT = {
   "/api/settings": "view", "/api/tpl": "view", "/api/rules": "view",
   "/api/structure": "view", "/api/graph": "struct", "/api/struct/parse": "edit",
   "/api/year": "view", "/api/years": "view", "/api/years/plan": "edit", "/api/freeze": "view",
+  "/api/editreq": "view", "/api/editreqs": "req_approve", "/api/editreq/mine": "view", "/api/editreq/decide": "req_approve",
   "/api/store": "view", "/api/att": "view", "/api/att/report": "view", "/api/act/dashboard": "view",
   "/api/att/chain": "view", "/api/camptiers": "view", "/api/export/monthly": "export", "/api/books/recon": "money", "/api/account/pass": "accounts",
   "/api/export/word": "export", "/api/fees2": "money", "/api/selftest": "view"
@@ -1411,17 +1414,26 @@ var resetCheckMember = /* @__PURE__ */ __name((doc, acc, b) => {
 }, "resetCheckMember");
 
 var ACT_AR = { resets: "كلمة سر مؤقتة" };
+/* مسارات بيكتب فيها أي حد شايف بس: طلب تعديل مش كتابة بيانات، هو طلب مستني اعتماد */
+var WRITE_AT_VIEW = ["/api/editreq"];
 var permGate = /* @__PURE__ */ __name((sess, p, method) => {
   if (String(p).indexOf("/api/") !== 0) return null;
   if (PUBLIC_API.indexOf(p) >= 0) return null;
   const isW = method !== "GET" && method !== "HEAD";
   const act = ROUTE_ACT[p] || (isW ? "edit" : "view");
+  /* «req_approve» صلاحية يديهالها الأدمن لأي حساب، والأدمن نفسه بيملكها بحكم إنه بيدير الحسابات */
+  const seeOk = (a) => (a === "req_approve" ? (canSee(sess, "req_approve") || canWrite(sess, "accounts")) : canSee(sess, a));
+  const writeOk = (a) => (a === "req_approve" ? (canWrite(sess, "req_approve") || canWrite(sess, "accounts")) : canWrite(sess, a));
   if (!isW) {
     if (act === "money" && (canSee(sess, "money") || canSee(sess, "paid"))) return null;
-    if (canSee(sess, act)) return null;
+    if (seeOk(act)) return null;
     return json({ error: "ممنوع — مالكش صلاحية «" + (ACT_AR[act] || act) + "»", need: act, code: 403 }, 403);
   }
-  if (canWrite(sess, act)) return null;
+  if (WRITE_AT_VIEW.indexOf(p) >= 0) {
+    if (seeOk(act)) return null;
+    return json({ error: "ممنوع — مالكش صلاحية «" + (ACT_AR[act] || act) + "»", need: act, code: 403 }, 403);
+  }
+  if (writeOk(act)) return null;
   return json({ error: "ممنوع — التعديل محتاج صلاحية تعديل على «" + (ACT_AR[act] || act) + "»", need: act, code: 403 }, 403);
 }, "permGate");
 
@@ -2227,6 +2239,11 @@ var memberPatchCheck = /* @__PURE__ */ __name((patch) => {
   }
   return errs;
 }, "memberPatchCheck");
+/* G-3: طلبات التعديل من الأدوار المحدودة — قرار صاحب المشروع: قايمة طلبات جوه التطبيق،
+   الاعتماد بيتطبق لوحده على كارت الفرد، وصاحب الطلب بيشوف الرد في الكارت. */
+var REQ_FIELDS = ["name", "phone1", "phone2", "phone3", "birth", "school", "address", "area", "stage", "gender", "status"];
+async function editReqLoad(env) { try { const v = await kvJson(env, "edit_requests", []); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+async function editReqSave(env, list) { return kvPut(env, "edit_requests", Array.isArray(list) ? list : []); }
 var MEMBER_FIELDS = {
   name: { max: 80, check: /* @__PURE__ */ __name((v) => nameCheck(v), "check") },
   nid: { max: 20, perm: "nid", check: /* @__PURE__ */ __name((v) => (!String(v || "").trim() ? "" : nidCheck(v)), "check") },
@@ -3603,6 +3620,80 @@ async function docRoute(p, req, env, sess, u) {
       return o;
     });
     return json({ total: list.length, rows, src: "kv-doc" });
+  }
+  /* ===== طلبات التعديل (G-3) ===== */
+  if (p === "/api/editreq" && req.method === "POST") {
+    const bQ = await req.json().catch(() => ({}));
+    const memQ = Number(bQ.member || bQ.id || 0);
+    const fldQ = String(bQ.field || "").trim();
+    const valQ = bQ.value == null ? "" : String(bQ.value).trim().slice(0, 300);
+    const whyQ = String(bQ.reason || "").trim().slice(0, 300);
+    if (!memQ) return bad("محتاج تحدد الفرد");
+    if (REQ_FIELDS.indexOf(fldQ) < 0) return json({ error: "الحقل ده مش من الحقول اللي بتتطلب", field: "field", code: 400 }, 400);
+    if (!whyQ) return json({ error: "اكتب سبب التغيير", field: "reason", code: 400 }, 400);
+    const fQ = MEMBER_FIELDS[fldQ];
+    if (fQ && fQ.check) { const eQ = fQ.check(valQ); if (eQ) return json({ error: eQ, field: fldQ, code: 400 }, 400); }
+    if (valQ.length > ((fQ && fQ.max) || 200)) return json({ error: "القيمة طويلة أوي", field: fldQ, code: 400 }, 400);
+    if (canWrite(sess, "edit")) return json({ error: "عندك صلاحية تعديل مباشر — عدّل من كارت الفرد على طول", code: 400 }, 400);
+    const docQ = await docLoad(env);
+    const mQ = docQ.members.find((x) => Number(x.id) === memQ);
+    if (!mQ) return bad("الفرد مش موجود", 404);
+    if (sc && String(mQ.sector || "") !== sc) return json({ error: "ممنوع — الفرد ده بره قطاعك", code: 403 }, 403);
+    const listQ = await editReqLoad(env);
+    const dupQ = listQ.find((x) => x.status === "pending" && Number(x.member) === memQ && x.field === fldQ);
+    if (dupQ) return json({ error: "فيه طلب معلّق بالفعل على الحقل ده للفرد", code: 409, id: dupQ.id }, 409);
+    const rowQ = { id: "er" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), member: memQ, memberName: String(mQ.name || ""), key: String(mQ.k || ""), field: fldQ, oldValue: String(mQ[fldQ] == null ? "" : mQ[fldQ]).slice(0, 200), value: valQ, reason: whyQ, by: String(sess.user || ""), byName: String(sess.name || sess.user || ""), at: (new Date()).toISOString(), status: "pending", decidedBy: "", decidedAt: "", note: "", applied: false };
+    listQ.push(rowQ);
+    await editReqSave(env, listQ);
+    return json({ ok: true, request: rowQ });
+  }
+  if (p === "/api/editreq/mine" && req.method === "GET") {
+    const memM = Number(new URL(req.url).searchParams.get("member") || 0);
+    const canAp = canApproveReqs(sess);
+    const listM = await editReqLoad(env);
+    const itemsM = listM.filter((x) => Number(x.member) === memM && (canAp || String(x.by) === String(sess.user || "")))
+      .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 20);
+    return json({ ok: true, items: itemsM });
+  }
+  if (p === "/api/editreqs" && req.method === "GET") {
+    if (!canApproveReqs(sess)) return json({ error: "ممنوع — قايمة طلبات التعديل محتاجة صلاحية الاعتماد", code: 403 }, 403);
+    const listA = await editReqLoad(env);
+    const pendA = listA.filter((x) => x.status === "pending").sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const doneA = listA.filter((x) => x.status !== "pending").sort((a, b) => String(b.decidedAt || b.at).localeCompare(String(a.decidedAt || a.at))).slice(0, 100);
+    return json({ ok: true, pending: pendA, decided: doneA, count: pendA.length });
+  }
+  if (p === "/api/editreq/decide" && req.method === "POST") {
+    if (!canApproveReqs(sess)) return json({ error: "ممنوع — اعتماد طلب تعديل محتاج صلاحية الاعتماد", code: 403 }, 403);
+    const bD = await req.json().catch(() => ({}));
+    const idD = String(bD.id || "");
+    const actD = String(bD.action || "");
+    if (actD !== "approve" && actD !== "reject") return json({ error: "الإجراء لازم يكون approve أو reject", code: 400 }, 400);
+    const listD = await editReqLoad(env);
+    const rowD = listD.find((x) => String(x.id) === idD);
+    if (!rowD) return bad("الطلب مش موجود", 404);
+    if (rowD.status !== "pending") return json({ error: "الطلب ده اتحسم قبل كده", code: 409, status: rowD.status }, 409);
+    const atD = (new Date()).toISOString();
+    const whoD = String(sess.name || sess.user || "");
+    if (actD === "reject") {
+      rowD.status = "rejected"; rowD.decidedBy = whoD; rowD.decidedAt = atD; rowD.note = String(bD.note || "").slice(0, 300);
+      await editReqSave(env, listD);
+      return json({ ok: true, request: rowD });
+    }
+    const docD = await docLoad(env);
+    const mD = docD.members.find((x) => Number(x.id) === Number(rowD.member));
+    if (!mD) return json({ error: "الفرد مش موجود دلوقتي — ارفض الطلب", code: 404 }, 404);
+    const fD = MEMBER_FIELDS[rowD.field];
+    if (!fD) return json({ error: "الحقل مش معروف", code: 400 }, 400);
+    if (fD.check) { const eD = fD.check(rowD.value); if (eD) return json({ error: "القيمة الجديدة مرفوضة: " + eD, code: 400 }, 400); }
+    const fzD = await freezeHitFor(env, mD.k);
+    if (fzD) return json({ error: "سجل الفرد متجمّد — لازم فك التجميد الأول", code: 409 }, 409);
+    const beforeD = String(mD[rowD.field] == null ? "" : mD[rowD.field]).slice(0, 200);
+    mD[rowD.field] = rowD.value;
+    docLog(docD, { at: atD, actor: whoD, kind: "editreq", field: rowD.field, before: beforeD, after: String(rowD.value).slice(0, 200) });
+    await docSave(env, docD);
+    rowD.status = "approved"; rowD.applied = true; rowD.decidedBy = whoD; rowD.decidedAt = atD; rowD.note = String(bD.note || "").slice(0, 300);
+    await editReqSave(env, listD);
+    return json({ ok: true, request: rowD, member: { id: mD.id, name: mD.name } });
   }
   if (p === "/api/member/edit" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));

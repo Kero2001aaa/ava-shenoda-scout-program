@@ -58,7 +58,7 @@ function isMetaKey(k) {
   const s = String(k || '');
   if (!tablesMode()) return false;
   if (s === 'logins' || s === 'audit_log' || s === 'visits') return true;
-  return s.indexOf('auth:reset:') === 0 || s.indexOf('forgot:try:') === 0 || s.indexOf('auth:fail:') === 0;
+  return s.indexOf('auth:reset:') === 0 || s.indexOf('forgot:try:') === 0 || s.indexOf('auth:fail:') === 0 || s === 'edit_requests';
 }
 const CACHE_TTL = 5000;         // ms between version checks
 let verLocal = 0;

@@ -315,6 +315,47 @@
   };
 
   // ---------- قايمة الأقسام ----------
+  // ---------- طلبات التعديل (G-3): قايد قطاع بيطلب، والأدمن يعتمد فيتطبق لوحده ----------
+  S.edreqs = function (root) {
+    const api = (p, o) => fetch(p, o).then((r) => r.json());
+    const F = { name: "الاسم", phone1: "التليفون", phone2: "تليفون تاني", phone3: "تليفون تالت", birth: "تاريخ الميلاد", school: "المدرسة", address: "العنوان", area: "المنطقة", stage: "المرحلة", gender: "النوع", status: "الحالة" };
+    root.innerHTML = '<div class="card"><div class="empty">بنجيب الطلبات…</div></div>';
+    const decide = (id, action) => {
+      let note = "";
+      if (action === "reject") note = window.prompt("سبب الرفض (اختياري)") || "";
+      api("/api/editreq/decide", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, action, note }) })
+        .then((d) => { if (d.error) window.alert(d.error); load(); });
+    };
+    const load = () => api("/api/editreqs?x=" + Math.random()).then((d) => {
+      if (d.error) { root.innerHTML = '<div class="card"><div class="empty">' + d.error + "</div></div>"; return; }
+      const pend = d.pending || [], done = d.decided || [];
+      const okN = done.filter((x) => x.status === "approved").length;
+      const noN = done.filter((x) => x.status === "rejected").length;
+      root.innerHTML = `
+        <div class="stats">
+          <div class="stat brand"><div class="v">${ar(pend.length)}</div><div class="l">طلب مستني قرارك</div></div>
+          <div class="stat ok"><div class="v">${ar(okN)}</div><div class="l">اتوافق واتطبق</div></div>
+          <div class="stat"><div class="v">${ar(noN)}</div><div class="l">اترفض</div></div>
+        </div>
+        ${pend.length ? pend.map((r) => `
+          <div class="card">
+            <div class="row between"><b>${r.memberName || "فرد"}</b><span class="chip">${F[r.field] || r.field}</span></div>
+            <div class="hint" style="margin:6px 0">من <b>${r.oldValue || "—"}</b> لـ <b>${r.value || "—"}</b></div>
+            <div class="hint">السبب: ${r.reason || "—"}</div>
+            <div class="hint">طلبه: ${r.byName || r.by || "—"} · ${String(r.at || "").slice(0, 16).replace("T", " ")}</div>
+            <div style="display:flex;gap:8px;margin-top:10px">
+              <button class="btn" data-ok="${r.id}">وافق وطبّق</button>
+              <button class="btn ghost" data-no="${r.id}">ارفض</button>
+            </div>
+          </div>`).join("") : '<div class="card"><div class="empty">مفيش طلبات مستنية قرار دلوقتي</div></div>'}
+        ${done.length ? `<div class="card"><div class="sec-h"><span class="sec-n">اللي اتحسم</span></div>` + done.slice(0, 20).map((r) => `<div class="row between" style="padding:7px 0;border-bottom:1px solid #f1f2f6"><span>${r.memberName} · ${F[r.field] || r.field}</span><span class="chip ${r.status === "approved" ? "paid" : ""}">${r.status === "approved" ? "اتوافق" : "اترفض"}</span></div>`).join("") + "</div>" : ""}
+      `;
+      root.querySelectorAll("[data-ok]").forEach((b) => (b.onclick = () => decide(b.dataset.ok, "approve")));
+      root.querySelectorAll("[data-no]").forEach((b) => (b.onclick = () => decide(b.dataset.no, "reject")));
+    });
+    load();
+  };
+
   window.AREAS = [
     { id: 'members', perm: 'view', name: 'الأفراد', ic: '👥', desc: 'كل فرد وملفه وأقساطه وإخواته' },
     { id: 'money', perm: 'money', name: 'الفلوس', ic: '💰', desc: 'الأقساط والخزنة والمصروفات' },
@@ -334,6 +375,7 @@
     { id: 'search', perm: 'view', name: 'بحث شامل', ic: '🔎', desc: 'دوّر على أي حاجة' },
     { id: 'reqs', perm: '', name: 'طلباتك', ic: '📋', desc: 'الـ٥٣ طلب وكل واحد فين' },
     { id: 'freeze', perm: 'view', name: 'التجميد والطلبات', ic: '🧊', desc: 'سجلات متجمدة وطلبات موافقة' },
+    { id: 'edreqs', perm: 'req_approve', name: 'طلبات التعديل', ic: '✍️', desc: 'طلبات القادة على بيانات الأفراد — وافق فيتطبق' },
     { id: 'actdash', perm: 'view', name: 'لوحة الأنشطة', ic: '📈', desc: 'المسجلين والمحصّل والمتأخر لكل نشاط' },
     { id: 'uikit', perm: 'view', name: 'مكتبة المكوّنات', ic: '🧩', desc: 'شكل واحد للأزرار والشرائح والأرقام' },
     { id: 'settings', perm: 'view', name: 'الإعدادات', ic: '⚙️', desc: 'إعدادات البرنامج والقواعد' },
