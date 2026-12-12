@@ -1099,12 +1099,16 @@
       const wait = RETRY_WAIT[RETRY_WAIT.length - n] || 10000;
       return new Promise(function (res) { setTimeout(res, wait); }).then(function () { return get(u, n - 1); });
     };
-    return fetch(u, { cache: 'no-store', credentials: 'same-origin' })
+    /* مهلة لكل طلب: طلب معلّق من غير رد كان بيخلي الرئيسية على «بيحمّل الأرقام…» للأبد */
+    const ctl = (typeof AbortController === 'function') ? new AbortController() : null;
+    const killer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 12000) : null;
+    return fetch(u, { cache: 'no-store', credentials: 'same-origin', signal: ctl ? ctl.signal : undefined })
       .then(function (r) {
+        if (killer) clearTimeout(killer);
         if (r.status === 401 || r.status === 403) return { denied: true };
         if (!r.ok) return again();
         return r.json().then(function (j) { return { data: j }; }).catch(function () { return again(); });
-      }).catch(function () { return again(); });
+      }).catch(function () { if (killer) clearTimeout(killer); return again(); });
   };
   const ICO = {
     user: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.3"/><path d="M5.6 20c0-3.5 2.9-5.4 6.4-5.4s6.4 1.9 6.4 5.4"/></svg>',
