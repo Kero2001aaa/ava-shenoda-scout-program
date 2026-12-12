@@ -10,10 +10,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.environ.get("ACC_BASE", "http://127.0.0.1:3999")
 
 # مسارات عامة بالتصميم: الدخول والخروج، الاستعادة، الصحة، النداء العام، والزيارة.
+# /api/export/reference عام بقرار تصميم: مستند شرح ثابت مكتوب في الكود، مفيش فيه
+# ولا بيانات فرد ولا رقم تليفون ولا رقم قومي — والفحص تحت بيتأكد من ده كل مرة.
 PUBLIC = {
     "/api/login", "/api/logout", "/api/me", "/api/health", "/api/forgot",
     "/api/reset/code", "/api/reset/use", "/api/reset/cancel", "/api/sectors-public",
-    "/api/verify/status", "/api/visit", "/api/wa/inbound",
+    "/api/verify/status", "/api/visit", "/api/wa/inbound", "/api/export/reference",
+    # بوابات التأسيس: بتقفل نفسها أول ما يبقى فيه حساب/بيانات (بترجع ٤٠٩/٤٠٠ بعدها)
+    "/api/first-run", "/api/setup",
+    # التسجيل العام: بيعمل حساب «مستني موافقة» ومش بيدخل البرنامج
+    "/api/signup",
 }
 R = []
 
@@ -48,13 +54,13 @@ def main():
         print("\n".join(rs))
         return 0
     tok = open("/tmp/tok_limited_fx.txt").read().strip()
-    chk("عدد مسارات الـAPI ٨٤", len(rs) == 84, len(rs))
+    chk("عدد مسارات الـAPI ٨٨", len(rs) == 88, len(rs))
 
     open_anon, open_lim, bad = [], [], []
     for p in rs:
         a = call(p)
         b = call(p, tok)
-        c = call(p, "باطل")
+        c = call(p, "bogus-token-123")
         if p in PUBLIC:
             continue
         if a not in (401, 403):
@@ -66,7 +72,24 @@ def main():
     chk("مفيش مسار محمي بيرجع غير ٤٠١/٤٠٣ من غير تسجيل دخول", not open_anon, open_anon[:6])
     chk("مفيش مسار محمي بيفتح لدور بلا صلاحية", not open_lim, open_lim[:6])
     chk("كل مسار محمي بيرفض توكن غلط", not bad, bad[:6])
-    chk("كل المسارات المحمية اتفحصت", len(rs) - len(PUBLIC) == 84 - len(PUBLIC), len(rs) - len(PUBLIC))
+    chk("كل المسارات المحمية اتفحصت", len(rs) - len(PUBLIC) == 88 - len(PUBLIC), len(rs) - len(PUBLIC))
+
+    # بوابات التأسيس مقفولة بعد ما البرنامج اتعمّر
+    a1 = call("/api/first-run")
+    a2 = call("/api/setup")
+    chk("بوابة أول مرة مقفولة بعد التأسيس", a1 in (409, 400, 403), a1)
+    chk("بوابة الإعداد مقفولة بعد التأسيس", a2 in (409, 400, 403), a2)
+
+    # المسار العام الوحيد اللي بيرجع بيانات: لازم يبقى مستند ثابت من غير أي بيانات أفراد
+    import re as _re
+    rq = urllib.request.Request(BASE + "/api/export/reference")
+    try:
+        with urllib.request.urlopen(rq, timeout=20) as r:
+            html = r.read().decode("utf-8", "replace")
+        chk("مستند المرجع العام مفيهوش أرقام تليفونات", not _re.search(r"01[0-9]{9}", html), "")
+        chk("مستند المرجع العام مفيهوش أرقام قومية", not _re.search(r"[0-9]{14}", html), "")
+    except Exception as e:
+        chk("مستند المرجع العام بيرد", False, type(e).__name__)
     ok = sum(1 for _, c, _ in R if c)
     print("\n%d/%d نجح · %d فشل" % (ok, len(R), len(R) - ok))
     return 0 if ok == len(R) else 1
