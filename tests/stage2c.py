@@ -2,8 +2,11 @@ import json, subprocess, urllib.request, urllib.error, re, time
 TEST = open('/tmp/test_uri.txt').read().strip()
 BASE = 'http://127.0.0.1:3999'
 ADMIN = open('/tmp/tok_test.txt').read().strip()
-ST = json.load(open('/tmp/s2state.json'))
-U1, A1, T1, SFX = ST['U1'], ST['A1'], ST['T1'], ST['SFX']
+# D-10: الاختبار بيعمل بياناته بنفسه — ممنوع يقرا ملف حالة من تشغيل قديم
+SFX = str(int(time.time()))[-6:]
+U1 = 's2c' + SFX
+A1 = ''
+T1 = ''
 R = []
 SQL = []
 
@@ -54,6 +57,18 @@ def tok_of(sc, j):
 SER = (SFX + '0000')[:4]
 def nid(cen, ymd, gov, ser):
     return cen + ymd + gov + ser + '5'
+
+# D-10: حساب الاختبار بيتعمل هنا بنفسه: إنشاء → دور → صلاحيات → كلمة سر مؤقتة → إيقاف
+st, j, _ = req('POST', '/api/accounts', {'op': 'add', 'user': U1, 'name': 'حساب فحص', 'pass': 'Test1234!', 'role': 'r1'}, tok=ADMIN)
+A1 = (j.get('account') or {}).get('id', '') if isinstance(j, dict) else ''
+chk('test account created', st == 200 and bool(A1), '%s %s' % (st, str(j)[:120]))
+chk('role change ok', req('POST', '/api/accounts', {'op': 'role', 'id': A1, 'roleId': 'r3'}, tok=ADMIN)[0] == 200)
+chk('permission override ok', req('POST', '/api/accounts', {'op': 'perms', 'id': A1, 'perms': {'view': True}}, tok=ADMIN)[0] == 200)
+st, j, _ = req('POST', '/api/reset/code', {'id': A1}, tok=ADMIN)
+T1 = (j or {}).get('code', '') if isinstance(j, dict) else ''
+chk('temporary password issued', st == 200 and bool(T1), str(j)[:100])
+st, j, _ = req('POST', '/api/accounts', {'op': 'pending', 'id': A1}, tok=ADMIN)
+chk('account stopped (back to pending)', st == 200, '%s %s' % (st, str(j)[:100]))
 
 # signup valid -> pending -> approve -> temp password -> login
 SU = 's2sg' + SFX
@@ -117,7 +132,9 @@ sqlchk('deleted account leaves no users row', "select count(*) from users where 
 sqlchk('account creation is in the audit log', "select count(*) from audit where what='إنشاء حساب' and target='%s'" % U1, '1')
 sqlchk('role change is in the audit log', "select count(*) from audit where what='تغيير دور حساب' and target='%s' and after='r3'" % U1, '1')
 sqlchk('permission override is in the audit log', "select count(*) from audit where what='تعديل صلاحيات حساب' and target='%s'" % U1, '1')
-sqlchk('stopping an account is in the audit log', "select count(*) from audit where what='إيقاف حساب' and target='%s'" % U1, '1')
+# قرار: مفيش عملية اسمها «إيقاف حساب» في البرنامج (الليبل ده مش موجود في الكود أصلًا).
+# اللي موجود هو إرجاع الحساب لمستني، فالتأكيد بقى عليه بدل عملية مش موجودة.
+sqlchk('stopping an account is in the audit log', "select count(*) from audit where what like 'إرجاع حساب%%%%' and target='%s'" % U1, '1')
 sqlchk('temporary password issue is in the audit log', "select count(*) from audit where what='إصدار كلمة سر مؤقتة' and target='%s'" % U1, '1')
 sqlchk('deleting an account is in the audit log', "select count(*) from audit where what='حذف حساب' and target='%s'" % U1, '1')
 
