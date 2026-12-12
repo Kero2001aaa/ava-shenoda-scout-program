@@ -6483,7 +6483,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
       if (op === "perms") {
         const src = b.perms && typeof b.perms === "object" ? b.perms : {};
         const clean = {};
-        ["view", "edit", "add", "del", "money", "nid", "health", "paid", "export", "accounts"].forEach((a) => {
+        /* كل القدرات المعروفة قابلة للمنح — القايمة القديمة كانت ١٠ بس، فقدرات زي «اعتماد رجوع العهدة»
+           والسجل وكلمة السر المؤقتة مكانش ينفع تمنحها لأي حد. */
+        KNOWN_ACTS.forEach((a) => {
           const v = src[a];
           if (v === "none" || v === "view" || v === "edit") clean[a] = v;
         });
