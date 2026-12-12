@@ -70,18 +70,20 @@
     try {
       const d = await fetch('/api/data', { cache: 'no-store' }).then((r) => r.json());
       R.rows = d.rows || [];
-      try {
-        const im = await fetch('/api/import').then((r) => r.json());
-        const pat = (im && im.patches) || {};
-        window.IMPORT_PATCHES = pat;
-        let hit = 0;
-        R.rows.forEach((m) => { const pt = pat[m.k]; if (pt) { hit++; Object.keys(pt).forEach((f) => { m[f] = pt[f]; }); } });
-        window.__IMPORT_OVERLAY = { patched: hit, keys: Object.keys(pat).length, err: '' };
-      } catch (e) { window.__IMPORT_OVERLAY = { err: String(e) }; }
       R.byKey = {};
       R.rows.forEach((m) => { R.byKey[m.k] = m; });
-      try { const p = await fetch('/api/pays').then((r) => r.json()); R.pays = (p && p.pays) || []; } catch (e) { R.pays = []; }
-      try { const sb = await fetch('/api/subs').then((r) => r.json()); R.subs = (sb && sb.subs) || {}; } catch (e) { R.subs = {}; }
+      /* الاستيراد والدفعات والاشتراكات مستقلة عن بعضها — بالتوازي بدل ما كل واحد يستنى اللي قبله */
+      await Promise.all([
+        fetch('/api/import').then((r) => r.json()).then((im) => {
+          const pat = (im && im.patches) || {};
+          window.IMPORT_PATCHES = pat;
+          let hit = 0;
+          R.rows.forEach((m) => { const pt = pat[m.k]; if (pt) { hit++; Object.keys(pt).forEach((f) => { m[f] = pt[f]; }); } });
+          window.__IMPORT_OVERLAY = { patched: hit, keys: Object.keys(pat).length, err: '' };
+        }).catch((e) => { window.__IMPORT_OVERLAY = { err: String(e) }; }),
+        fetch('/api/pays').then((r) => r.json()).then((p) => { R.pays = (p && p.pays) || []; }).catch(() => { R.pays = []; }),
+        fetch('/api/subs').then((r) => r.json()).then((sb) => { R.subs = (sb && sb.subs) || {}; }).catch(() => { R.subs = {}; })
+      ]);
       try { fetch('/api/visit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ who: (typeof viewerName === 'function' ? viewerName() : 'أدمن'), device: (navigator.userAgent.indexOf('Mobile') >= 0 ? 'موبايل' : 'كمبيوتر') }) }); } catch (e) {}
       await window.loadMoney();
       applyPays(); totals(); R.ready = R.rows.length > 0;
