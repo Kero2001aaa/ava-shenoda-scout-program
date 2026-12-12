@@ -1211,7 +1211,7 @@ var actFor = /* @__PURE__ */ __name((p, method, sess) => {
   } else if (p === "/api/rules") {
     act = "view";
     writeNeedsEdit = isW;
-  } else if (p === "/api/member" || p === "/api/member/edit" || p === "/api/card") {
+  } else if (p === "/api/member" || p === "/api/member/edit" || p === "/api/member/move" || p === "/api/card") {
     act = "edit";
     writeNeedsEdit = method !== "GET";
   } else if (p === "/api/fees") {
@@ -1242,7 +1242,7 @@ var actFor = /* @__PURE__ */ __name((p, method, sess) => {
 var ROUTE_ACT = {
   "/api/members": "view", "/api/family": "view", "/api/search": "view", "/api/positions": "view", "/api/summary": "view",
   "/api/counts": "view", "/api/alarms": "view", "/api/report": "view", "/api/badges": "view", "/api/act": "view", "/api/data": "view",
-  "/api/card": "view", "/api/member": "view", "/api/member/edit": "edit", "/api/member/add": "edit", "/api/member/del": "edit",
+  "/api/card": "view", "/api/member": "view", "/api/member/edit": "edit", "/api/member/move": "edit", "/api/member/add": "edit", "/api/member/del": "edit",
   "/api/pays": "money", "/api/pay": "money", "/api/pay2": "money", "/api/cash": "money", "/api/money": "money",
   "/api/fees": "money", "/api/subs": "money", "/api/sub": "money", "/api/campfin": "money", "/api/camp": "money", "/api/events": "money",
   "/api/export": "export", "/api/export/full": "export", "/api/export/csv": "export", "/api/export/doc": "export",
@@ -2205,6 +2205,30 @@ var MEMBER_FIELDS = {
   p3: { max: 20, perm: "money", check: /* @__PURE__ */ __name((v) => (v === "" || v == null || (isFinite(Number(v)) && Number(v) >= 0) ? "" : "\u0627\u0644\u0645\u0628\u0644\u063A \u0644\u0627\u0632\u0645 \u064A\u0643\u0648\u0646 \u0635\u0641\u0631 \u0623\u0648 \u0623\u0643\u062A\u0631"), "check") }
 };
 var MEMBER_NUM_FIELDS = { req: 1, p1: 1, p2: 1, p3: 1 };
+// D-25: مسار نقل القطاع — مسار واحد بيتنادى من الشاشة ومن الاستيراد
+var transferMember = /* @__PURE__ */ __name(async (env, sess, o) => {
+  const sectorNew = String(o.sector || "").trim().slice(0, 40);
+  const stageNew = String(o.stage || "").trim().slice(0, 40);
+  const reason = String(o.reason || "").trim().slice(0, 200);
+  if (!sectorNew) return { error: "\u0644\u0627\u0632\u0645 \u062A\u062D\u062F\u062F \u0627\u0644\u0642\u0637\u0627\u0639 \u0627\u0644\u062C\u062F\u064A\u062F", code: 400 };
+  if (!stageNew) return { error: "\u0644\u0627\u0632\u0645 \u062A\u062D\u062F\u062F \u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u0627\u0644\u062C\u062F\u064A\u062F\u0629", code: 400 };
+  const listStages = STAGE_BY_SECTOR[sectorKey(sectorNew)] || [];
+  if (!listStages.length) return { error: "\u0627\u0644\u0642\u0637\u0627\u0639 \u00AB" + sectorNew + "\u00BB \u0645\u0634 \u0645\u0639\u0631\u0648\u0641", code: 400, field: "sector" };
+  if (!stageAllowed(sectorNew, stageNew)) return { error: "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u00AB" + stageNew + "\u00BB \u0645\u0634 \u0645\u0646 \u0642\u0637\u0627\u0639 " + sectorNew, code: 400, field: "stage" };
+  if (sess && !canWrite(sess, "edit")) return { error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0627\u0644\u0646\u0642\u0644 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u062A\u0639\u062F\u064A\u0644", code: 403, need: "edit" };
+  const mrow = o.id ? await env.DB.prepare("SELECT id, name, sector, stage FROM members WHERE id = ?").bind(Number(o.id)).first()
+                    : await env.DB.prepare("SELECT id, name, sector, stage FROM members WHERE k = ?").bind(String(o.key || "")).first();
+  if (!mrow) return { error: "\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", code: 404 };
+  const fromSec = String(mrow.sector || ""), fromStage = String(mrow.stage || "");
+  if (fromSec === sectorNew && fromStage === stageNew) return { error: "\u0627\u0644\u0641\u0631\u062F \u0623\u0635\u0644\u0627\u064B \u0641\u064A \u0646\u0641\u0633 \u0627\u0644\u0642\u0637\u0627\u0639 \u0648\u0627\u0644\u0645\u0631\u062D\u0644\u0629", code: 400 };
+  const tsT = (/* @__PURE__ */ new Date()).toISOString();
+  await env.DB.prepare("UPDATE members SET sector = ?, stage = ?, updated_at = ? WHERE id = ?").bind(sectorNew, stageNew, tsT, Number(mrow.id)).run();
+  await logEdit(env, { who: String(sess && sess.name || "\u0627\u0644\u0646\u0638\u0627\u0645").slice(0, 40), what: "\u0646\u0642\u0644 \u0642\u0637\u0627\u0639", target: String(mrow.name || mrow.id), field: "\u0627\u0644\u0642\u0637\u0627\u0639", note: "\u0645\u0646 " + fromSec + " \u2192 " + sectorNew + " \u00B7 \u0627\u0644\u0645\u0631\u062D\u0644\u0629 " + fromStage + " \u2192 " + stageNew + (reason ? " \u00B7 \u0627\u0644\u0633\u0628\u0628: " + reason : ""), before: fromSec, after: sectorNew });
+  try { await cardDrop(env, Number(mrow.id)); } catch (e) {
+  }
+  return { ok: true, id: Number(mrow.id), from: { sector: fromSec, stage: fromStage }, to: { sector: sectorNew, stage: stageNew } };
+}, "transferMember");
+
 var applyMemberEdit = /* @__PURE__ */ __name(async (env, sess, ids, patch, actor, dry) => {
   const keys = Object.keys(patch || {});
   if (!keys.length) return { error: "\u0645\u0641\u064A\u0634 \u062D\u0642\u0644 \u0627\u062A\u0639\u062F\u0644", code: 400 };
@@ -6991,6 +7015,12 @@ if (p === "/api/master-pass" && req.method === "POST") {
         const voids = all.filter((x2) => x2.voided);
         return json({ count: out.length, pays: out, voids, src });
       }
+      if (p === "/api/member/move" && req.method === "POST") {
+        const bMv = await req.json().catch(() => ({}));
+        const rMv = await transferMember(env, sess, { id: bMv.id, key: bMv.key, sector: bMv.sector, stage: bMv.stage, reason: bMv.reason });
+        if (rMv && rMv.error) return json({ error: rMv.error, field: rMv.field || "", need: rMv.need || "", code: rMv.code || 400 }, rMv.code || 400);
+        return json(Object.assign({ src: "tables" }, rMv));
+      }
       if (p === "/api/member/edit" && req.method === "POST") {
         const b = await req.json().catch(() => ({}));
         let ids = Array.isArray(b.ids) ? b.ids.slice(0, 200) : b.id ? [b.id] : [];
@@ -7809,7 +7839,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         // D-22: كل خانة مدعومة بتتطبق على الفرد عبر نفس مسار التعديل. اللي مش له مقابل في
         // MEMBER_FIELDS بيتشال من القايمة خالص عشان ما يتوهمش المستخدم إنه هيتطبق.
         const IMPORT_MAP = { name: "name", ph: "phone1", st: "stage", pd: "birth", rq: "req", h: "health", nt: "notes", sib: "has_sib", sibn: "sib_name", p1: "p1", p2: "p2", p3: "p3" };
-        const FIELDS = Object.keys(IMPORT_MAP).filter((k2) => !!MEMBER_FIELDS[IMPORT_MAP[k2]]);
+        const FIELDS = Object.keys(IMPORT_MAP).filter((k2) => !!MEMBER_FIELDS[IMPORT_MAP[k2]]).concat(["s"]);
         const log = await gi("imports") || [];
         if (req.method === "GET") {
           const patches = {};
@@ -7853,7 +7883,17 @@ if (p === "/api/master-pass" && req.method === "POST") {
           for (const kk of Object.keys(byKey)) {
             const mrow0 = await env.DB.prepare("SELECT id FROM members WHERE k = ?").bind(String(kk)).first();
             if (!mrow0) byKey[kk].forEach((it) => preRef.push({ key: kk, field: it.field, reason: "\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F" }));
-            if (!byKey[kk].some((it) => !!IMPORT_MAP[it.field])) byKey[kk].forEach((it) => preRef.push({ key: kk, field: it.field, reason: "\u062E\u0627\u0646\u0629 \u0645\u0634 \u0645\u062F\u0639\u0648\u0645\u0629" }));
+            if (!byKey[kk].some((it) => !!IMPORT_MAP[it.field] || it.field === "s")) byKey[kk].forEach((it) => preRef.push({ key: kk, field: it.field, reason: "\u062E\u0627\u0646\u0629 \u0645\u0634 \u0645\u062F\u0639\u0648\u0645\u0629" }));
+            // D-23: فحص النقل قبل أي كتابة — قطاع معروف والمرحلة من القطاع الجديد
+            const secPre = byKey[kk].find((it) => it.field === "s");
+            if (secPre && mrow0) {
+              const stPre = byKey[kk].find((it) => it.field === "st");
+              const curP = await env.DB.prepare("SELECT stage FROM members WHERE id = ?").bind(mrow0.id).first();
+              const stageT = stPre ? String(stPre.value) : String((curP && curP.stage) || "");
+              const lstP = STAGE_BY_SECTOR[sectorKey(String(secPre.value))] || [];
+              if (!lstP.length) byKey[kk].forEach((it) => preRef.push({ key: kk, field: it.field, reason: "\u0627\u0644\u0642\u0637\u0627\u0639 \u00AB" + String(secPre.value) + "\u00BB \u0645\u0634 \u0645\u0639\u0631\u0648\u0641" }));
+              else if (!stageAllowed(String(secPre.value), stageT)) byKey[kk].forEach((it) => preRef.push({ key: kk, field: it.field, reason: "\u0627\u0644\u0645\u0631\u062D\u0644\u0629 \u00AB" + stageT + "\u00BB \u0645\u0634 \u0645\u0646 \u0642\u0637\u0627\u0639 " + String(secPre.value) }));
+            }
           }
           if (!canWrite(sess, "money") && items.some((it) => ["p1", "p2", "p3"].indexOf(it.field) >= 0)) {
             preRef.push({ key: "", field: "p1", reason: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u062A\u0639\u062F\u064A\u0644 \u0627\u0644\u0623\u0642\u0633\u0627\u0637 \u0645\u062D\u062A\u0627\u062C \u0635\u0644\u0627\u062D\u064A\u0629 \u0627\u0644\u0641\u0644\u0648\u0633" });
@@ -7868,6 +7908,24 @@ if (p === "/api/master-pass" && req.method === "POST") {
             const patch = {};
             byKey[kk].forEach((it) => { const f = IMPORT_MAP[it.field]; if (f) patch[f] = it.value; });
             if (!Object.keys(patch).length) {
+              byKey[kk].forEach((it) => refused.push({ key: kk, field: it.field, reason: "\u062E\u0627\u0646\u0629 \u0645\u0634 \u0645\u062F\u0639\u0648\u0645\u0629" }));
+              continue;
+            }
+            // D-23/D-25: القطاع بيتغير بمسار النقل نفسه، مش بتعديل حقل
+            const secIt = byKey[kk].find((it) => it.field === "s");
+            if (secIt) {
+              const stIt = byKey[kk].find((it) => it.field === "st");
+              const curRow = await env.DB.prepare("SELECT stage FROM members WHERE id = ?").bind(mrow.id).first();
+              const mv = await transferMember(env, sess, { id: mrow.id, sector: secIt.value,
+                stage: stIt ? stIt.value : String((curRow && curRow.stage) || ""), reason: "\u0627\u0633\u062A\u064A\u0631\u0627\u062F" });
+              if (mv && mv.error) {
+                byKey[kk].forEach((it) => refused.push({ key: kk, field: it.field, reason: String(mv.error) }));
+                continue;
+              }
+              applied.push({ key: kk, field: "s", value: secIt.value, changed: true });
+            }
+            if (!Object.keys(patch).length) {
+              if (secIt) continue;
               byKey[kk].forEach((it) => refused.push({ key: kk, field: it.field, reason: "\u062E\u0627\u0646\u0629 \u0645\u0634 \u0645\u062F\u0639\u0648\u0645\u0629" }));
               continue;
             }
@@ -7887,11 +7945,11 @@ if (p === "/api/master-pass" && req.method === "POST") {
           await logEdit(env, { who: rec.who, what: "\u0627\u0633\u062A\u064A\u0631\u0627\u062F \u0645\u0644\u0641", target: rec.people + " \u0641\u0631\u062F", field: "\u0635\u0641\u0648\u0641 " + items.length + " \u00B7 \u0627\u062A\u0637\u0628\u0642 " + applied.length + " \u00B7 \u0627\u062A\u0631\u0641\u0636 " + refused.length + " \u00B7 " + rec.note, before: "", after: rec.count + " \u062A\u063A\u064A\u064A\u0631" });
           if (refused.length) {
             return json({
-              ok: false, partial: applied.length > 0,
+              ok: false, partial: applied.length > 0, code: applied.length ? 200 : 400,
               error: "\u0627\u062a\u0637\u0628\u0642 " + applied.length + " \u0648\u0627\u062a\u0631\u0641\u0636 " + refused.length + " \u2014 \u0634\u0648\u0641 \u0627\u0644\u062a\u0641\u0627\u0635\u064a\u0644",
               applied, refused,
               rec: { id: rec.id, ts: rec.ts, count: rec.count, people: rec.people }
-            });
+            }, applied.length ? 200 : 400);
           }
           return json({ ok: true, applied, refused, rec: { id: rec.id, ts: rec.ts, count: rec.count, people: rec.people } });
         }
