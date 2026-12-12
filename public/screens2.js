@@ -86,6 +86,40 @@
 
   // ---------- استيراد وتصدير ----------
 
+  // ---------- مكتبة المكوّنات (٦.١.٢) ----------
+  S.uikit = function (root) {
+    root.innerHTML = `
+      <div class="stats">
+        <div class="stat brand"><div class="v">${ar(7)}</div><div class="l">مكوّن</div></div>
+        <div class="stat ok"><div class="v">${ar(3)}</div><div class="l">حالة لكل مكوّن</div></div>
+        <div class="stat"><div class="v">${ar(1)}</div><div class="l">شكل واحد في كل الشاشات</div></div>
+      </div>
+      ${C('الأزرار', `
+        <button class="btn wide">زرار أساسي</button>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="btn ghost">ثانوي</button><button class="btn sm">صغير</button></div>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" disabled>معطّل</button><button class="btn danger">حذف</button></div>
+        <div class="hint">الأساسي للفعل الرئيسي في الكارت، والثانوي للرجوع، والمعطّل لما الشرط مش متحقق.</div>`, 'زر')}
+      ${C('الشرائح', `
+        <div class="chips"><span class="chip on">مختار</span><span class="chip">عادي</span><span class="chip paid">مدفوع</span><span class="chip due">متأخر</span><span class="chip part">جزئي</span><span class="chip none">ممنوع</span><span class="chip read">قراءة</span><span class="chip request">طلب</span></div>
+        <div class="hint">اللون معناه واحد في كل مكان: أخضر = تمام، أحمر = ممنوع/متأخر، أصفر = محتاج تصرف.</div>`, 'شريحة')}
+      ${C('الأرقام', `
+        <div class="stats" style="margin:0">
+          <div class="stat brand"><div class="v">${ar(72)}</div><div class="l">رقم أساسي</div></div>
+          <div class="stat ok"><div class="v">${ar(50)}</div><div class="l">تمام</div></div>
+          <div class="stat bad"><div class="v">${ar(4)}</div><div class="l">محتاج تصرف</div></div>
+        </div>`, 'رقم')}
+      ${C('الصفوف والحقول', `
+        ${line('اسم الحقل', 'القيمة')}
+        ${line('حقل مطلوب', '<b>—</b>')}
+        <div style="margin-top:8px"><input class="in" placeholder="خانة إدخال"></div>
+        <div style="margin-top:8px"><input class="in" value="قيمة غلط" style="border-color:#b42318"></div>
+        <div class="hint" style="color:#b42318;margin-top:4px">رسالة الخطأ بتتحط تحت الخانة بلون أحمر</div>`, 'صف')}
+      ${C('الحالات الفاضية', `
+        <div class="empty">مفيش حاجة هنا</div>
+        <div class="hint">الحالة الفاضية بتقول السبب والخطوة اللي بعدها، مش «مفيش بيانات» وخلاص.</div>`, 'فاضي')}
+      <div class="card"><div class="hint">القاعدة: أي شاشة جديدة بتستخدم المكوّنات دي زي ما هي — مفيش أزرار ولا شرائح بشكل مختلف من شاشة لشاشة.</div></div>`;
+  };
+
   // ---------- لوحة الأنشطة (٤.٥.٢) ----------
   S.actdash = function (root) {
     root.innerHTML = '<div class="card"><div class="empty">بيحمّل…</div></div>';

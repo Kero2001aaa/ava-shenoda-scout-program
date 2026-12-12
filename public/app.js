@@ -110,6 +110,7 @@ const MORE = [
   { id: 'year', name: 'نهاية السنة', ic: '🎓', perm: 'view', desc: 'المرحلة والاجتياز والمنديل' },
   { id: 'rules', name: 'القواعد', ic: '⚙️', perm: 'view', desc: 'حدود ومنطق البرنامج — تتعدل من غير كود' },
   { id: 'actdash', name: 'لوحة الأنشطة', ic: '📈', perm: 'view', desc: 'المسجلين والمحصّل والمتأخر لكل نشاط' },
+  { id: 'uikit', name: 'مكتبة المكوّنات', ic: '🧩', perm: 'view', desc: 'شكل واحد للأزرار والشرائح والأرقام والحالات' },
 ];
 function moreItems() { return MORE.filter((m) => !m.perm || canNav(m.perm)); }
 window.moreItems = moreItems;

@@ -3669,7 +3669,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
     S.home = wrapped;
   })();
 
-  const NEED = { struct: 'edit', rules: 'view', money: 'money', members: 'view', events: 'view', attendance: 'view', pass: 'view', store: 'view', org: 'view', titles: 'view', depts: 'view', sheets: 'view', year: 'view', messages: 'view', reports: 'view', audit: 'view', perms: 'view', settings: 'view', imp: 'add', backup: 'view', app: 'view', search: 'view', reqs: 'view', freeze: 'view', tpl: 'view', actdash: 'view' };
+  const NEED = { struct: 'edit', rules: 'view', money: 'money', members: 'view', events: 'view', attendance: 'view', pass: 'view', store: 'view', org: 'view', titles: 'view', depts: 'view', sheets: 'view', year: 'view', messages: 'view', reports: 'view', audit: 'view', perms: 'view', settings: 'view', imp: 'add', backup: 'view', app: 'view', search: 'view', reqs: 'view', freeze: 'view', tpl: 'view', actdash: 'view', uikit: 'view' };
   window.screenGuard = function (id) {
     if (!PS.loaded) return true;
     const need = NEED[id];
@@ -4503,7 +4503,7 @@ C('المخزن والعهد', '<div class="hint">يضيف صنف</div>' + sel('
   };
   window.__paintCounts = paint;
   const NAMES = {
-    events_fin: 'مالية الفعاليات', home: 'المجموعة', members: 'الأعضاء', org: 'الهيكل', more: 'المزيد', money: 'الفلوس', finance: 'الفلوس', sheets: 'الشيتات', events: 'الفعاليات', titles: 'المسميات', freeze: 'التجميد والطلبات', year: 'نهاية السنة', rules: 'القواعد', reports: 'التقارير', audit: 'السجل', perms: 'الصلاحيات', settings: 'الإعدادات', store: 'المخزن', reqs: 'الطلبات', messages: 'الرسائل', backup: 'النسخ', struct: 'استيراد الهيكل', imp: 'استيراد', tpl: 'القوالب', attendance: 'الحضور', pass: 'الاجتياز', search: 'البحث', app: 'البرنامج', depts: 'الإدارات', grid: 'جريد التعديل', fees: 'فئات الأسعار', map: 'خريطة العلاقات', actdash: 'لوحة الأنشطة' };
+    events_fin: 'مالية الفعاليات', home: 'المجموعة', members: 'الأعضاء', org: 'الهيكل', more: 'المزيد', money: 'الفلوس', finance: 'الفلوس', sheets: 'الشيتات', events: 'الفعاليات', titles: 'المسميات', freeze: 'التجميد والطلبات', year: 'نهاية السنة', rules: 'القواعد', reports: 'التقارير', audit: 'السجل', perms: 'الصلاحيات', settings: 'الإعدادات', store: 'المخزن', reqs: 'الطلبات', messages: 'الرسائل', backup: 'النسخ', struct: 'استيراد الهيكل', imp: 'استيراد', tpl: 'القوالب', attendance: 'الحضور', pass: 'الاجتياز', search: 'البحث', app: 'البرنامج', depts: 'الإدارات', grid: 'جريد التعديل', fees: 'فئات الأسعار', map: 'خريطة العلاقات', actdash: 'لوحة الأنشطة', uikit: 'مكتبة المكوّنات' };
   const fixTitle = function (id) {
     const el = document.getElementById('title');
     if (!el || !id) return;
