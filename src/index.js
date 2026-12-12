@@ -5595,6 +5595,33 @@ var index_default = {
       await logEdit(env, { who: nameFR, what: "إنشاء أول حساب أدمن", target: userFR, field: "الحساب", before: "", after: "أدمن" });
       return json({ ok: true, user: userFR });
     }
+    /* ٣.١.٢: قفل المحاولات — ٥ محاولات غلط على نفس الحساب = قفل ١٥ دقيقة */
+    const LOCK_AFTER = 5;
+    const LOCK_MS = 15 * 60 * 1000;
+    const lockKey = (u2) => "auth:fail:" + String(u2 || "").toLowerCase().slice(0, 60);
+    const lockState = async (u2) => {
+      try {
+        const raw = await env.SCOUT_KV.get(lockKey(u2));
+        const o = raw ? JSON.parse(raw) : null;
+        if (!o || !o.n) return null;
+        if (Date.now() - Number(o.ts || 0) > LOCK_MS) return null;
+        return o;
+      } catch (e) { return null; }
+    };
+    const lockHit = async (u2) => {
+      const o = await lockState(u2);
+      if (!o || Number(o.n) < LOCK_AFTER) return null;
+      return Math.max(1, Math.ceil((LOCK_MS - (Date.now() - Number(o.ts || 0))) / 60000));
+    };
+    const lockFail = async (u2) => {
+      try {
+        const o = (await lockState(u2)) || { n: 0, ts: Date.now() };
+        o.n = Number(o.n || 0) + 1;
+        o.ts = Date.now();
+        await env.SCOUT_KV.put(lockKey(u2), JSON.stringify(o));
+      } catch (e) {}
+    };
+    const lockClear = async (u2) => { try { await env.SCOUT_KV.delete(lockKey(u2)); } catch (e) {} };
     if (p === "/api/login" && req.method === "POST") {
       const b = await req.json().catch(() => ({}));
       const pass = String(b.pass || "");
@@ -5612,6 +5639,11 @@ var index_default = {
         const eff = await accEffective(env, acc);
         if (eff === "pending") { await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "pending", ip: ipL, dev: uaL }); return json({ error: "\u062D\u0633\u0627\u0628\u0643 \u0645\u0633\u062A\u0646\u064A \u0645\u0648\u0627\u0641\u0642\u0629 \u0627\u0644\u0623\u062F\u0645\u0646 \u2014 \u0644\u0648 \u0627\u0644\u0623\u062F\u0645\u0646 \u0641\u0639\u0651\u0644\u0643 \u0644\u0633\u0647\u060C \u0627\u0633\u062A\u0646\u0649 \u0644\u062D\u0638\u0629 \u0648\u062C\u0631\u0651\u0628 \u062A\u0627\u0646\u064A" }, 403);; }
         if (eff === "off" || eff === "deleted") { await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "off", ip: ipL, dev: uaL }); return json({ error: "\u0627\u0644\u062D\u0633\u0627\u0628 \u0645\u0648\u0642\u0648\u0641" }, 403);; }
+        const waitAcc = await lockHit(user);
+        if (waitAcc) {
+          await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "locked", ip: ipL, dev: uaL });
+          return json({ error: "\u0645\u062D\u0627\u0648\u0644\u0627\u062A \u0643\u062A\u064A\u0631 \u063A\u0644\u0637 \u2014 \u0627\u0633\u062A\u0646\u0649 " + waitAcc + " \u062F\u0642\u064A\u0642\u0629 \u0648\u062C\u0631\u0651\u0628 \u062A\u0627\u0646\u064A", locked: true, retry_min: waitAcc, code: 429 }, 429);
+        }
         const h = await hashPass(pass, acc.salt || "");
         let tempIn = false, codeKeyIn = "";
         if (h !== acc.hash) {
@@ -5625,7 +5657,14 @@ var index_default = {
             } catch (e) {}
           }
         }
-        if (h !== acc.hash && !tempIn) { await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "wrong", ip: ipL, dev: uaL }); return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);; }
+        if (h !== acc.hash && !tempIn) {
+          await lockFail(user);
+          const stL = (await lockState(user)) || {};
+          const leftTry = Math.max(0, LOCK_AFTER - Number(stL.n || 0));
+          await loginLog(env, { who: acc.name || acc.user, user: acc.user, result: "wrong", ip: ipL, dev: uaL });
+          return json({ error: "كلمة السر غلط" + (leftTry > 0 && leftTry <= 2 ? " — فاضل " + leftTry + " محاولة" : ""), left_tries: leftTry, locked: leftTry === 0 }, 401);
+        }
+        await lockClear(user);
         /* بعد أول دخول ناجح بالكود المؤقت: بنعلّمه «اتستخدم» فمينفعش تاني للدخول،
            ومفتاح الكود بيفضل لحد ما كلمة السر الجديدة تتحط (وبعدها بيتحذف في /reset/use). */
         if (tempIn) {
@@ -5650,7 +5689,13 @@ var index_default = {
       }
       const recPass0 = await passRecord(env);
       if (!recPass0 && !String(env.SCOUT_PASS || "")) return json({ error: "\u0627\u0644\u0628\u0631\u0646\u0627\u0645\u062C \u0645\u0634 \u0645\u062A\u0638\u0628\u0637 \u2014 \u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u0645\u0634 \u0645\u062A\u0633\u062C\u0644\u0629" }, 503);
-      if (!(await masterVerify(env, pass))) { await loginLog(env, { who: "الأدمن", user: "master", result: "master-fail", ip: ipL, dev: uaL }); return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);; }
+      const waitM = await lockHit("master");
+      if (waitM) {
+        await loginLog(env, { who: "الأدمن", user: "master", result: "locked", ip: ipL, dev: uaL });
+        return json({ error: "محاولات كتير غلط — استنى " + waitM + " دقيقة وجرب تاني", locked: true, retry_min: waitM, code: 429 }, 429);
+      }
+      if (!(await masterVerify(env, pass))) { await lockFail("master"); await loginLog(env, { who: "الأدمن", user: "master", result: "master-fail", ip: ipL, dev: uaL }); return json({ error: "\u0643\u0644\u0645\u0629 \u0627\u0644\u0633\u0631 \u063A\u0644\u0637" }, 401);; }
+      await lockClear("master");
       const val = await masterCookieVal(env);
       await loginLog(env, { who: "الأدمن", user: "master", result: "master-ok", ip: ipL, dev: uaL });
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "set-cookie": "scout_auth=" + val + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000" } });
