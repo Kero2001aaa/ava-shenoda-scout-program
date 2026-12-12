@@ -149,3 +149,9 @@
 - مسارات ليها اختبار: **٥٦ من ٧٨**.
 - مسارات من غير أي اختبار: **٢٢** — منها إداري/تشغيلي (health · backup · import · setup · build · selftest · migrate21) ومنها وظيفي مستحق (family · subs · year · visit · alarms · approvers · graph · verify/status · pass · master-pass · reset/cancel · sectors-public · doc/seed · first-run · wa/inbound).
 - التفاصيل الكاملة مسار بمسار في `docs/COVERAGE.md`.
+
+### تحليل الفشل
+
+- `docs/FAILURES.md`: الـ١٤ ملف الفاشل، لكل واحد أقوى تأكيد فاشل بالرد الفعلي + القراءة الأولى للسبب + التصنيف.
+- التصنيف: ٦ قيد التحقيق (احتمال عيب حقيقي: stage3 · stage2b · stage4 · stage6 · archtest · s10a) · ٤ اختبار قديم (s10c · s7a · s7c · ledger_invariants) · ٣ بيانات اختبار قديمة (stage2b2 · stage2c · stage2d) · ١ بيانات ناقصة (camp_custody).
+- مفيش أي تصليح اتعمل قبل تأكيد السبب من الكود.
