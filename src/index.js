@@ -1526,6 +1526,11 @@ var permGate = /* @__PURE__ */ __name((sess, p, method) => {
   if (String(p).indexOf("/api/") !== 0) return null;
   if (PUBLIC_API.indexOf(p) >= 0) return null;
   const isW = method !== "GET" && method !== "HEAD";
+  /* حساب الفرد: طلب التعديل على سجله هو بصلاحية «req_make» — مش محتاج «view» على كل البرنامج */
+  if (p === "/api/editreq" || p === "/api/editreq/mine") {
+    if (canSee(sess, "req_make") || canSee(sess, "view")) return null;
+    return json({ error: "\u0645\u0645\u0646\u0648\u0639 \u2014 \u0637\u0644\u0628 \u062a\u0639\u062f\u064a\u0644 \u0645\u062d\u062a\u0627\u062c \u0635\u0644\u0627\u062d\u064a\u0629 \u00ab\u064a\u0637\u0644\u0628 \u062a\u0639\u062f\u064a\u0644 \u0628\u064a\u0627\u0646\u0627\u062a\u00bb", need: "req_make", code: 403 }, 403);
+  }
   const act = ROUTE_ACT[p] || (isW ? "edit" : "view");
   /* «req_approve» صلاحية يديهالها الأدمن لأي حساب، والأدمن نفسه بيملكها بحكم إنه بيدير الحسابات */
   if (SESSION_ONLY.indexOf(p) >= 0) return null;
@@ -6110,6 +6115,8 @@ var index_default = {
     if (p === "/account" && req.method === "GET") {
       const sessAcc0 = await getSession(req, env);
       if (!sessAcc0 || sessAcc0.kind !== "account") return Response.redirect(u.origin + "/login", 302);
+      /* «حسابي» بقت شاشة جوه التطبيق بنفس الهيدر والشريط — الرابط القديم بيحوّل عليها */
+      return Response.redirect(u.origin + "/#account", 302);
       /* بروفايل الفرد: من سجل الفرد المرتبط — بياناته ومستحقاته هو بس */
       let profA = "";
       try {
@@ -7258,7 +7265,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
       // ملفات الواجهة الثابتة (HTML/CSS/JS/صور) مش بيانات: البوابة بتتحكم في الـAPI بس.
       // من غير الاستثناء ده أي دور من غير «view» مبيقدرش يحمّل الواجهة أصلاً — كان بياخد 403 على members.js
       // قبل ما يشوف أي رسالة. الصلاحيات على البيانات نفسها زي ما هي في الـAPI.
-      const isAssetPath = !p.startsWith("/api/") && /\.(js|css|html|png|jpe?g|svg|ico|webmanifest|woff2?)$/i.test(p);
+      const isAssetPath = !p.startsWith("/api/") && (p === "/" || /\.(js|css|html|png|jpe?g|svg|ico|webmanifest|woff2?)$/i.test(p));
       if (!isAssetPath) {
         const g0 = actFor(p, req.method, sess);
         let act = g0.act, writeNeedsEdit = g0.writeNeedsEdit;

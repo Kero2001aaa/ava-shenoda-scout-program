@@ -356,6 +356,90 @@
     load();
   };
 
+  /* ---------- حسابي: بروفايل الفرد بس — بياناته ومستحقاته، من غير أي خانة كلمة سر ---------- */
+  S.account = function (root) {
+    const api = (p, o) => fetch(p, o).then((r) => (r.ok ? r.json() : null));
+    root.innerHTML = '<div class="card"><div class="empty">بنحمّل بروفايلك…</div></div>';
+    api('/api/myprofile').then(function (d) {
+      const me = (window.ME && window.ME.name) || '';
+      if (!d || !d.ok || !d.linked) {
+        root.innerHTML = '<div class="card"><div class="cardhead"><b>بروفايلي</b></div><div class="empty">' + ((d && d.message) || 'مفيش سجل فرد مرتبط بحسابك') + '</div></div>';
+        return;
+      }
+      const m = d.member || {}, du = d.dues || {};
+      const rowP = function (k, v) {
+        return '<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>' + k + '</span><b>' + (v || '—') + '</b></div>';
+      };
+      const reqN = Number(du.req || 0), paidN = Number(du.paid || 0), leftN = Number(du.left || 0);
+      const extra = paidN > reqN ? paidN - reqN : 0;
+      root.innerHTML =
+        '<div class="card"><div class="cardhead"><b>' + (m.name || me) + '</b><span class="hint">بروفايلي</span></div>' +
+          rowP('القطاع', m.sector) + rowP('المرحلة', m.stage) +
+          rowP('المدرسة', m.school || 'مش مسجلة') +
+          rowP('تاريخ الميلاد', m.birth) + rowP('التليفون', m.phone1) + rowP('العنوان', m.address || 'مش مسجل') +
+        '</div>' +
+        '<div class="card"><div class="cardhead"><b>مستحقاتي</b><span class="hint">أرقامك انت بس</span></div>' +
+          '<div class="stats" style="margin:0;grid-template-columns:repeat(3,1fr)">' +
+            '<div class="stat brand"><div class="v">' + ar(reqN) + '</div><div class="l">مطلوب</div></div>' +
+            '<div class="stat ok"><div class="v">' + ar(paidN) + '</div><div class="l">مدفوع</div></div>' +
+            (extra > 0
+              ? '<div class="stat ok"><div class="v">+' + ar(extra) + '</div><div class="l">زيادة عن المطلوب</div></div>'
+              : '<div class="stat bad"><div class="v">' + ar(leftN) + '</div><div class="l">باقي</div></div>') +
+          '</div>' +
+          (extra > 0
+            ? '<div class="hint" style="margin-top:8px">دفعت <b>' + ar(paidN) + ' ج</b> والمطلوب <b>' + ar(reqN) + ' ج</b> — الزيادة <b>' + ar(extra) + ' ج</b> محسوبة لك، مفيش عليك باقي.</div>'
+            : '<div class="hint" style="margin-top:8px">الباقي عليك <b>' + ar(leftN) + ' ج</b> من أصل <b>' + ar(reqN) + ' ج</b>.</div>') +
+        '</div>' +
+        '<div class="card"><div class="cardhead"><b>حسابي</b></div>' +
+          '<div class="hint">كلمة السر بتتغير من شاشة لوحدها.</div>' +
+          '<div style="margin-top:10px"><button class="btn wide" id="goPass">تغيير كلمة السر</button></div>' +
+        '</div>';
+      const b = document.getElementById('goPass');
+      if (b) b.onclick = function () { if (window.go) window.go('changepass'); };
+    });
+  };
+
+  /* ---------- شاشة لوحدها: تغيير كلمة السر — بتوصلها من زرار جوه البروفايل ---------- */
+  S.changepass = function (root) {
+    const api = (p, o) => fetch(p, o).then((r) => (r.ok ? r.json() : null));
+    try {
+      const t = document.getElementById('title'); if (t) t.textContent = 'تغيير كلمة السر';
+      const s = document.getElementById('sub'); if (s) s.textContent = 'رجوع لحسابي';
+    } catch (e) {}
+    root.innerHTML =
+      '<div class="card"><div class="cardhead"><b>كلمة السر</b><span class="hint">لازم تعرف الحالية</span></div>' +
+        '<div style="margin-top:8px"><input class="in" id="pwOld" type="password" placeholder="كلمة السر الحالية" autocomplete="current-password"></div>' +
+        '<div style="margin-top:8px"><input class="in" id="pwNew" type="password" placeholder="الجديدة (٨ حروف على الأقل)" autocomplete="new-password"></div>' +
+        '<div style="margin-top:8px"><input class="in" id="pwNew2" type="password" placeholder="تأكيد الجديدة" autocomplete="new-password"></div>' +
+        '<div id="pwErr" class="hint" style="color:#b42318;margin-top:6px"></div>' +
+        '<div style="margin-top:12px;display:flex;gap:8px">' +
+          '<button class="btn wide" id="pwSave">احفظ</button>' +
+          '<button class="btn ghost wide" id="pwBack">رجوع</button>' +
+        '</div>' +
+      '</div>';
+    const back = document.getElementById('pwBack');
+    if (back) back.onclick = function () { if (window.go) window.go('account'); };
+    const hb = document.getElementById('back');
+    if (hb) hb.onclick = function () { if (window.go) window.go('account'); };
+    const btn = document.getElementById('pwSave');
+    if (!btn) return;
+    btn.onclick = function () {
+      const o = document.getElementById('pwOld').value, n = document.getElementById('pwNew').value, n2 = document.getElementById('pwNew2').value;
+      const e = document.getElementById('pwErr');
+      e.textContent = '';
+      if (n.length < 8) { e.textContent = 'كلمة السر الجديدة لازم ٨ حروف على الأقل'; return; }
+      if (n !== n2) { e.textContent = 'كلمتين السر مش زي بعض'; return; }
+      btn.disabled = true;
+      api('/api/account/pass', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ old: o, new: n }) })
+        .then(function (r) {
+          btn.disabled = false;
+          if (!r || r.error) { e.textContent = (r && r.error) || 'مش قادر أغيّر'; return; }
+          if (window.toast) window.toast('كلمة السر اتغيرت'); else alert('كلمة السر اتغيرت');
+          document.getElementById('pwOld').value = document.getElementById('pwNew').value = document.getElementById('pwNew2').value = '';
+        });
+    };
+  };
+
   window.AREAS = [
     { id: 'members', perm: 'view', name: 'الأفراد', ic: '👥', desc: 'كل فرد وملفه وأقساطه وإخواته' },
     { id: 'money', perm: 'money', name: 'الفلوس', ic: '💰', desc: 'الأقساط والخزنة والمصروفات' },

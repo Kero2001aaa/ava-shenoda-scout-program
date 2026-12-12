@@ -208,6 +208,13 @@
   async function paintFilterBar() {
     const page = document.getElementById('page');
     if (!page) return;
+    /* شاشات البروفايل وشاشة كلمة السر مالهاش فلتر قطاعات ومراحل — الشريط ده بتاع قوايم الأفراد والفلوس */
+    const cur = String(window.__curScreen || '');
+    if (cur === 'account' || cur === 'changepass') {
+      const old0 = document.getElementById('filterBar');
+      if (old0) old0.remove();
+      return;
+    }
     const lk = await lookups();
     let bar = document.getElementById('filterBar');
     if (!bar) {

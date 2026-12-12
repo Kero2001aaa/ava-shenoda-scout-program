@@ -87,10 +87,12 @@ function canNav(key) {
 window.canNav = canNav;
 window.navPerms = navPerms;
 function navItems() {
+  /* حساب الفرد: تاب واحد بس — «حسابي» — مهما أعادت الواجهة رسم التنقل */
+  if (window.__MYCARD) return [{ id: 'account', name: 'حسابي', ic: '👤' }];
   const out = [{ id: 'home', name: 'الرئيسية', ic: '🏠' }];
   if (canNav('view')) out.push({ id: 'members', name: 'الأفراد', ic: '👥' });
   out.push({ id: 'more', name: 'الأقسام', ic: '☰' });
-  out.push({ id: 'account', name: 'حسابي', ic: '👤', href: '/account' });
+  out.push({ id: 'account', name: 'حسابي', ic: '👤' });
   return out;
 }
 window.navItems = navItems;
@@ -100,6 +102,7 @@ const TABS = [
   { id: 'org', name: 'الهيكل', ic: '🌳' },
   { id: 'money', name: 'الفلوس', ic: '💰' },
   { id: 'more', name: 'المزيد', ic: '☰' },
+  { id: 'account', name: 'حسابي', ic: '👤' },
 ];
 const MORE = [
   { id: 'sheets', name: 'الشيتات', ic: '📊', perm: 'view', desc: 'شيت القطاع بأعمدته وأعمدة مخفية حسب صلاحيتك' },
@@ -134,7 +137,7 @@ window.moreItems = moreItems;
           const tx = String(b.textContent || '');
           if (tx.indexOf('الأفراد') >= 0 || tx.indexOf('الأقسام') >= 0 || tx.indexOf('الرئيسية') >= 0) b.remove();
         });
-        if (location.hash.indexOf('account') < 0 && location.pathname !== '/account') location.href = '/account';
+        if (!/account|changepass/.test(String(location.hash || '')) && typeof go === 'function') go('account');
       }, 250);
       return true;
     }
