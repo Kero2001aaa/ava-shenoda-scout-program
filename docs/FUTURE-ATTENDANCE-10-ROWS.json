@@ -1,0 +1,260 @@
+{
+ "when": "2026-12-12T13:27:52",
+ "decision": "صاحب المشروع: امسح الـ10 صفوف حضور المستقبلية",
+ "rows_before": [
+  {
+   "id": 1,
+   "meeting_id": 1,
+   "meeting_date": "2027-01-08",
+   "member_id": 1109,
+   "name": "ابانوب جورج بهجت فخري",
+   "sector": "كشافة",
+   "status": "absent",
+   "recorded_by": "كيرلس اشرف انيس"
+  },
+  {
+   "id": 2,
+   "meeting_id": 1,
+   "meeting_date": "2027-01-08",
+   "member_id": 1110,
+   "name": "ابانوب سامح نصحي فؤاد",
+   "sector": "كشافة",
+   "status": "absent",
+   "recorded_by": "كيرلس اشرف انيس"
+  },
+  {
+   "id": 3,
+   "meeting_id": 3,
+   "meeting_date": "2027-01-15",
+   "member_id": 1109,
+   "name": "ابانوب جورج بهجت فخري",
+   "sector": "كشافة",
+   "status": "present",
+   "recorded_by": "كيرلس اشرف انيس"
+  },
+  {
+   "id": 4,
+   "meeting_id": 3,
+   "meeting_date": "2027-01-15",
+   "member_id": 1110,
+   "name": "ابانوب سامح نصحي فؤاد",
+   "sector": "كشافة",
+   "status": "absent",
+   "recorded_by": "كيرلس اشرف انيس"
+  },
+  {
+   "id": 5,
+   "meeting_id": 4,
+   "meeting_date": "2027-01-22",
+   "member_id": 1109,
+   "name": "ابانوب جورج بهجت فخري",
+   "sector": "كشافة",
+   "status": "present",
+   "recorded_by": "كيرلس اشرف انيس"
+  },
+  {
+   "id": 6,
+   "meeting_id": 4,
+   "meeting_date": "2027-01-22",
+   "member_id": 1110,
+   "name": "ابانوب سامح نصحي فؤاد",
+   "sector": "كشافة",
+   "status": "absent",
+   "recorded_by": "كيرلس اشرف انيس"
+  },
+  {
+   "id": 7,
+   "meeting_id": 5,
+   "meeting_date": "2027-01-29",
+   "member_id": 1109,
+   "name": "ابانوب جورج بهجت فخري",
+   "sector": "كشافة",
+   "status": "present",
+   "recorded_by": "كيرلس اشرف انيس"
+  },
+  {
+   "id": 8,
+   "meeting_id": 5,
+   "meeting_date": "2027-01-29",
+   "member_id": 1110,
+   "name": "ابانوب سامح نصحي فؤاد",
+   "sector": "كشافة",
+   "status": "absent",
+   "recorded_by": "كيرلس اشرف انيس"
+  },
+  {
+   "id": 9,
+   "meeting_id": 6,
+   "meeting_date": "2027-02-05",
+   "member_id": 1109,
+   "name": "ابانوب جورج بهجت فخري",
+   "sector": "كشافة",
+   "status": "present",
+   "recorded_by": "كيرلس اشرف انيس"
+  },
+  {
+   "id": 10,
+   "meeting_id": 6,
+   "meeting_date": "2027-02-05",
+   "member_id": 1110,
+   "name": "ابانوب سامح نصحي فؤاد",
+   "sector": "كشافة",
+   "status": "absent",
+   "recorded_by": "كيرلس اشرف انيس"
+  }
+ ],
+ "counts_before": {
+  "rel_attendance": 10,
+  "lk_meeting": 7,
+  "members_active": 2580
+ },
+ "calls": [
+  {
+   "attendance_id": 1,
+   "key": "كشافة|1",
+   "date": "2027-01-08",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 2,
+   "key": "كشافة|2",
+   "date": "2027-01-08",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 3,
+   "key": "كشافة|1",
+   "date": "2027-01-15",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 4,
+   "key": "كشافة|2",
+   "date": "2027-01-15",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 5,
+   "key": "كشافة|1",
+   "date": "2027-01-22",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 6,
+   "key": "كشافة|2",
+   "date": "2027-01-22",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 7,
+   "key": "كشافة|1",
+   "date": "2027-01-29",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 8,
+   "key": "كشافة|2",
+   "date": "2027-01-29",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 9,
+   "key": "كشافة|1",
+   "date": "2027-02-05",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 10,
+   "key": "كشافة|2",
+   "date": "2027-02-05",
+   "http": 200,
+   "ok": true
+  }
+ ],
+ "counts_after": {
+  "rel_attendance": 0,
+  "lk_meeting": 7,
+  "members_active": 2580
+ },
+ "members_unchanged": {
+  "1109": true,
+  "1110": true
+ },
+ "future_rows_left": 0,
+ "audit_id": 1356,
+ "calls_round2": [
+  {
+   "attendance_id": 2,
+   "key": "كشافة|2",
+   "date": "2027-01-08",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 3,
+   "key": "كشافة|1",
+   "date": "2027-01-15",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 4,
+   "key": "كشافة|2",
+   "date": "2027-01-15",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 5,
+   "key": "كشافة|1",
+   "date": "2027-01-22",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 6,
+   "key": "كشافة|2",
+   "date": "2027-01-22",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 7,
+   "key": "كشافة|1",
+   "date": "2027-01-29",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 8,
+   "key": "كشافة|2",
+   "date": "2027-01-29",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 9,
+   "key": "كشافة|1",
+   "date": "2027-02-05",
+   "http": 200,
+   "ok": true
+  },
+  {
+   "attendance_id": 10,
+   "key": "كشافة|2",
+   "date": "2027-02-05",
+   "http": 200,
+   "ok": true
+  }
+ ],
+ "note": "المحاولة الأولى كلها رجعت 404 (السيرفر اللي كان شغّال كان قديم) — مفيش صف اتمسح فيها. بعد كده القاعدة اترجعت من base3 والمسح اتنفذ كامل."
+}
