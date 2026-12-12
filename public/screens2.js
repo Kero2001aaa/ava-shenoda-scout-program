@@ -412,10 +412,8 @@
         '<div style="margin-top:8px"><input class="in" id="pwNew" type="password" placeholder="الجديدة (٨ حروف على الأقل)" autocomplete="new-password"></div>' +
         '<div style="margin-top:8px"><input class="in" id="pwNew2" type="password" placeholder="تأكيد الجديدة" autocomplete="new-password"></div>' +
         '<div id="pwErr" class="hint" style="color:#b42318;margin-top:6px"></div>' +
-        '<div style="margin-top:12px;display:flex;gap:8px">' +
-          '<button class="btn wide" id="pwSave">احفظ</button>' +
-          '<button class="btn ghost wide" id="pwBack">رجوع</button>' +
-        '</div>' +
+        '<div style="margin-top:12px"><button class="btn wide" id="pwSave">احفظ كلمة السر</button></div>' +
+        '<div style="margin-top:8px"><button class="btn ghost wide" id="pwBack">رجوع</button></div>' +
       '</div>';
     const back = document.getElementById('pwBack');
     if (back) back.onclick = function () { if (window.go) window.go('account'); };
