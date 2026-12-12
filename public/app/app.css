@@ -102,3 +102,19 @@ body{font-family:'Tajawal',system-ui,sans-serif;background:var(--paper);color:va
 .primary{width:100%;padding:13px;border:0;border-radius:14px;background:var(--teal);color:#fff;font-family:'Cairo';font-weight:900;font-size:15px;margin-top:6px}
 
 .rolechip{font-size:11px;color:var(--ink3);padding:0 2px 8px}
+.sorthint{font-size:12px;color:var(--ink3);font-weight:700}
+
+/* أهداف لمس ≥ 44 بكسل — قاعدة الموبايل أولًا (المرحلة ٦ · ٦.١.٣) */
+.iconbtn{width:44px;height:44px}
+.chip{min-height:44px;display:inline-flex;align-items:center}
+.tab{min-height:44px;justify-content:center}
+.filterrow select{min-height:44px}
+.more{min-height:44px}
+.field input,.field select{min-height:44px}
+.pacts .act{min-height:44px;display:flex;align-items:center;justify-content:center}
+.primary{min-height:48px}
+/* حالات معطّل — جزء من مكتبة المكوّنات (٦.١.٢) */
+button:disabled,.primary:disabled,.more:disabled,.chip:disabled{opacity:.55;cursor:not-allowed}
+a[aria-disabled="true"]{opacity:.55;pointer-events:none}
+.search{padding:0 13px}
+.search input{height:44px}

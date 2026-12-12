@@ -432,25 +432,52 @@
     else { hideProfile(); load(true); }
   }
 
-  /* ===== التنقل حسب الصلاحية: التاب اللي الدور مش قادر يفتحه مبيظهرش ===== */
+  /* ===== التنقل حسب الصلاحية =====
+     قاعدتين: (١) التاب بيظهر بس لو الدور قادر يفتحه *و* الشاشة بتاعته موجودة — ممنوع زرار بيروح لشاشة مش مبنية.
+     (٢) أي أداة جوه الشاشة (بحث، فلاتر، إضافة، تعديل) بتخضع لنفس الصلاحية: عرض = view، إضافة/تعديل = edit، فلوس = money. */
+  function capOk(cap, perms, isMaster) {
+    if (isMaster) return true;
+    if (cap === 'edit') return perms.edit === 'edit';
+    if (cap === 'money') return !!perms.money;
+    return !!perms.view;
+  }
+
   function applyNav(me) {
     var perms = (me && me.perms) || {};
     var isMaster = me && me.kind === 'master';
-    var hidden = 0;
-    Array.prototype.forEach.call(document.querySelectorAll('.tab[data-cap]'), function (a) {
+    var canView = capOk('view', perms, isMaster);
+    var canEdit = capOk('edit', perms, isMaster);
+    state.canMembers = canView;
+    state.canEdit = canEdit;
+
+    var hiddenTabs = 0;
+    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (a) {
       var cap = a.getAttribute('data-cap');
-      var ok = isMaster || !!perms[cap];
+      var built = a.getAttribute('data-built') !== '0';
+      var ok = built && (!cap || capOk(cap, perms, isMaster));
       a.style.display = ok ? '' : 'none';
-      if (!ok) hidden++;
+      if (!ok) hiddenTabs++;
     });
+
+    // أزرار الشاشة (إضافة فرد = edit) — التابات مستثناة لأنها اتظبطت فوق
+    Array.prototype.forEach.call(document.querySelectorAll('a[data-cap]:not(.tab),button[data-cap]'), function (b) {
+      b.style.display = capOk(b.getAttribute('data-cap'), perms, isMaster) ? '' : 'none';
+    });
+
+    // أدوات العرض (بحث، فلاتر، عدّاد النتيجة) مش بتظهر لدور مالوش عرض
+    if (!canView) {
+      ['searchbar', 'chips', 'filterrow', 'sech'].forEach(function (id) {
+        var n = el(id);
+        if (n) n.style.display = 'none';
+      });
+    }
+
     var box = el('rolechip');
     if (box && me) {
       box.textContent = (me.name || me.user || '') + (me.role ? ' · ' + me.role : '');
       box.hidden = false;
     }
-    state.canMembers = isMaster || !!perms.view;
-    state.canEdit = isMaster || perms.edit === 'edit';
-    return hidden;
+    return hiddenTabs;
   }
 
   function boot() {
