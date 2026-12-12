@@ -12,12 +12,17 @@
     state.q = p.get('q') || '';
     state.sector = p.get('sector') || '';
   }
-  function pushHash() {
+  function hashFor() {
     var p = new URLSearchParams();
     p.set('tab', 'members');
     if (state.q) p.set('q', state.q);
     if (state.sector) p.set('sector', state.sector);
-    history.replaceState(null, '', '#' + p.toString());
+    return '#' + p.toString();
+  }
+  // replace = أول تحميل (مش عايزين خطوة زيادة في التاريخ) · push = فعل من المستخدم (عشان الرجوع يشتغل)
+  function pushHash(replace) {
+    if (replace) history.replaceState(null, '', hashFor());
+    else history.pushState(null, '', hashFor());
   }
 
   function num(n) {
@@ -86,7 +91,7 @@
     wrap.querySelectorAll('.chip').forEach(function (b) {
       b.addEventListener('click', function () {
         state.sector = b.getAttribute('data-sector') || '';
-        pushHash(); load();
+        pushHash(false); load();
       });
     });
     if (el('total-n')) el('total-n').textContent = num(total) + ' نشط';
@@ -110,7 +115,10 @@
     }).catch(function (e) {
       if (id !== state.reqId || e.message === 'unauth') return;
       if (e.status === 403) {
-        el('list').innerHTML = '<div class="empty"><div class="ic lock">🔒</div><b>الأرقام المالية مش متاحة لدورك</b><span>تقدر تبعت طلب تعديل لقائد القطاع</span></div>';
+        // ٤٠٣ هنا معناها إن عرض الأفراد نفسه مرفوض للدور — مش مشكلة فلوس.
+        // الرسالة لازم تقول الحقيقة، ورسالة الفلوس بتظهر بس لو اللي مرفوض هو مسار الفلوس.
+        el('list').innerHTML = '<div class="empty"><div class="ic lock">🔒</div><b>الشاشة دي مش متاحة لدورك</b><span>كلّم قائد القطاع لو محتاج وصول للأفراد</span></div>';
+        if (el('count')) el('count').textContent = '—';
         return;
       }
       el('list').innerHTML = empty('حصلت مشكلة في التحميل', 'جرّب تحديث الصفحة');
@@ -119,17 +127,27 @@
 
   function boot() {
     parseHash();
+    pushHash(true);
+    window.addEventListener('popstate', function () { parseHash(); syncInputs(); load(); });
+    window.addEventListener('hashchange', function () { parseHash(); syncInputs(); load(); });
     var box = el('q');
     if (box) {
       box.value = state.q;
       var t = null;
       box.addEventListener('input', function () {
         clearTimeout(t);
-        t = setTimeout(function () { state.q = box.value.trim(); pushHash(); load(); }, 260);
+        t = setTimeout(function () { state.q = box.value.trim(); pushHash(false); load(); }, 260);
       });
     }
-    api('/api/summary').then(renderChips).catch(function () {});
+    api('/api/summary').then(renderChips).catch(function (e) {
+      if (e && e.status === 403) { if (el('chips')) el('chips').innerHTML = ''; }
+    });
     load();
+  }
+
+  function syncInputs() {
+    var box = el('q');
+    if (box && box.value.trim() !== state.q) box.value = state.q;
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
