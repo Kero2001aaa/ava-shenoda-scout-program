@@ -2,8 +2,53 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 // src/index.js
-var json = /* @__PURE__ */ __name((o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } }), "json");
-var bad = /* @__PURE__ */ __name((m, s = 400) => json({ error: m }, s), "bad");
+/* ٥.١.٢: نقطة واحدة لكل الردود — أي رد خطأ (٤٠٠ وفوق) لازم يكون فيه error نص وcode = كود الرد */
+var json = /* @__PURE__ */ __name((o, s = 200) => {
+  let body = o;
+  if (s >= 400 && body && typeof body === "object" && !Array.isArray(body)) {
+    if (body.code == null) body = Object.assign({}, body, { code: s });
+    if (body.error == null && body.message != null) body = Object.assign({}, body, { error: String(body.message) });
+  }
+  return new Response(JSON.stringify(body), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+}, "json");
+/* ٥.١.٢: شكل واحد لكل خطأ: { error, code } — و code هو نفس كود الرد، وزيه زي field/errors لو الخطأ في حقل */
+var bad = /* @__PURE__ */ __name((m, s = 400, extra) => json(Object.assign({ error: m, code: s }, extra || {}), s), "bad");
+/* خطأ في حقل معيّن: نفس الشكل ومعاه اسم الحقل وخريطة الأخطاء */
+var badField = /* @__PURE__ */ __name((m, field, s = 400, errors) => json({ error: m, field: field, errors: errors || (field ? { [field]: m } : {}), code: s }, s), "badField");
+/* ٥.١.١: تحقق واحد لكل الحقول — نفس القواعد لكل مسار بيكتب حقل من حقول الفرد */
+/* ٥.١.٣: ترقيم واحد لكل قراءة كبيرة: limit و offset مع سقف، وبيترجّع total و has_more */
+var pageOf = /* @__PURE__ */ __name((u, dflt, max) => {
+  const lim = Math.min(Math.max(parseInt(u.searchParams.get("limit") || String(dflt), 10) || dflt, 1), max);
+  const off = Math.max(parseInt(u.searchParams.get("offset") || "0", 10) || 0, 0);
+  return { lim, off };
+}, "pageOf");
+var validateFields = /* @__PURE__ */ __name((changes, opts) => {
+  const o = opts || {};
+  const allow = Array.isArray(o.allow) && o.allow.length ? o.allow : null;
+  const base = o.base || {};
+  const errs = {};
+  const out = [];
+  const keys = Object.keys(changes || {});
+  for (const k of keys) {
+    const raw = changes[k];
+    if (raw == null || String(raw).trim() === "") { errs[k] = "القيمة فاضية"; continue; }
+    if (allow && allow.indexOf(k) < 0) { errs[k] = "الحقل ده مش من الحقول المسموحة"; continue; }
+    const f = MEMBER_FIELDS[k];
+    if (!f) { errs[k] = "حقل مش معروف"; continue; }
+    const v = String(raw).trim().slice(0, 400);
+    if (v.length > (f.max || 200)) { errs[k] = "القيمة طويلة أوي في «" + k + "»"; continue; }
+    if (f.check) { const e = f.check(v); if (e) { errs[k] = e; continue; } }
+    /* الرقم القومي وتاريخ الميلاد لازم يتطابقوا — بالنظر للطلب نفسه الأول وبعدين للسجل */
+    const nidV = String(k === "nid" ? v : (changes.nid != null && String(changes.nid).trim() !== "" ? String(changes.nid).trim() : (base.nid || "")));
+    const birthV = String(k === "birth" ? v : (changes.birth != null && String(changes.birth).trim() !== "" ? String(changes.birth).trim() : (base.birth || "")));
+    if (nidV && birthV && nidDigits(nidV).length === 14 && nidBirth(nidV) && nidBirth(nidV) !== birthV) {
+      errs[k] = "الرقم القومي مش مطابق لتاريخ الميلاد (" + nidBirth(nidV) + ")";
+      continue;
+    }
+    out.push({ field: k, value: v, oldValue: String(base[k] == null ? "" : base[k]).slice(0, 200) });
+  }
+  return { errors: errs, first: Object.keys(errs)[0] || "", ok: !Object.keys(errs).length, changes: out };
+}, "validateFields");
 var n2 = /* @__PURE__ */ __name((v) => Number(v || 0).toLocaleString("en-US"), "n2");
 var redactSecrets = /* @__PURE__ */ __name((t) => String(t == null ? "" : t).replace(/"(salt|hash|pass|password|token|secret|pin|cvv)"\s*:\s*"[^"]*"/gi, '"$1":"\u2022\u2022\u2022"'), "redactSecrets");
 var logVal = /* @__PURE__ */ __name((v) => {
@@ -3653,28 +3698,10 @@ async function docRoute(p, req, env, sess, u) {
     if (sess.memberKey && String(sess.memberKey) !== String(mQ.k)) {
       return json({ error: "تقدر تطلب تعديل كارتك انت بس", code: 403 }, 403);
     }
-    /* تحقق كل حقل بنفس قواعد التعديل المباشر + تطابق الرقم القومي مع الميلاد */
-    const errsQ = {};
-    const chOut = [];
-    for (const k of keysQ) {
-      if (REQ_FIELDS.indexOf(k) < 0) { errsQ[k] = "الحقل ده مش من الحقول اللي بتتطلب"; continue; }
-      const f = MEMBER_FIELDS[k];
-      if (!f) { errsQ[k] = "حقل مش معروف"; continue; }
-      const v = String(chQ[k]).trim().slice(0, 300);
-      if (v.length > (f.max || 200)) { errsQ[k] = "القيمة طويلة أوي"; continue; }
-      if (f.check) { const e = f.check(v); if (e) { errsQ[k] = e; continue; } }
-      const nidNow = String(chQ.nid != null && String(chQ.nid).trim() !== "" ? String(chQ.nid).trim() : (k === "nid" ? v : mQ.nid || ""));
-      const birthNow = String(chQ.birth != null && String(chQ.birth).trim() !== "" ? String(chQ.birth).trim() : (k === "birth" ? v : mQ.birth || ""));
-      if (nidNow && birthNow && nidDigits(nidNow).length === 14 && nidBirth(nidNow) && nidBirth(nidNow) !== birthNow) {
-        errsQ[k] = "الرقم القومي مش مطابق لتاريخ الميلاد (" + nidBirth(nidNow) + ")";
-        continue;
-      }
-      chOut.push({ field: k, oldValue: String(mQ[k] == null ? "" : mQ[k]).slice(0, 200), value: v });
-    }
-    if (Object.keys(errsQ).length) {
-      const firstQ = Object.keys(errsQ)[0];
-      return json({ error: errsQ[firstQ], field: firstQ, errors: errsQ, code: 400 }, 400);
-    }
+    /* ٥.١.١: تحقق واحد لكل الحقول — نفس الدالة اللي بتستخدم في أي مسار بيكتب حقل من حقول الفرد */
+    const vq = validateFields(chQ, { allow: REQ_FIELDS, base: mQ });
+    if (!vq.ok) return json({ error: vq.errors[vq.first], field: vq.first, errors: vq.errors, code: 400 }, 400);
+    const chOut = vq.changes;
     const listQ = await editReqLoad(env);
     const dupQ = listQ.find((x) => x.status === "pending" && Number(x.member) === memQ && (x.changes || []).some((c) => chOut.some((n) => n.field === c.field)));
     if (dupQ) return json({ error: "فيه طلب معلّق بالفعل على واحد من الحقول دي للفرد", code: 409, id: dupQ.id }, 409);
@@ -3765,6 +3792,11 @@ async function docRoute(p, req, env, sess, u) {
         if (e) errsE[k] = e;
       }
     }
+    /* ٥.١.١: نفس دالة التحقق الموحّدة — بتضيف قواعد الحقول المشتركة (زي تطابق الرقم القومي مع الميلاد) */
+    const nonEmpty = {};
+    keysE.forEach((k) => { const v = patch[k]; if (v != null && String(v).trim() !== "") nonEmpty[k] = v; });
+    const vvE = validateFields(nonEmpty);
+    Object.keys(vvE.errors).forEach((k) => { if (!errsE[k]) errsE[k] = vvE.errors[k]; });
     const more = memberPatchCheck(patch);
     Object.keys(more).forEach((k) => { if (!errsE[k]) errsE[k] = more[k]; });
     if (Object.keys(errsE).length) {
@@ -4713,7 +4745,10 @@ async function docRoute(p, req, env, sess, u) {
     const out = all.filter((x) => !x.voided);
     const exP = await extraReceiptSet(env);
     all.forEach((x2) => { if (exP.has(String(x2.receipt || ""))) x2.extra = true; });
-    return json({ count: out.length, pays: out, voids: all.filter((x) => x.voided), src: "kv-doc" });
+    /* ٥.١.٣: ترقيم صفحات — نفس الباراميترز ونفس الشكل على المسارين */
+    const pgK = pageOf(u, 300, 1000);
+    const pageK = out.slice(pgK.off, pgK.off + pgK.lim);
+    return json({ count: out.length, total: out.length, limit: pgK.lim, offset: pgK.off, has_more: pgK.off + pageK.length < out.length, pays: pageK, voids: all.filter((x) => x.voided), src: "kv-doc" });
   }
   if (p === "/api/pay" && req.method === "POST") {
     if (!money) return json({ error: "ممنوع — مالكش صلاحية" }, 403);
@@ -7767,7 +7802,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
         }
         const out = all.filter((x2) => !x2.voided);
         const voids = all.filter((x2) => x2.voided);
-        return json({ count: out.length, pays: out, voids, src });
+        const pg = pageOf(u, 300, 1000);
+        const pageRows = out.slice(pg.off, pg.off + pg.lim);
+        return json({ count: out.length, total: out.length, limit: pg.lim, offset: pg.off, has_more: pg.off + pageRows.length < out.length, pays: pageRows, voids, src });
       }
       if (p === "/api/member/move" && req.method === "POST") {
         const bMv = await req.json().catch(() => ({}));
