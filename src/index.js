@@ -8891,6 +8891,40 @@ if (p === "/api/master-pass" && req.method === "POST") {
         await kvPut(env, "settings", st);
         return json({ ok: true, settings: st });
       }
+      /* ٤.٢.٢: تقرير الحضور — أرقام من نفس جدول الحضور، بنفس تعريف «حاضر» اللي الشاشة بتستخدمه */
+      if (p === "/api/att/report" && req.method === "GET") {
+        const fromR = String(u.searchParams.get("from") || "").slice(0, 10);
+        const toR = String(u.searchParams.get("to") || "").slice(0, 10);
+        const secR = String(scopeSectorOf(sess) || u.searchParams.get("sector") || "").slice(0, 40);
+        const where = [];
+        const args = [];
+        if (/^\d{4}-\d{2}-\d{2}$/.test(fromR)) { where.push("a.meeting_date >= ?"); args.push(fromR); }
+        if (/^\d{4}-\d{2}-\d{2}$/.test(toR)) { where.push("a.meeting_date <= ?"); args.push(toR); }
+        if (secR) { where.push("a.sector = ?"); args.push(secR); }
+        const W = where.length ? " WHERE " + where.join(" AND ") : "";
+        const PRESENT = "CASE WHEN a.status IN ('present','\u062D\u0627\u0636\u0631') THEN 1 ELSE 0 END";
+        const run = async (sql) => {
+          try { return ((await env.DB.prepare(sql).bind(...args).all()).results) || []; } catch (e) { return []; }
+        };
+        const mt = await run("SELECT a.meeting_date AS d, COALESCE(k.name, '\u0627\u062C\u062A\u0645\u0627\u0639') AS n, a.sector AS s, COUNT(*) AS total, SUM(" + PRESENT + ") AS present FROM rel_attendance a LEFT JOIN lk_meeting k ON k.id = a.meeting_id" + W + " GROUP BY 1,2,3 ORDER BY 1 DESC");
+        const sc = await run("SELECT a.sector AS s, COUNT(DISTINCT a.meeting_date) AS meetings, COUNT(*) AS total, SUM(" + PRESENT + ") AS present FROM rel_attendance a" + W + " GROUP BY 1 ORDER BY 4 DESC");
+        const ab = await run("SELECT a.name AS n, a.sector AS s, COUNT(*) AS total, SUM(" + PRESENT + ") AS present FROM rel_attendance a" + W + " GROUP BY 1,2 HAVING SUM(" + PRESENT + ") < COUNT(*) ORDER BY (COUNT(*) - SUM(" + PRESENT + ")) DESC, 1 LIMIT 5");
+        const mk = (r2) => {
+          const total = Number(r2.total || 0);
+          const present = Number(r2.present || 0);
+          return { total, present, absent: total - present, rate: total ? Math.round((present * 100) / total) : 0 };
+        };
+        const totR = mt.reduce((a2, r2) => { a2.total += Number(r2.total || 0); a2.present += Number(r2.present || 0); return a2; }, { total: 0, present: 0 });
+        return json({
+          from: fromR || null,
+          to: toR || null,
+          sector: secR || null,
+          meetings: mt.map((r2) => Object.assign({ date: r2.d, name: r2.n, sector: r2.s }, mk(r2))),
+          sectors: sc.map((r2) => Object.assign({ sector: r2.s, meetings: Number(r2.meetings || 0) }, mk(r2))),
+          absentees: ab.map((r2) => Object.assign({ name: r2.n, sector: r2.s }, mk(r2))),
+          totals: Object.assign({ meetings: mt.length }, mk(totR))
+        });
+      }
       if (p === "/api/att") {
         const readAtt = /* @__PURE__ */ __name(async () => {
           const rows = await env.DB.prepare("SELECT a.id, a.meeting_date, a.status, a.recorded_by, m.sector, m.roster_no, m.name AS member_name, k.name AS meeting_name FROM rel_attendance a JOIN members m ON m.id = a.member_id LEFT JOIN lk_meeting k ON k.id = a.meeting_id ORDER BY a.meeting_date DESC, a.id DESC").all();

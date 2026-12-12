@@ -2324,6 +2324,26 @@
         '<button class="btn wide" id="attSave" style="margin-top:10px">سجّل الحضور</button>' +
         '<div class="hint" style="margin-top:8px">كل تسجيل بيتحفظ باسم اللي سجّله ووقته، وبيظهر في ملف الفرد كـ«آخر حضور».</div>', n(list.length) + ' فرد');
       root.appendChild(box);
+      /* ٤.٢.٢: تقرير الحضور — أرقام من السيرفر مش من الواجهة */
+      const rep = document.createElement('div');
+      rep.id = 'attRep';
+      const drawRep = (d) => {
+        if (!d || d.error) { rep.innerHTML = C('تقرير الحضور', '<div class="empty">' + esc((d && d.error) || 'مش قادر أجيب التقرير') + '</div>'); return; }
+        const t = d.totals || {};
+        rep.innerHTML = C('تقرير الحضور' + (d.sector ? ' — ' + esc(d.sector) : ''),
+          '<div class="stats" style="margin-bottom:8px">' +
+            '<div class="stat"><div class="v">' + n(t.meetings || 0) + '</div><div class="l">اجتماع</div></div>' +
+            '<div class="stat ok"><div class="v">' + n(t.present || 0) + '</div><div class="l">حضور</div></div>' +
+            '<div class="stat bad"><div class="v">' + n(t.absent || 0) + '</div><div class="l">غياب</div></div>' +
+            '<div class="stat brand"><div class="v">' + n(t.rate || 0) + '٪</div><div class="l">نسبة الحضور</div></div>' +
+          '</div>' +
+          ((d.sectors || []).map((x) => '<div class="v3"><div class="mhead"><b>' + esc(x.sector || '') + '</b><span class="chip ' + (x.rate >= 70 ? 'paid' : 'part') + '">' + n(x.rate) + '٪</span></div><div class="mrow-s">' + n(x.meetings) + ' اجتماع · حاضر ' + n(x.present) + ' · غايب ' + n(x.absent) + '</div></div>').join('') || '<div class="empty">مفيش حضور مسجل في المدة دي</div>') +
+          ((d.absentees || []).length ? '<div class="hint" style="margin-top:10px;font-weight:700">الأكتر غياب</div>' + d.absentees.map((x) => '<div class="v3"><div class="mhead"><b>' + esc(x.name || '') + '</b><span class="chip none">غاب ' + n(x.absent) + '</span></div><div class="mrow-s">حضر ' + n(x.present) + ' من ' + n(x.total) + '</div></div>').join('') : ''),
+          (d.from || d.to) ? (esc(d.from || '') + ' → ' + esc(d.to || '')) : 'كل المدة');
+      };
+      rep.innerHTML = C('تقرير الحضور', '<div class="empty">بيتحمّل…</div>');
+      root.appendChild(rep);
+      api('/api/att/report').then(drawRep).catch(() => drawRep(null));
       const sv = document.getElementById('attSave');
       if (sv) sv.onclick = async function () {
         const keys = [].slice.call(document.querySelectorAll('[data-at]')).filter((c) => c.checked).map((c) => c.dataset.at);
