@@ -1304,7 +1304,9 @@ var ROUTE_ACT = {
   "/api/settings": "view", "/api/tpl": "view", "/api/rules": "view",
   "/api/structure": "view", "/api/graph": "struct", "/api/struct/parse": "edit",
   "/api/year": "view", "/api/years": "view", "/api/years/plan": "edit", "/api/freeze": "view",
-  "/api/store": "view", "/api/att": "view"
+  "/api/store": "view", "/api/att": "view", "/api/att/report": "view", "/api/act/dashboard": "view",
+  "/api/att/chain": "view", "/api/camptiers": "view", "/api/export/monthly": "export", "/api/books/recon": "money", "/api/account/pass": "accounts",
+  "/api/export/word": "export", "/api/fees2": "money", "/api/selftest": "view"
 };
 // مسارات الدخول نفسها: مبتتحسبش على البوابة (مفيش جلسة قبلها)
 /* ===== أول مرة: كارت إنشاء أول حساب أدمن =====
