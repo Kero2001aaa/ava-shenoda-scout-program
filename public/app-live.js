@@ -686,9 +686,18 @@
         const r = await post({ op: 'approve', moveId: Number(b.dataset.ok) });
         if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; ST.days = r.days || ST.days; toast('اتوافق — رجع للعدد', 'ok'); S.store(root); }
       }));
-      $$('[data-rej]').forEach((b) => (b.onclick = async () => {
-        const r = await post({ op: 'reject', moveId: Number(b.dataset.rej) });
-        if (r && r.ok) { ST.items = r.items; ST.moves = r.moves; ST.days = r.days || ST.days; toast('فضل عهدة على اللي سحبه', 'ok'); S.store(root); }
+      $$('[data-rej]').forEach((b) => (b.onclick = () => {
+        /* ٤.٧.٢: السيرفر بيرفض الرفض من غير سبب — الشاشة كانت بتبعت من غير سبب فكان الرفض بيفشل */
+        modal('رفض رجوع', 'الرفض بيرجّع الحاجة عهدة على اللي سحبها. لازم سبب مكتوب.',
+          '<input class="in" id="rjr" placeholder="سبب الرفض (مطلوب)">',
+          [{ label: 'ارفض', cls: 'btn', onClick: async () => {
+              const why = ($('#rjr') || {}).value || '';
+              if (!why.trim()) { toast('اكتب سبب الرفض', 'bad'); return false; }
+              const r = await post({ op: 'reject', moveId: Number(b.dataset.rej), reason: why.trim() });
+              if (!r || !r.ok) { toast((r && r.error) || 'مش قادر', 'bad'); return false; }
+              ST.items = r.items; ST.moves = r.moves; ST.days = r.days || ST.days;
+              toast('اترفض — فضلت عهدة على اللي سحبها', 'ok'); S.store(root); return true;
+            } }, { label: 'إلغاء', cls: 'btn ghost' }]);
       }));
       $$('[data-edit]').forEach((b) => (b.onclick = () => {
         const it = ST.items.find((x) => x.id === Number(b.dataset.edit));
