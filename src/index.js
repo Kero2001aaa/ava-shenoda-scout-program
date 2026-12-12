@@ -4412,9 +4412,9 @@ async function tblDocLoad(env) {
     doc.meetings.forEach((x) => { if (x.id > maxId) maxId = x.id; });
   } catch (e) {}
   try {
-    const ra = await env.DB.prepare("SELECT a.id, a.meeting_id, a.meeting_date, a.member_id, a.name, a.status, a.recorded_by, m.k, me.name AS mname FROM rel_attendance a LEFT JOIN members m ON m.id = a.member_id LEFT JOIN lk_meeting me ON me.id = a.meeting_id").all();
+    const ra = await env.DB.prepare("SELECT a.id, a.meeting_id, a.meeting_date, a.member_id, a.name, a.status, a.recorded_by, m.k, m.name AS pname, me.name AS mname FROM rel_attendance a LEFT JOIN members m ON m.id = a.member_id LEFT JOIN lk_meeting me ON me.id = a.meeting_id").all();
     doc.att = (ra.results || []).map((x) => ({
-      id: Number(x.id), key: x.k || "", member: x.name || "", event: x.mname || "اجتماع",
+      id: Number(x.id), key: x.k || "", member: x.name || x.pname || "", event: x.mname || "اجتماع",
       ts: d10(x.meeting_date), status: x.status || "present", by: x.recorded_by || ""
     }));
     doc.att.forEach((x) => { if (x.id > maxId) maxId = x.id; });
