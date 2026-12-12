@@ -3763,6 +3763,23 @@ async function docRoute(p, req, env, sess, u) {
     const pays = myPays.slice(-12).reverse().map((x) => ({ id: x.id, receipt: x.receipt, amount: x.amount, ts: x.ts, kind: x.way || "" }));
     const paySum = myPays.reduce((a, x) => a + Number(x.amount || 0), 0);
     const myAtt = (doc.att || []).filter((a) => a.key === m.k);
+    // D-14: تفاصيل الحضور والعهدة على الكارت (حقول مضافة، مفيش حقل قديم بيتغير)
+    const attList = myAtt.slice(-24).reverse().map((a) => ({
+      date: String(a.ts || "").slice(0, 10), event: a.event || "اجتماع",
+      status: (["present", "\u062D\u0636\u0631", "P"].indexOf(String(a.status)) >= 0) ? "حضر" : "غاب"
+    }));
+    let custodyList = [];
+    try {
+      if (tablesMode(env)) {
+        const cl = await env.DB.prepare("SELECT c.id, c.qty, c.ts, c.return_ts, c.state, c.expected_return, i.name AS iname FROM rel_custody c LEFT JOIN lk_item i ON i.id = c.item_id WHERE c.member_id = ? ORDER BY c.id DESC LIMIT 24").bind(m.id).all();
+        custodyList = (cl.results || []).map((x) => ({
+          id: Number(x.id), item: x.iname || "", qty: Number(x.qty || 0),
+          out_date: x.ts ? String(x.ts).slice(0, 10) : "",
+          expected_return: x.expected_return ? String(x.expected_return).slice(0, 10) : "",
+          state: (x.return_ts || String(x.state || "").indexOf("رجوع") >= 0) ? "مرتجع" : "معاه"
+        }));
+      }
+    } catch (e) {}
     const myLog = (doc.changes || []).filter((c) => c.memberId === m.id).slice(-10).reverse()
       .map((c) => ({ ts: c.at, who: c.actor, what: c.note || c.kind || "", field: c.field || "", before: c.before || "", after: c.after == null ? "" : String(c.after) }));
     const pd = docPaid(m, doc);
@@ -3777,6 +3794,7 @@ async function docRoute(p, req, env, sess, u) {
       money: { paid: pd, req: docReq(m), req_defined: feeDefined(m), exempt: feeExempt(m), left: docLeft(m, doc), sheet_paid: Number(m.sheet_paid || 0), pay_sum: paySum, mode: "kv-doc", diff: pd - Number(m.sheet_paid || 0) },
       pays, paySum, camp: null,
       att: myAtt.length ? { total: myAtt.length, present: myAtt.filter((a) => a.status === "present").length } : null,
+      att_list: attList, custody_list: custodyList,
       audit: myLog, at: doc.updated_at, cached: false, src: "kv-doc"
     };
     /* D-004: المنصب حقل مضاف جوه رد الكارت (وضع kv) — مفيش أي حقل قديم بيتغير */
@@ -3937,6 +3955,7 @@ async function docRoute(p, req, env, sess, u) {
       await env.DB.prepare("INSERT INTO rel_custody (id, item_id, member_id, direction, qty, type, state, activity, ts, return_ts, return_note, note, name, sector, item, recorded_by, out_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
         .bind(idM, row.item_id == null ? null : Number(row.item_id), row.member_id == null ? null : Number(row.member_id), row.direction, Number(row.qty || 0), row.type || null, row.state || null,
           row.activity || null, row.ts || tsS, row.return_ts || null, row.return_note || null, row.note || null, row.name || null, row.sector || null, row.item || null, whoS, row.out_id == null ? null : Number(row.out_id)).run();
+      if (row.member_id != null) await cardDrop(env, Number(row.member_id));
       return idM;
     };
     if (opS === "item.add") {

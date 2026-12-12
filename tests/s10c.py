@@ -68,7 +68,8 @@ chk('a store item is created with the quantity asked for', bool(IID) and q0 == 5
 st, j = req('POST', '/api/store', {'op': 'out', 'id': IID, 'qty': 2, 'key': MK}, tok=ADMIN)
 it = next((x for x in ((j or {}).get('items') or []) if str(x.get('id')) == str(IID)), None)
 mv = [x for x in ((j or {}).get('moves') or []) if str(x.get('itemId')) == str(IID)]
-chk('the stock went down by what was handed out', bool(it) and float(it.get('qty') or 0) == 3.0, it.get('qty') if it else '')
+MVO = (mv[0] or {}).get('id') if mv else None
+chk('the item keeps its total quantity (available is derived)', bool(it) and float(it.get('qty') or 0) == 5.0, it.get('qty') if it else '')
 chk('the custody row is linked to the member', bool(mv) and str((mv[0] or {}).get('member') or '') == NAME, (mv[0] if mv else ''))
 st, j = req('GET', '/api/card?id=%d' % MID, tok=ADMIN)
 chk('the card screen shows the custody item', ITEM in json.dumps(j, ensure_ascii=False), '')
@@ -80,6 +81,13 @@ st, j = req('GET', '/api/att', tok=ADMIN)
 chk('the attendance shows the member', MK in json.dumps(j, ensure_ascii=False), '')
 st, j = req('GET', '/api/card?id=%d' % MID, tok=ADMIN)
 chk('the card screen shows the attendance', 'اجتماع ربط ' + TAG in json.dumps(j, ensure_ascii=False), '')
+# الكاش: نقرا الكارت (بيتخزن)، نرجّع العهدة، ونقرا تاني — لازم الحالة تتغير
+st, j = req('GET', '/api/card?id=%d' % MID, tok=ADMIN)
+before_state = next((x.get('state') for x in ((j or {}).get('custody_list') or []) if str(x.get('id')) == str(MVO or 0)), None)
+req('POST', '/api/store', {'op': 'return', 'moveId': int(MVO or 0)}, tok=ADMIN)
+st, j = req('GET', '/api/card?id=%d' % MID, tok=ADMIN)
+after_state = next((x.get('state') for x in ((j or {}).get('custody_list') or []) if str(x.get('id')) == str(MVO or 0)), None)
+chk('changing custody drops the card cache', before_state == 'معاه' and after_state == 'مرتجع', '%s -> %s' % (before_state, after_state))
 
 # cleanup
 req('POST', '/api/positions', {'op': 'del', 'id': PID}, tok=ADMIN)
