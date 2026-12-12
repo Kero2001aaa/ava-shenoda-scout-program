@@ -1217,7 +1217,19 @@ var maskMember = /* @__PURE__ */ __name((sess, o) => {
   if (!canSee(sess, "nid")) { delete c.phone1; delete c.phone2; delete c.phone3; delete c.nid; delete c.ph; delete c.birth; }
   if (!canSee(sess, "notes")) { delete c.notes; delete c.nt; }
   if (!canSee(sess, "health")) { delete c.health; delete c.h; }
-  if (!canSee(sess, "paid")) { delete c.paid; delete c.req; delete c.left_amt; delete c.sheet_paid; delete c.pd; delete c.lf; delete c.rq; }
+  if (!canSee(sess, "paid")) {
+    delete c.paid;
+    delete c.req;
+    delete c.left_amt;
+    delete c.sheet_paid;
+    delete c.pd;
+    delete c.lf;
+    delete c.rq;
+    /* ٩.٢.١: الأسماء الطويلة (مبالغ كل فرد وأقساطه) كانت بتوصل لدور العرض */
+    ["amount", "req_rows", "req_total", "req_left", "req_sub_left", "req_act_left", "req_year", "req_has_act", "camp_req", "overpaid", "extra", "extra_reason", "total_paid", "paid_n"].forEach((k) => {
+      delete c[k];
+    });
+  }
   // أقساط الفرد (p1/p2/p3) أرقام فلوس: بتتشال من أي دور من غير صلاحية فلوس، من السيرفر مش من الواجهة بس.
   if (!canSee(sess, "money") && !canSee(sess, "paid")) { delete c.p1; delete c.p2; delete c.p3; }
   return c;
@@ -2338,6 +2350,10 @@ var stripRow = /* @__PURE__ */ __name((sess, r) => {
     delete o.pd;
     delete o.rq;
     delete o.lf;
+    /* ٩.٢.١: الأسماء الطويلة كانت بتتسرب لدور العرض (مبالغ كل فرد ودفعاته) */
+    ["paid", "paid_n", "left_amt", "amount", "req", "req_sheet", "req_total", "req_left", "req_sub_left", "req_act_left", "req_rows", "camp_req", "overpaid", "extra", "extra_reason", "total_paid"].forEach((k) => {
+      delete o[k];
+    });
   }
   return o;
 }, "stripRow");
