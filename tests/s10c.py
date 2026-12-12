@@ -2,8 +2,10 @@ import json, subprocess, urllib.request, urllib.error, time
 TEST = open('/tmp/test_uri.txt').read().strip()
 BASE = 'http://127.0.0.1:3999'
 ADMIN = open('/tmp/tok_test.txt').read().strip()
-S = json.load(open('/tmp/s10state.json'))
-MID, MK, REC, NAME, TAG = S['MID'], S['MK'], S['REC'], S['NAME'], S['TAG']
+# بيانات الفحص بقت خاصة بالاختبار ده: فرد بيتعمل هنا + دفعة بتتعمل هنا (مش حالة من فحص تاني)
+TAG = str(int(time.time()))[-6:]
+LETTERS = 'ابتثجحخدذرزسشصضطظعغفقكلمنهوي'
+NAME = 'ربط تجربة ' + ''.join(LETTERS[int(c)] for c in TAG)
 R = []
 def req(m, p, b=None, tok=None):
     d = None if b is None else json.dumps(b, ensure_ascii=False).encode()
@@ -28,6 +30,15 @@ def chk(n, c, d=''):
 def psql(q):
     r = subprocess.run(['psql', TEST, '-At', '-c', q], capture_output=True, text=True)
     return (r.stdout or r.stderr).strip()
+
+# تجهيز: فرد جديد + دفعة بترجع إيصال (بدل الاعتماد على حالة فحص تاني)
+NID0 = '3' + '120707' + '03' + TAG[-4:] + '5'
+st0, j0 = req('POST', '/api/member/add', {'name': NAME, 'sector': 'كشافة', 'stage': 'أولى اعدادي', 'birth': '2012-07-07', 'phone1': '01012345678', 'nid': NID0}, tok=ADMIN)
+MID = (j0 or {}).get('id'); MK = (j0 or {}).get('key')
+chk('the test member is created', bool(MID) and bool(MK), '%s %s' % (st0, str(j0)[:140]))
+st0, j0 = req('POST', '/api/pay', {'id': MID, 'amount': 100, 'way': 'Cash'}, tok=ADMIN)
+REC = (j0 or {}).get('receipt') or (j0 or {}).get('rcpt') or ''
+chk('the test payment is recorded', st0 == 200 and bool(REC), '%s %s' % (st0, str(j0)[:90]))
 
 # position -> structure screen
 st, j = req('POST', '/api/positions', {'op': 'add', 'label': 'منصب ربط ' + TAG}, tok=ADMIN)
