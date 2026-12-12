@@ -109,9 +109,20 @@
       const kindTxt = last ? (last.auto ? ' · تلقائية' : ' · يدوية') : '';
       root.innerHTML = `
       <div class="stats">${big(lastShort, 'آخر نسخة', last ? 'ok' : 'bad')}${big(ar(backups.length), 'نسخة محفوظة')}${big(ar(years.length), 'سنة متأرشفة')}</div>
-      ${C('نسخة احتياطية', line('النسخة اليومية التلقائية', '<span class="chip free">شغالة · كل يوم ٤ الفجر</span>') + line('آخر نسخة', esc(lastTxt) + kindTxt) + line('حالة النهاردة', dayChip) + line('المحفوظ', ar(backups.length) + ' من ١٤ · تلقائي ' + ar(autoCnt)) + (last && last.tables ? line('اللي جوه النسخة', ar(last.tables) + ' جدول · ' + ar(last.people || 0) + ' فرد') : '') + line('نسخة بضغطة (ملف كامل)', '<button class="btn ghost sm" id="bkNow">نزّل دلوقتي</button>'), 'الأمان')}
+      ${C('نسخة احتياطية', line('النسخة اليومية التلقائية', '<span class="chip free">شغالة · كل يوم ٤ الفجر</span>') + line('آخر نسخة', esc(lastTxt) + kindTxt) + line('حالة النهاردة', dayChip) + line('المحفوظ', ar(backups.length) + ' من ١٤ · تلقائي ' + ar(autoCnt)) + (last && last.tables ? line('اللي جوه النسخة', ar(last.tables) + ' جدول · ' + ar(last.people || 0) + ' فرد') : '') + line('نسخة بضغطة (ملف كامل)', '<button class="btn ghost sm" id="bkNow">نزّل دلوقتي</button>') + line('استرجاع آخر نسخة', '<input class="in" id="bkWord" placeholder="اكتب: استرجاع" style="max-width:150px;margin-left:6px"><button class="btn ghost sm" id="bkRestore">استرجاع</button>'), 'الأمان')}
       ${C('أرشيف السنين', years.length ? years.map((y) => `<div class="row between" style="padding:8px 0;border-bottom:1px solid #f1f2f6"><span>${esc(y.label || '')}</span><span class="chip none">${esc(y.people ? ar(y.people) + ' فرد' : 'مقفول')}</span></div>`).join('') : '<div class="empty">مفيش سنين مقفولة لسه</div>', ar(years.length) + ' سنة')}
       <div class="card"><div class="hint">النسخة بتيجي ملف واحد فيه كل حاجة (أفراد، دفعات، مخزن، خزنة، سجل). التلقائية بتتعمل كل يوم ٤ الفجر من غير ما حد يفتح التطبيق، وآخر ١٤ نسخة بتتحفظ.</div></div>`;
+      const br = document.getElementById('bkRestore');
+      if (br) br.onclick = async function () {
+        const w = (document.getElementById('bkWord') || {}).value || '';
+        if (w.trim() !== 'استرجاع') { toast('اكتب كلمة «استرجاع» الأول', 'bad'); return; }
+        if (!last) { toast('مفيش نسخة تسترجعها', 'bad'); return; }
+        br.disabled = true; br.textContent = 'بيسترجع…';
+        const r = await fetch('/api/backup/restore', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: last.id, confirm: 'استرجاع' }) }).then(function (x) { return x.json(); }).catch(function () { return { error: 'مش قادر' }; });
+        br.disabled = false; br.textContent = 'استرجاع';
+        if (r && r.ok) { toast('رجعت النسخة: ' + ar((r.restored || {}).rows || 0) + ' سطر', 'ok'); S.backup(root); }
+        else toast((r && (r.error || (r.code === 403 ? 'الاسترجاع للأدمن الرئيسي بس' : ''))) || 'مش قادر', 'bad');
+      };
       const b = document.getElementById('bkNow');
       if (b) b.onclick = function () {
         fetch('/api/export?what=all').then(function (r) { return r.json(); }).then(function (d) {

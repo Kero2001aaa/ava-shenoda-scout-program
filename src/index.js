@@ -1288,7 +1288,7 @@ var ROUTE_ACT = {
   "/api/export/members": "export", "/api/export/reference": "export", "/api/import": "accounts",
   "/api/pass": "view",
   "/api/accounts": "accounts", "/api/master-pass": "accounts", "/api/reset/code": "resets", "/api/reset/cancel": "resets", "/api/approvals": "accounts", "/api/approvers": "accounts", "/api/audit": "view", "/api/logins": "accounts",
-  "/api/backup": "accounts", "/api/doc/seed": "accounts", "/api/migrate21": "accounts",
+  "/api/backup": "accounts", "/api/backup/restore": "accounts", "/api/doc/seed": "accounts", "/api/migrate21": "accounts",
   "/api/settings": "view", "/api/tpl": "view", "/api/rules": "view",
   "/api/structure": "view", "/api/graph": "struct", "/api/struct/parse": "edit",
   "/api/year": "view", "/api/years": "view", "/api/years/plan": "edit", "/api/freeze": "view",
@@ -5376,6 +5376,50 @@ async function dailyBackupIfDue(env, opts) {
   return { taken: true, rec: r.rec, count: r.list.length };
 }
 __name(dailyBackupIfDue, "dailyBackupIfDue");
+/* استرجاع نسخة: بترجّع الجداول والمفاتيح زي ما كانت في النسخة.
+   الجداول اللي في النسخة بس هي اللي بتتمسح وتترجع — أي جدول مش في النسخة مايتلمسش. */
+async function restoreSnapshot(env, snap) {
+  if (!snap || typeof snap !== "object") throw new Error("النسخة مش سليمة");
+  const tables = snap.__tables && typeof snap.__tables === "object" ? snap.__tables : null;
+  const work = async () => {
+    let tcount = 0;
+    let rows = 0;
+    if (tables) {
+      for (const t of Object.keys(tables)) {
+        if (BACKUP_SKIP_TABLES[t] || !/^[a-z_][a-z0-9_]*$/.test(t)) continue;
+        const list = Array.isArray(tables[t]) ? tables[t] : [];
+        await env.DB.prepare("DELETE FROM " + t).run();
+        /* صف واحد لكل أمر بطيء جدًا على جداول كبيرة: بنجمع ٥٠ سطر في أمر واحد */
+        const CH = 50;
+        for (let i = 0; i < list.length; i += CH) {
+          const part = list.slice(i, i + CH).filter((r2) => r2 && Object.keys(r2).length);
+          if (!part.length) continue;
+          const cols = Object.keys(part[0]).filter((c) => /^[a-z_][a-z0-9_]*$/.test(c));
+          if (!cols.length) continue;
+          const one = "(" + cols.map(() => "?").join(",") + ")";
+          const sql = "INSERT INTO " + t + " (" + cols.join(",") + ") VALUES " + part.map(() => one).join(",");
+          const vals = [];
+          part.forEach((row) => cols.forEach((c) => {
+            const v = row[c];
+            vals.push(v === void 0 || v === null ? null : typeof v === "object" ? JSON.stringify(v) : v);
+          }));
+          await env.DB.prepare(sql).bind(...vals).run();
+        }
+        tcount++;
+        rows += list.length;
+      }
+    }
+    for (const k of Object.keys(snap)) {
+      if (k.indexOf("__") === 0 || k === "backups" || k.indexOf("backup:") === 0) continue;
+      const v = snap[k];
+      if (v == null) continue;
+      await env.SCOUT_KV.put(k, typeof v === "string" ? v : JSON.stringify(v));
+    }
+    return { tables: tcount, rows };
+  };
+  return await work();
+}
+__name(restoreSnapshot, "restoreSnapshot");
 
 var index_default = {
 
@@ -8104,6 +8148,19 @@ if (p === "/api/master-pass" && req.method === "POST") {
         await logEdit(env, { who: String(sess && sess.name || ""), what: "نسخة احتياطية", target: String(r.rec.id), field: "حجم", before: "", after: String(r.rec.bytes) });
         return json({ ok: true, backups: r.list, made: r.rec });
       }
+      if (p === "/api/backup/restore" && req.method === "POST") {
+        if (!sess || sess.kind !== "master") return json({ error: "\u0627\u0644\u0627\u0633\u062a\u0631\u062c\u0627\u0639 \u0644\u0644\u0623\u062f\u0645\u0646 \u0627\u0644\u0631\u0626\u064a\u0633\u064a \u0628\u0633", need: "master", code: 403 }, 403);
+        const bR = await req.json().catch(() => ({}));
+        if (String(bR.confirm || "").trim() !== "\u0627\u0633\u062a\u0631\u062c\u0627\u0639") return bad("\u0627\u0643\u062a\u0628 \u0643\u0644\u0645\u0629 \u00AB\u0627\u0633\u062a\u0631\u062c\u0627\u0639\u00BB \u0644\u0644\u062a\u0623\u0643\u064a\u062f", 400);
+        const idR = String(bR.id || "").replace(/[^0-9]/g, "");
+        const rawSnap = idR ? await env.SCOUT_KV.get("backup:" + idR) : null;
+        if (!rawSnap) return bad("\u0627\u0644\u0646\u0633\u062e\u0629 \u0645\u0634 \u0645\u0648\u062c\u0648\u062f\u0629", 404);
+        let snapR = null;
+        try { snapR = JSON.parse(rawSnap); } catch (e) { return bad("\u0627\u0644\u0646\u0633\u062e\u0629 \u0645\u0634 \u0633\u0644\u064a\u0645\u0629", 400); }
+        const resR = await restoreSnapshot(env, snapR);
+        await logEdit(env, { who: "\u0627\u0644\u0623\u062f\u0645\u0646 \u0627\u0644\u0631\u0626\u064a\u0633\u064a", what: "\u0627\u0633\u062a\u0631\u062c\u0627\u0639 \u0646\u0633\u062e\u0629", target: idR, field: "\u062c\u062f\u0627\u0648\u0644", before: "", after: String(resR.tables) + " \u062c\u062f\u0648\u0644 \u00b7 " + String(resR.rows) + " \u0633\u0637\u0631" });
+        return json({ ok: true, restored: resR, id: idR });
+      }
       if (p === "/api/backup" && req.method === "GET" && u.searchParams.get("id")) {
         // النسخة الكاملة فيها ملح وهاش الحسابات: تنزيلها للأدمن الرئيسي بس، وبيتسجل مين نزّلها
         if (!sess || sess.kind !== "master") return json({ error: "تنزيل النسخة الاحتياطية للأدمن الرئيسي بس", need: "master", code: 403 }, 403);
@@ -9551,6 +9608,7 @@ export {
   takeSnapshot,
   dailyBackupIfDue,
   dumpTables,
+  restoreSnapshot,
   BACKUP_KEEP
 };
 
