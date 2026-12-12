@@ -309,6 +309,21 @@ function waInbound(body) {
   return { from, text, code };
 }
 // ===== مسؤول الموافقات لكل قطاع/مرحلة =====
+// تطبيع النص العربي: همزات الألف ← ا · التشكيل يتشال · المسافات الزايدة تتشال (قرار D-08)
+var arNorm = /* @__PURE__ */ __name((v) => String(v == null ? "" : v)
+  .replace(/[\u064B-\u0652\u0670\u0640]/g, "")
+  .replace(/[\u0623\u0625\u0622\u0671]/g, "\u0627")
+  .replace(/\s+/g, " ")
+  .trim(), "arNorm");
+var arEq = /* @__PURE__ */ __name((a, b) => arNorm(a) === arNorm(b), "arEq");
+var arHas = /* @__PURE__ */ __name((list, v) => (list || []).map(arNorm).indexOf(arNorm(v)) >= 0, "arHas");
+// مفتاح القطاع في STAGE_BY_SECTOR مع تطبيع الهمزات
+var sectorKey = /* @__PURE__ */ __name((sec) => {
+  const n = arNorm(sec);
+  const k = Object.keys(STAGE_BY_SECTOR).find((x) => arNorm(x) === n);
+  return k || "";
+}, "sectorKey");
+
 function coversScope(x, sector, stage) {
   const sec = String(sector || "").trim();
   const stg = String(stage || "").trim();
@@ -316,12 +331,12 @@ function coversScope(x, sector, stage) {
   if (x.all) return true;
   if (Array.isArray(x.sectors)) {
     if (!x.sectors.length) return false;
-    if (x.sectors.map(String).indexOf(sec) < 0) return false;
+    if (!arHas(x.sectors, sec)) return false;
     const stgs = Array.isArray(x.stages) ? x.stages.map(String).filter(Boolean) : [];
-    return !stgs.length || stgs.indexOf(stg) >= 0;
+    return !stgs.length || arHas(stgs, stg);
   }
-  if (String(x.sector || "").trim() === sec && String(x.name || "").trim()) {
-    return !String(x.stage || "").trim() || String(x.stage || "").trim() === stg;
+  if (arEq(x.sector, sec) && String(x.name || "").trim()) {
+    return !String(x.stage || "").trim() || arEq(x.stage, stg);
   }
   return false;
 }
@@ -1988,7 +2003,7 @@ var STAGE_BY_SECTOR = {
 // اتحاد المراحل بترتيب السلم — بيستخدم بس لقطاع مش في العشرة (مش بيضيف خريج لوحده)
 var STAGE_LADDER = ["أولى ابتدائي", "ثانية ابتدائي", "ثالثة ابتدائي", "رابعة ابتدائي", "خامسة ابتدائي", "سادسة ابتدائي", "أولى إعدادي", "ثانية إعدادي", "ثالثة إعدادي", "أولى ثانوي", "ثانية ثانوي", "ثالثة ثانوي", "أولى جامعة", "ثانية جامعة", "ثالثة جامعة", "رابعة جامعة", "خامسة جامعة", "خريج"];
 var stageLadderFor = /* @__PURE__ */ __name((sec) => {
-  const l = STAGE_BY_SECTOR[String(sec || "").trim()];
+  const l = STAGE_BY_SECTOR[sectorKey(sec)];
   return l ? l.slice() : STAGE_LADDER.slice();
 }, "stageLadderFor");
 // السنة الدراسية الجارية: صف lk_year المفتوح (closed_at فاضي) — مش من تاريخ النهارده ولا ثابت
@@ -2086,17 +2101,17 @@ var phoneCheck = /* @__PURE__ */ __name((v) => {
 var stageAllowed = /* @__PURE__ */ __name((sec, stg) => {
   if (!stg) return false;
   if (stg === "خريج") return true;
-  const list = STAGE_BY_SECTOR[sec] || [];
+  const list = STAGE_BY_SECTOR[sectorKey(sec)] || [];
   if (!list.length) return true;
-  return list.indexOf(stg) >= 0;
+  return arHas(list, stg);
 }, "stageAllowed");
 // المرحلة معروفة لو موجودة في سلم أي قطاع (الصفوف القديمة فيها مراحل بره سلم قطاعها، ودي بتتحفظ بتحذير مش بمنع)
 var stageKnown = /* @__PURE__ */ __name((stg) => {
   const s = String(stg || "").trim();
   if (!s) return false;
   if (s === "خريج") return true;
-  if (STAGE_LADDER.indexOf(s) >= 0) return true;
-  return Object.keys(STAGE_BY_SECTOR).some((k) => (STAGE_BY_SECTOR[k] || []).indexOf(s) >= 0);
+  if (arHas(STAGE_LADDER, s)) return true;
+  return Object.keys(STAGE_BY_SECTOR).some((k) => arHas(STAGE_BY_SECTOR[k], s));
 }, "stageKnown");
 // خطوة ٤: حالة الفرد. الصفوف القديمة اللي جاية من الشيت ملهاش حالة، وبتتعامل نشطة لحد ما تتغير.
 var MEMBER_STATUS = ["نشط", "غير نشط"];
@@ -3299,8 +3314,8 @@ async function docRoute(p, req, env, sess, u) {
     const stq = String(u.searchParams.get("status") || "").trim();
     const stageQ = String(u.searchParams.get("stage") || "").trim();
     let list = scoped(doc.members);
-    if (sec) list = list.filter((m) => m.sector === sec);
-    if (stageQ) list = list.filter((m) => String(m.stage || "").trim() === stageQ);
+    if (sec) list = list.filter((m) => arEq(m.sector, sec));
+    if (stageQ) list = list.filter((m) => arEq(m.stage, stageQ));
     if (stq && stq !== "الكل") list = list.filter((m) => memberStatusOf(m) === stq);
     else if (!stq) list = list.filter((m) => memberStatusOf(m) === "نشط");
     if (q) list = list.filter((m) => (m.name || "").indexOf(q) >= 0 || String(m.phone1 || "").indexOf(q) >= 0 || String(m.nid || "").indexOf(q) >= 0);
@@ -3483,7 +3498,10 @@ async function docRoute(p, req, env, sess, u) {
     ["phone1", "phone2", "phone3"].forEach((k) => { const v = String(b[k] || "").trim(); if (v) { const e = phoneCheck(v); if (e) errsN[k] = e; } });
     if (nidN) { const eNid = nidCheck(nidN); if (eNid) errsN.nid = eNid; }
     if (!sectorN) errsN.sector = "اختار القطاع";
-    else if (Object.keys(STAGE_BY_SECTOR).indexOf(sectorN) < 0) errsN.sector = "القطاع مش من قايمة القطاعات";
+    else if (!sectorKey(sectorN)) errsN.sector = "القطاع مش من قايمة القطاعات";
+    else if (stageN && !stageAllowed(sectorN, stageN)) errsN.stage = "المرحلة دي مش من قطاع " + sectorN;
+    const birthRawN = String(b.birth || "").trim();
+    if (birthRawN && !birthOk(birthRawN)) errsN.birth = "تاريخ الميلاد مش صالح";
     if (notesN.length > 200) errsN.notes = "الملاحظات أقصى ٢٠٠ حرف";
     if (MEMBER_STATUS.indexOf(statusN) < 0) errsN.status = "الحالة لازم تكون: نشط أو غير نشط";
     if (nidN && doc.members.some((x) => nidDigits(x.nid || "") === nidN)) errsN.nid = "الرقم القومي ده مسجل بالفعل لفرد تاني";
