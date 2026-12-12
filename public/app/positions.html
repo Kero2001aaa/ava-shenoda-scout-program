@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>المناصب — برنامج مجموعة أڤا شنودة</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header class="appbar">
+  <div class="wrap">
+    <div class="row">
+      <div class="brand"><b>المناصب</b><span id="stats">…</span></div>
+      <a class="iconbtn" href="index.html#tab=members" aria-label="رجوع للأفراد">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 5l7 7-7 7"/></svg>
+      </a>
+    </div>
+    <div class="rolechip" id="rolechip" hidden></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="addwrap" hidden>
+    <div class="field" id="addfield">
+      <label for="newlabel">اسم المنصب الجديد</label>
+      <input id="newlabel" placeholder="مثال: قائد قطاع الكشافة" autocomplete="off">
+      <div class="ferr" id="newerr" hidden></div>
+    </div>
+    <button class="primary" id="addbtn" type="button">أضف منصب</button>
+    <div class="formmsg" id="msg"></div>
+  </section>
+
+  <div class="sec-h"><h2>المناصب — <span id="count">…</span></h2></div>
+  <div class="list" id="list"></div>
+</main>
+
+<nav class="tabs">
+  <div class="in">
+    <a class="tab" href="index.html#tab=members" data-cap="view"><span class="bub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.6 5.5-4.6S14 16 14.6 19"/><circle cx="17.5" cy="9" r="2.4"/><path d="M16 14.6c2.4.2 4 1.7 4.5 4.4"/></svg></span>الأفراد</a>
+    <a class="tab on" href="positions.html" data-cap="view"><span class="bub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 7v5c0 5 3.4 7.6 8 9 4.6-1.4 8-4 8-9V7l-8-4Z"/><path d="M9 12l2 2 4-4"/></svg></span>المناصب</a>
+    <a class="tab" href="#" data-cap="money" data-built="0"><span class="bub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/></svg></span>الفلوس</a>
+    <a class="tab" href="#" data-cap="view" data-built="0"><span class="bub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M9 15l2 2 4-4"/></svg></span>الحضور</a>
+    <a class="tab" href="#" data-cap="view" data-built="0"><span class="bub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 3 9h18L12 3Z"/><path d="M5 9v11h14V9"/><path d="M10 20v-6h4v6"/></svg></span>المعسكر</a>
+  </div>
+</nav>
+
+<script src="positions.js"></script>
+</body>
+</html>

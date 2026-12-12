@@ -118,3 +118,4 @@ button:disabled,.primary:disabled,.more:disabled,.chip:disabled{opacity:.55;curs
 a[aria-disabled="true"]{opacity:.55;pointer-events:none}
 .search{padding:0 13px}
 .search input{height:44px}
+.pacts .act[data-op="del"]{color:var(--red)}
