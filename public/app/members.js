@@ -514,8 +514,21 @@
     if (more) more.addEventListener('click', function () { load(false); });
 
     api('/api/me').then(applyNav).catch(function () {});
+    /* شرائح القطاعات لازم تبان لكل الأدوار: /api/summary محتاج صلاحية فلوس،
+       فلو الدور مالوش صلاحية بنبني الشرائح من /api/data (مفتوح لكل الأدوار) بعدّاد بسيط. */
     api('/api/summary').then(renderChips).catch(function (e) {
-      if (e && e.status === 403 && el('chips')) el('chips').innerHTML = '';
+      if (e && e.status === 403) {
+        api('/api/data').then(function (d) {
+          var map = {}, order = [];
+          ((d && d.rows) || []).forEach(function (r) {
+            var sec = String((r && (r.sector || r.s)) || '').trim();
+            if (!sec) return;
+            if (map[sec] == null) { map[sec] = 0; order.push(sec); }
+            map[sec]++;
+          });
+          renderChips({ sectors: order.map(function (sec) { return { sector: sec, n: map[sec] }; }) });
+        }).catch(function () { if (el('chips')) el('chips').innerHTML = ''; });
+      } else if (el('chips')) el('chips').innerHTML = '';
     });
     api('/api/data').then(function (d) { buildStages(d.rows); renderStageOptions(); })
       .catch(function () { renderStageOptions(); });
