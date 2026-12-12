@@ -41,6 +41,7 @@ DB_URI_FILE = "/tmp/test_uri.txt"
 
 NOT_TESTS = {"_ledger_common.py"}
 
+BASELINE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fingerprint-baseline.json")
 FINGERPRINT_SQL = (
     "select count(*) || '|' || coalesce(md5(string_agg("
     "id::text||'~'||coalesce(name,'')||'~'||coalesce(phone1,'')||'~'||coalesce(phone2,'')||'~'||"
@@ -70,6 +71,20 @@ def fingerprint():
         return {"members": None, "digest": None, "error": err or "no output"}
     count, digest = out.split("|", 1)
     return {"members": int(count), "digest": digest}
+
+
+def load_baseline():
+    try:
+        with open(BASELINE_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def save_baseline(fp):
+    with open(BASELINE_PATH, "w", encoding="utf-8") as f:
+        json.dump({"members": fp.get("members"), "digest": fp.get("digest"),
+                   "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S")}, f, ensure_ascii=False, indent=1)
 
 
 def parse_counts(text):
@@ -151,9 +166,34 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--isolate", default=None, help="مجلد النسخة المحفوظة للعزل")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--baseline", default=BASELINE_PATH, help="ملف بصمة البيانات المرجعية")
+    ap.add_argument("--write-baseline", action="store_true", help="يحفظ بصمة البيانات الحالية كمرجع")
+    ap.add_argument("--allow-dirty", action="store_true", help="يسمح بالتشغيل لو البيانات مش مطابقة للمرجع")
+    ap.add_argument("--fingerprint", action="store_true", help="يطبع بصمة البيانات الحالية ويقارنها بالمرجع")
     ap.add_argument("--resume", action="store_true",
                     help="يكمّل من results.partial.json: يتخطى الملفات اللي عدّت قبل كده")
     args = ap.parse_args()
+
+    if args.fingerprint:
+        fp = fingerprint()
+        if fp.get("digest") is None:
+            print("مش قادر أحسب البصمة: %s" % fp.get("error"))
+            return 3
+        if args.write_baseline:
+            save_baseline(fp)
+            print("بصمة البيانات اتحفظت: %s عضو · %s" % (fp.get("members"), fp.get("digest")))
+            return 0
+        base = load_baseline()
+        print("الحالي: %s عضو · %s" % (fp.get("members"), fp.get("digest")))
+        if base:
+            print("المرجع: %s عضو · %s" % (base.get("members"), base.get("digest")))
+            if fp.get("digest") != base.get("digest"):
+                print("النتيجة: مش مطابقة")
+                return 4
+            print("النتيجة: مطابقة")
+            return 0
+        print("مفيش مرجع محفوظ")
+        return 1
 
     tests = list_tests()
     if args.list:
@@ -191,6 +231,21 @@ def main():
     print("السيرفر شغّال: %s" % body.strip()[:150], flush=True)
 
     before = fingerprint()
+    base = load_baseline() if not args.write_baseline else None
+    if args.write_baseline:
+        save_baseline(before)
+        print("بصمة البيانات اتحفظت: %s عضو · %s" % (before.get("members"), before.get("digest")), flush=True)
+        base = load_baseline()
+    if before.get("digest") is None:
+        print("مش قادر أحسب بصمة البيانات: %s" % before.get("error"))
+        return 3
+    if base and before.get("digest") != base.get("digest") and not args.allow_dirty:
+        print("وقفت: بصمة البيانات مش مطابقة للمرجع.")
+        print("  المتوقع: %s عضو · %s" % (base.get("members"), base.get("digest")))
+        print("  الحالي : %s عضو · %s" % (before.get("members"), before.get("digest")))
+        print("  رجّع القاعدة من النسخة المحفوظة، أو شغّل بـ--allow-dirty لو ده مقصود، أو --write-baseline لو المرجع نفسه اتغير بقرار.")
+        return 4
+    dirty_runs = []
     results = list(done_rows)
     for i, name in enumerate(tests, 1):
         restore_s = 0.0
@@ -221,6 +276,8 @@ def main():
                 f.write("\n--- stderr ---\n" + err)
         p, fl, how = parse_counts(out + "\n" + err)
         after = fingerprint()
+        if base and after.get("digest") and after.get("digest") != base.get("digest"):
+            dirty_runs.append({"file": name, "members": after.get("members"), "digest": after.get("digest")})
         status = "FAIL" if (timed_out or rc != 0 or fl > 0) else ("PASS" if (p + fl) > 0 else "NO-ASSERTIONS")
         row = {
             "file": name, "pass": p, "fail": fl, "assertions": p + fl, "count_method": how,
@@ -277,8 +334,15 @@ def main():
     with open(os.path.join(outdir, "summary.md"), "w", encoding="utf-8") as f:
         f.write(md)
     print("\n" + md)
+    if dirty_runs:
+        print("بصمة البيانات اتغيرت بعد %d ملف ومترجعتش:" % len(dirty_runs))
+        for d in dirty_runs:
+            print("  - %s · %s عضو · %s" % (d["file"], d["members"], d["digest"]))
+        print("يعني الملف ده ساب أثر في البيانات الثابتة. لازم يتنضف أو يتسجل بقرار.")
     print("النتائج الكاملة: %s" % outdir)
-    return 0 if summary["failed"] == 0 else 1
+    if summary["failed"] != 0:
+        return 1
+    return 5 if dirty_runs else 0
 
 
 if __name__ == "__main__":
