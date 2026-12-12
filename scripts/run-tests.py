@@ -256,6 +256,11 @@ def main():
             if not ok:
                 print("السيرفر مقامش بعد الإرجاع: %s" % body, flush=True)
                 return 3
+            if base:
+                fp_r = fingerprint()
+                if fp_r.get("digest") and fp_r.get("digest") != base.get("digest"):
+                    dirty_runs.append({"file": "بعد إرجاع %s" % name, "members": fp_r.get("members"),
+                                       "digest": fp_r.get("digest")})
         path = os.path.join(TESTS_DIR, name)
         t0 = time.time()
         timed_out = False
@@ -276,7 +281,8 @@ def main():
                 f.write("\n--- stderr ---\n" + err)
         p, fl, how = parse_counts(out + "\n" + err)
         after = fingerprint()
-        if base and after.get("digest") and after.get("digest") != base.get("digest"):
+        # مع --isolate: الاختبار مسموح يغيّر البيانات لأنه بيتشال بعديه، والفحص الحقيقي بعد الإرجاع
+        if base and not args.isolate and after.get("digest") and after.get("digest") != base.get("digest"):
             dirty_runs.append({"file": name, "members": after.get("members"), "digest": after.get("digest")})
         status = "FAIL" if (timed_out or rc != 0 or fl > 0) else ("PASS" if (p + fl) > 0 else "NO-ASSERTIONS")
         row = {
