@@ -6151,7 +6151,9 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const mid = parseInt(b.member_id || "0", 10);
           if (!mid) return bad("محتاج الفرد", 400);
           if (!(sess.kind === "master" || lv(sess, "edit") === "edit")) return bad("ممنوع", 403);
-          await env.DB.prepare("INSERT INTO audit(id, ts, actor, action, member_id, detail) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM audit), now(), ?, 'att_contact', ?, ?)").bind(sess.name || "?", mid, String(b.note || "تم التواصل")).run();
+          const mC2 = await env.DB.prepare("SELECT id FROM members WHERE id = ?").bind(mid).first();
+          if (!mC2) return bad("الفرد مش موجود", 404);
+          await env.DB.prepare("INSERT INTO audit(id, ts, actor, what, action, member_id, detail) VALUES((SELECT COALESCE(MAX(id),0)+1 FROM audit), now(), ?, 'att_contact', 'att_contact', ?, ?)").bind(sess.name || "?", mid, String(b.note || "تم التواصل")).run();
           return json({ ok: true, member_id: mid });
         }
         // النِسب وسلسلة الغياب من rel_attendance بس، ومرتبة بتاريخ الاجتماع (مش بمعرّف الصف).
@@ -6196,7 +6198,7 @@ if (p === "/api/master-pass" && req.method === "POST") {
         }
         const pMap = {};
         people.forEach((p) => { pMap[p.id] = p; });
-        const rows = flagged.slice(0, 40).map((x) => Object.assign({}, x, pMap[x.member_id] || {}, { contacted: cMap[x.member_id] || "" }))
+        const rows = flagged.slice(0, 40).map((x) => Object.assign({}, x, pMap[x.member_id] || {}, { key: pMap[x.member_id] ? String(pMap[x.member_id].sector || "") + "|" + String(pMap[x.member_id].roster_no == null ? "" : pMap[x.member_id].roster_no) : "", contacted: cMap[x.member_id] || "" }))
           .filter((r) => memberStatusOf(r) === "\u0646\u0634\u0637" || SI.absence);
         return json({ limit, meetings: dates, flagged: rows, streaks: streak.length, attendance_rows: attRows.length, rates, all_streaks: streak });
       }
@@ -8259,6 +8261,10 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const mem = await env.DB.prepare("SELECT id FROM members WHERE sector = ? AND roster_no = ?").bind(sec, no).first();
           if (!mem) return bad("\u0627\u0644\u0641\u0631\u062F \u0645\u0634 \u0645\u0648\u062C\u0648\u062F", 404);
           const date = String(b.date || "").slice(0, 20);
+          const had = date
+            ? await env.DB.prepare("SELECT id FROM rel_attendance WHERE member_id = ? AND meeting_date = ? LIMIT 1").bind(mem.id, date).first()
+            : await env.DB.prepare("SELECT id FROM rel_attendance WHERE member_id = ? LIMIT 1").bind(mem.id).first();
+          if (!had) return bad("مفيش حضور بالاسم ده", 404);
           if (date) await env.DB.prepare("DELETE FROM rel_attendance WHERE member_id = ? AND meeting_date = ?").bind(mem.id, date).run();
           else await env.DB.prepare("DELETE FROM rel_attendance WHERE member_id = ?").bind(mem.id).run();
           await logEdit(env, { who, what: "\u062D\u0630\u0641 \u062D\u0636\u0648\u0631", target: String(b.key || ""), field: b.event || "", before: "", after: "\u0645\u062D\u0630\u0648\u0641" });
