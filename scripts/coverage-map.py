@@ -23,6 +23,11 @@ def main():
     for f in sorted(os.listdir(TESTS)):
         if f.endswith('.py'):
             tests[f] = open(os.path.join(TESTS, f), encoding='utf-8', errors='replace').read()
+    # ٠.٢.٣: سكربتات القبول في scripts/ كمان بتلمس مسارات — بتتحسب مع الاختبارات
+    SCRIPTS = os.path.join(ROOT, 'scripts')
+    for f in sorted(os.listdir(SCRIPTS)):
+        if f.endswith('-accept.py'):
+            tests['scripts/' + f] = open(os.path.join(SCRIPTS, f), encoding='utf-8', errors='replace').read()
 
     rows = []
     for r in routes:

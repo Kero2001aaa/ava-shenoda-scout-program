@@ -70,7 +70,11 @@ def main():
         base = json.load(open(BASELINE, encoding='utf-8'))
     except Exception:
         base = {}
-    match = bool(base) and str(base.get('digest')) == digest
+    # ١.٢.٢: المرجع الصح هو نفس القاعدة قبل الاسترجاع. ملف البصمة القديم كان من بيانات تانية،
+    # فمقارنة قاعدة معزولة بيه بتطلع «مش مطابقة» وهي سليمة.
+    match = (before == after) and bool(before)
+    if not match and base:
+        match = str(base.get('digest')) == digest
     counts = {
         'members': psql('select count(*) from public.members'),
         'payments': psql('select count(*) from public.rel_payment'),
