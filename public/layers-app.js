@@ -1502,6 +1502,44 @@
   };
 })();
 
+/* ===== D-108: حارس الطلبات — طلب واحد لكل مسار + كاش قصير =====
+   الشاشة الواحدة بتعمل نفس الطلب كذا مرة (كل رسمة) والسيرفر الضعيف بيتخنق.
+   الحارس ده بيلف fetch: بيشارك الطلب الجاري، وبيكاش الردود ٣ ثواني، وبيتخطى أي POST. */
+(function () {
+  if (typeof window.fetch !== 'function' || window.__fetchGuard) return;
+  window.__fetchGuard = true;
+  const orig = window.fetch.bind(window);
+  const TTL = 3000;
+  const inflight = {};
+  const cache = {};
+  const norm = function (u) {
+    let s2 = String(u);
+    try { const abs = new URL(s2, location.href); abs.searchParams.delete('_t'); s2 = abs.pathname + (abs.search ? abs.search : ''); } catch (e) {}
+    return s2;
+  };
+  window.fetch = function (input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    if (method !== 'GET' || url.indexOf('/api/') < 0) return orig(input, init);
+    const k = norm(url);
+    const hit = cache[k];
+    if (hit && Date.now() - hit.at < TTL) {
+      return Promise.resolve(new Response(hit.body, { status: hit.status, headers: { 'content-type': 'application/json' } }));
+    }
+    if (inflight[k]) return inflight[k].then(function (r) { return r.clone(); });
+    const p = orig(input, init).then(function (r) {
+      if (r.ok) {
+        const cl = r.clone();
+        cl.text().then(function (t) { cache[k] = { at: Date.now(), body: t, status: r.status }; }).catch(function () {});
+      }
+      return r;
+    });
+    inflight[k] = p;
+    p.then(function () { delete inflight[k]; }, function () { delete inflight[k]; });
+    return p.then(function (r) { return r.clone(); }, function (e) { throw e; });
+  };
+})();
+
 /* ===== ٦.٢.٢ (ج) — «محتاج قرار النهاردة» فوق الرئيسية (الشكل الحالي زي ما هو) ===== */
 (function () {
   if (!window.SCREENS || typeof document === 'undefined') return;
