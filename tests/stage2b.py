@@ -157,6 +157,14 @@ for rid in ('r2', 'r3'):
     st, j, _ = req('GET', '/api/me', tok=T)
     chk('%s can read its own identity' % rid, st == 200 and isinstance(j, dict) and j.get('name'), st)
 
+# 13ب. دور + صلاحيات + إيقاف على نفس الحساب (التأكيدات اللي تحت بتدور على أسطر التدقيق بتاعتهم)
+st, j, _ = req('POST', '/api/accounts', {'op': 'role', 'id': A1, 'roleId': 'r3'}, tok=ADMIN)
+chk('role change -> ok', st == 200 and isinstance(j, dict) and j.get('ok'), '%s %s' % (st, str(j)[:90]))
+st, j, _ = req('POST', '/api/accounts', {'op': 'perms', 'id': A1, 'perms': {'view': 'view'}}, tok=ADMIN)
+chk('permissions override -> ok', st == 200 and isinstance(j, dict) and j.get('ok'), '%s %s' % (st, str(j)[:90]))
+st, j, _ = req('POST', '/api/accounts', {'op': 'active', 'id': A1, 'active': False}, tok=ADMIN)
+chk('stopping an account -> ok', st == 200 and isinstance(j, dict) and j.get('ok'), '%s %s' % (st, str(j)[:90]))
+
 # 14. delete account
 st, j, _ = req('POST', '/api/accounts', {'op': 'del', 'id': A1}, tok=ADMIN)
 chk('delete account -> ok', st == 200 and isinstance(j, dict) and j.get('ok'), '%s %s' % (st, str(j)[:90]))
@@ -171,7 +179,7 @@ sqlchk('account creation is in the audit log', "select count(*) from audit where
 sqlchk('role change is in the audit log', "select count(*) from audit where what='تغيير دور حساب' and target='%s' and after='r3'" % U1, '1')
 sqlchk('permission override is in the audit log', "select count(*) from audit where what='تعديل صلاحيات حساب' and target='%s'" % U1, '1')
 sqlchk('stopping an account is in the audit log', "select count(*) from audit where what='إيقاف حساب' and target='%s'" % U1, '1')
-sqlchk('temporary password issue is in the audit log', "select count(*) from audit where what='إصدار كلمة سر مؤقتة' and target='%s'" % U1, '1')
+sqlchk('temporary password issue is in the audit log', "select count(*) from audit where what='إصدار كلمة سر مؤقتة' and target='%s'" % SU, '1')
 
 flush_sql()
 print('\nPART-B SUMMARY  pass=%d  fail=%d  total=%d' % (sum(1 for x in R if x[1]), sum(1 for x in R if not x[1]), len(R)))
