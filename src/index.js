@@ -3044,7 +3044,12 @@ var DOC_KEY = "db_v1";
    فـ/api/counts لوحده كان بياخد ثواني. الكاش قصير (٢ ثانية) وبيتلغى مع أي كتابة. */
 var DOC_MEM = { env: null, at: 0, doc: null };
 var DOC_MEM_MS = 2000;
-function docMemDrop() { DOC_MEM.env = null; DOC_MEM.doc = null; DOC_MEM.at = 0; }
+function docMemDrop() { DOC_MEM.env = null; DOC_MEM.doc = null; DOC_MEM.at = 0; MEMO.ver++; }
+/* كاش ردود قصير لمسارات الرئيسية: نفس الحساب بيتطلب كذا مرة في التحميل الواحد.
+   بيتلغى مع أي كتابة (MEMO.ver بيزيد في docMemDrop) ومدته ٥ ثواني. */
+var MEMO = { ver: 1, map: {} };
+function memoGet(k) { const e = MEMO.map[k]; return e && e.ver === MEMO.ver && (Date.now() - e.at) < 5000 ? e.v : null; }
+function memoSet(k, v) { MEMO.map[k] = { ver: MEMO.ver, at: Date.now(), v }; if (Object.keys(MEMO.map).length > 200) MEMO.map = {}; }
 async function docLoad(env) {
   if (tablesMode(env)) { try { const __d = await tblDocLoad(env); __d.__loaded = true; return __d; } catch (e) {} }
   const __now = Date.now();
@@ -3697,15 +3702,23 @@ async function docRoute(p, req, env, sess, u) {
     return json({ season: doc.season, source: doc.source, rows, src: "kv-doc", at: doc.updated_at });
   }
   if (p === "/api/counts") {
+    const who = (sess && (sess.user || sess.name || sess.memberKey)) || "anon";
+    const ck = "counts:" + who + ":" + (sc || "") + ":" + (paid ? 1 : 0) + ":" + (money ? 1 : 0);
+    const cHit = memoGet(ck);
+    if (cHit) return json(cHit);
     await loadStatusFlags(env);
     const doc = await dataDoc(env);
     const list = scoped(doc.members).filter(stKeep("counts"));
     const out = { members: list.length, paid_n: 0, req: 0, no_reg: 0, src: "kv-doc", at: doc.updated_at };
     list.forEach((m) => { if (docPaid(m, doc) > 0) out.paid_n++; out.req += docReq(m); });
     if (!paid) { out.paid_n = 0; out.req = 0; }
+    memoSet(ck, out);
     return json(out);
   }
   if (p === "/api/summary") {
+    const sk = "summary:" + ((sess && (sess.user || sess.name || sess.memberKey)) || "anon") + ":" + (sc || "") + ":" + (paid ? 1 : 0) + ":" + (money ? 1 : 0);
+    const sHit = memoGet(sk);
+    if (sHit) return json(sHit);
     await loadStatusFlags(env);
     const doc = await dataDoc(env);
     const moneyList = scoped(doc.members).filter(stKeep("money"));
@@ -3718,8 +3731,10 @@ async function docRoute(p, req, env, sess, u) {
     const linkedN = moneyList.length - undefAll - exemptAll;
     const feesN = feesDefinedCount();
     const emptyState = feesN === 0 ? "\u0639\u0631\u0651\u0641 \u0627\u0644\u0631\u0633\u0648\u0645 \u0627\u0644\u0623\u0648\u0644 (\u0633\u0639\u0631 \u062b\u0627\u0628\u062a \u0623\u0648 \u0641\u0626\u0627\u062a) \u0648\u0627\u0631\u0628\u0637\u0647\u0627 \u0628\u0627\u0644\u0623\u0641\u0631\u0627\u062f \u2014 \u0645\u0646 \u063a\u064a\u0631 \u0643\u062f\u0647 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u063a\u064a\u0631 \u0645\u062d\u062f\u062f" : (linkedN === 0 ? "\u0627\u0644\u0631\u0633\u0648\u0645 \u0645\u0639\u0631\u0651\u0641\u0629 \u0628\u0633 \u0645\u0634 \u0645\u0631\u0628\u0648\u0637\u0629 \u0628\u0623\u0641\u0631\u0627\u062f \u2014 \u0627\u0631\u0628\u0637 \u0643\u0644 \u0641\u0631\u062f \u0628\u0631\u0633\u0645\u0647 \u0639\u0634\u0627\u0646 \u0627\u0644\u0645\u0637\u0644\u0648\u0628 \u064a\u062a\u062d\u0633\u0628" : null);
-    if (!paid) return json({ sectors: secs.map((x) => ({ sector: x.sector, n: x.n })), totals: { n: tot.n }, edits: 0, moneyHidden: true, src: "kv-doc" });
-    return json({ sectors: secs, totals: tot, edits: 0, undefined_members: undefAll, exempt_members: exemptAll, fees_defined: feesN, empty_state: emptyState, src: "kv-doc", at: doc.updated_at });
+    if (!paid) { const o1 = { sectors: secs.map((x) => ({ sector: x.sector, n: x.n })), totals: { n: tot.n }, edits: 0, moneyHidden: true, src: "kv-doc" }; memoSet(sk, o1); return json(o1); }
+    const o2 = { sectors: secs, totals: tot, edits: 0, undefined_members: undefAll, exempt_members: exemptAll, fees_defined: feesN, empty_state: emptyState, src: "kv-doc", at: doc.updated_at };
+    memoSet(sk, o2);
+    return json(o2);
   }
   /* بروفايل الفرد: بيقرا من سجل الفرد المرتبط بالرقم القومي — بياناته ومستحقاته هو بس */
   if (p === "/api/myprofile" && req.method === "GET") {
