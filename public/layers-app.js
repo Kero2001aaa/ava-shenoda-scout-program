@@ -1520,29 +1520,11 @@
     try { const abs = new URL(s2, location.href); abs.searchParams.delete('_t'); s2 = abs.pathname + (abs.search ? abs.search : ''); } catch (e) {}
     return s2;
   };
-  /* الأربعة بتوع الرئيسية بيتخدموا من نداء /api/home واحد مهما كان مين طلبهم الأول */
-  const HOME_MAP = { '/api/counts': 'counts', '/api/summary': 'summary', '/api/alarms': 'alarms', '/api/audit': 'audit' };
-  let homeP = null;
-  const homeOnce = function () {
-    if (!homeP) {
-      homeP = orig('/api/home', { cache: 'no-store', credentials: 'same-origin' })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .catch(function () { return null; });
-    }
-    return homeP;
-  };
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
     if (method !== 'GET' || url.indexOf('/api/') < 0) return orig(input, init);
     const k = norm(url);
-    const part = HOME_MAP[k];
-    if (part) {
-      return homeOnce().then(function (d) {
-        if (d && d[part]) return new Response(JSON.stringify(d[part]), { status: 200, headers: { 'content-type': 'application/json' } });
-        return orig(input, init);
-      });
-    }
     const hit = cache[k];
     if (hit && Date.now() - hit.at < TTL) {
       return Promise.resolve(new Response(hit.body, { status: hit.status, headers: { 'content-type': 'application/json' } }));
