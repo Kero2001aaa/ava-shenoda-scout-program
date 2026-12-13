@@ -81,6 +81,21 @@ const SKIP = ['c:', 'last:'];
     console.log('اترفع في', ((Date.now() - t0) / 1000).toFixed(1), 'ثانية');
   }
 
+  if (todo.includes('keys')) {
+    /* تحميل مفاتيح محددة بالاسم من النسخة (إعدادات مثلًا) — مفيش أي مفتاح تاني */
+    const only = String(arg('only-keys', '')).split(',').map((x) => x.trim()).filter(Boolean);
+    if (!only.length) { console.error('لازم --only-keys'); process.exit(1); }
+    const docK = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
+    for (const k of only) {
+      const raw = docK.keys[k];
+      if (!raw) { console.error('المفتاح مش موجود في النسخة:', k); process.exit(1); }
+      const val = raw && typeof raw === 'object' ? raw.v : raw;
+      await c.query('INSERT INTO kv (k, v) VALUES ($1, $2) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, updated_at = now()', [k, typeof val === 'string' ? val : JSON.stringify(val)]);
+      console.log('اتكتب مفتاح:', k, '·', String(typeof val === 'string' ? val : JSON.stringify(val)).length, 'بايت');
+    }
+    await c.query('UPDATE kvver SET v = (SELECT COALESCE(max(extract(epoch from updated_at) * 1000), 0)::bigint FROM kv) WHERE id = 1');
+  }
+
   if (todo.includes('account')) {
     /* نطاق الانتقال المتفق عليه: الجداول + حساب Kero بس، مستند فاضي (صفر أفراد/دفعات/حضور). */
     const doc0 = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
