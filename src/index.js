@@ -3696,6 +3696,26 @@ async function docRoute(p, req, env, sess, u) {
     if (!paid) rows = rows.map((r) => Object.assign({}, r, { pd: 0, rq: 0, p1: 0, p2: 0, p3: 0 }));
     return json({ season: doc.season, source: doc.source, rows, src: "kv-doc", at: doc.updated_at });
   }
+  /* D-113: نداء واحد للرئيسية — بيرجع نفس نتايج المسارات الأربعة من نفس الكود بالظبط
+     (بينادي نفس الراوتر)، فمفيش منطق مكرر ومفيش كاش ممكن يعرض رقم قديم. */
+  if (p === "/api/home") {
+    const sub = (path) => new Request(new URL(path, req.url).toString(), { method: "GET", headers: req.headers });
+    const parts = await Promise.all([
+      index_default.__fetch(sub("/api/counts"), env),
+      index_default.__fetch(sub("/api/summary"), env),
+      index_default.__fetch(sub("/api/alarms"), env),
+      index_default.__fetch(sub("/api/audit?limit=6"), env)
+    ]);
+    const grab = async (r) => {
+      try {
+        const j = await r.json();
+        if (r.ok) return j;
+        return { error: (j && j.error) || "failed", code: (j && j.code) || r.status };
+      } catch (e) { return { error: "failed", code: r.status }; }
+    };
+    const out = { counts: await grab(parts[0]), summary: await grab(parts[1]), alarms: await grab(parts[2]), audit: await grab(parts[3]), src: "kv-doc" };
+    return json(out);
+  }
   if (p === "/api/counts") {
     await loadStatusFlags(env);
     const doc = await dataDoc(env);

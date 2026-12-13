@@ -1216,19 +1216,22 @@
       if (++n > 8) clearInterval(t);
     }, 250);
 
+    /* نداء واحد بدل أربعة: /api/home بيرجع نفس الأربعة من نفس كود السيرفر */
     const jobs = [
-      get('/api/counts').then(function (r) { if (r.data) CACHE.counts = r.data; }),
-      get('/api/summary').then(function (r) {
-        if (r.data && r.data.totals) CACHE.summary = r.data;
-        if (r.denied) CACHE.summaryDenied = true;
-      }),
-      get('/api/alarms').then(function (r) {
-        if (r.data) CACHE.alarms = r.data;
-        if (r.denied || r.failed) CACHE.alarmsDenied = true;
-      }),
-      get('/api/audit?limit=6').then(function (r) {
-        if (r.data) CACHE.audit = r.data;
-        if (r.denied || r.failed) CACHE.auditDenied = true;
+      get('/api/home').then(function (r) {
+        const d = r.data;
+        if (!d) { CACHE.summaryDenied = CACHE.alarmsDenied = CACHE.auditDenied = true; return; }
+        const c = d.counts || {};
+        if (c && !c.error) CACHE.counts = c;
+        const sm = d.summary || {};
+        if (sm && sm.totals) CACHE.summary = sm;
+        if (sm && sm.error) CACHE.summaryDenied = true;
+        const al = d.alarms || {};
+        if (al && al.alarms) CACHE.alarms = al;
+        if (al && al.error) CACHE.alarmsDenied = true;
+        const au = d.audit || {};
+        if (au && au.rows) CACHE.audit = au;
+        if (au && au.error) CACHE.auditDenied = true;
       })
     ];
     Promise.all(jobs).then(function () {
