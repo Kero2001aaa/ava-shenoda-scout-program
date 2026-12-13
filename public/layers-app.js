@@ -11,6 +11,19 @@
   APP.me = APP.me || null;
   APP.queue = APP.queue || [];
 
+  /* بيانات المرجع العامة (القطاعات والمراحل) — نداء واحد لكل جلسة.
+     نفس النداء بيتكرر من أكتر من مكان (شريط الفلتر · شاشة الأفراد · كارت الموافقات)،
+     والنتيجة ثابتة في الجلسة، فمفيش داعي يتطلب كل مرة. لو النداء فشل بنفضي الكاش
+     عشان المحاولة الجاية تنزّل تاني (مش بنخفي الخطأ). */
+  window.sectorsPublicOnce = window.sectorsPublicOnce || function () {
+    if (!window.__sectorsPub) {
+      window.__sectorsPub = fetch('/api/sectors-public', { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .catch(function () { window.__sectorsPub = null; return { sectors: [], stagesBySector: {} }; });
+    }
+    return window.__sectorsPub;
+  };
+
   const esc = function (v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -193,7 +206,7 @@
   async function lookups() {
     if (APP.cache.lookups) return APP.cache.lookups;
     let d = { sectors: [], stagesBySector: {} };
-    try { d = await fetch('/api/sectors-public', { cache: 'no-store' }).then(function (r) { return r.json(); }); } catch (e) {}
+    try { d = await window.sectorsPublicOnce(); } catch (e) {}
     APP.cache.lookups = d || { sectors: [], stagesBySector: {} };
     return APP.cache.lookups;
   }
@@ -308,7 +321,7 @@
     if (cached && Date.now() - cached.at < 120000) { paintMembers(cached.data, cached.lk, root); }
     Promise.all([
       fetch('/api/members?' + qs, { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; }),
-      fetch('/api/sectors-public', { cache: 'no-store' }).then(function (r) { return r.json(); }).catch(function () { return null; })
+      window.sectorsPublicOnce().catch(function () { return null; })
     ]).then(function (res) {
       const data = res[0];
       const lk = res[1] || { sectors: [], stagesBySector: {} };
@@ -822,7 +835,7 @@
       if (!d || !d.approvers) return;
       try { stg = await fetch('/api/settings', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (x) { return (x && x.settings) || {}; }); } catch (e) { stg = {}; }
       let secs = [];
-      try { const p2 = await fetch('/api/sectors-public').then(function (r) { return r.json(); }); secs = (p2.sectors || []); } catch (e) { secs = []; }
+      try { const p2 = await window.sectorsPublicOnce(); secs = (p2.sectors || []); } catch (e) { secs = []; }
       const accs = d.accounts || [];
       const canEdit = d.can_edit !== false;
       const wrap = document.createElement('div');
