@@ -2010,6 +2010,24 @@ var feesRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
   const paysOf = (key, year) => f.pays.filter((x) => !x.voided && String(x.key) === String(key) && String(x.year) === String(year)).reduce((a, x) => a + Number(x.amount || 0), 0);
   if (req.method === "GET") {
     const years = Array.from(new Set(f.prices.map((x) => String(x.year)))).sort();
+    // سنة البرنامج: القايمة فوق معناها «سنين ليها سعر متسجل»، فقبل أول سعر بتفضل فاضية
+    // والشاشة تقرا «مفيش سنة» ومحدش يعرف يبدأ منين. لو مفيش سعر لسه، بناخد سنة البرنامج
+    // من الإعدادات مباشرة (من غير استعلام lk_year اللي بيرمي في وضع المستند)،
+    // وبعدها بس نرجع لدالة السنة الموجودة yearRowCached كخط أخير.
+    if (!years.length) {
+      let prog = "";
+      try {
+        const st = await kvJson(env, "settings", {});
+        const m = /(\d{4})/.exec(String((st && st.yearStart) || ""));
+        if (m) prog = m[1];
+      } catch (e) {}
+      if (!prog) {
+        const yr = await yearRowCached(env);
+        const m = /(\d{4})/.exec(String((yr && (yr.label || yr.starts)) || ""));
+        if (m) prog = m[1];
+      }
+      if (prog) years.push(prog);
+    }
     const qYear = String(u.searchParams.get("year") || (years.length ? years[years.length - 1] : ""));
     const counts = {};
     let noCat = 0, noPrice = 0;
