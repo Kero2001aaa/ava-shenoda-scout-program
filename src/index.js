@@ -2010,6 +2010,24 @@ var feesRoute = /* @__PURE__ */ __name(async (p, req, env, sess, u) => {
   const paysOf = (key, year) => f.pays.filter((x) => !x.voided && String(x.key) === String(key) && String(x.year) === String(year)).reduce((a, x) => a + Number(x.amount || 0), 0);
   if (req.method === "GET") {
     const years = Array.from(new Set(f.prices.map((x) => String(x.year)))).sort();
+    // سنة البرنامج: القايمة فوق معناها «سنين ليها سعر متسجل»، فقبل أول سعر بتفضل فاضية
+    // والشاشة تقرا «مفيش سنة» ومحدش يعرف يبدأ منين. لو مفيش سعر لسه، بناخد سنة البرنامج
+    // من الإعدادات مباشرة (من غير استعلام lk_year اللي بيرمي في وضع المستند)،
+    // وبعدها بس نرجع لدالة السنة الموجودة yearRowCached كخط أخير.
+    if (!years.length) {
+      let prog = "";
+      try {
+        const st = await kvJson(env, "settings", {});
+        const m = /(\d{4})/.exec(String((st && st.yearStart) || ""));
+        if (m) prog = m[1];
+      } catch (e) {}
+      if (!prog) {
+        const yr = await yearRowCached(env);
+        const m = /(\d{4})/.exec(String((yr && (yr.label || yr.starts)) || ""));
+        if (m) prog = m[1];
+      }
+      if (prog) years.push(prog);
+    }
     const qYear = String(u.searchParams.get("year") || (years.length ? years[years.length - 1] : ""));
     const counts = {};
     let noCat = 0, noPrice = 0;
@@ -7305,12 +7323,20 @@ if (p === "/api/master-pass" && req.method === "POST") {
         /* ٨.٢.١: فحص صحة أوسع — القاعدة والمخزن وآخر نسخة احتياطية، وحالة واحدة مفهومة */
         let dbOk = false;
         let kvOk = false;
+        let writeOk = false;
         let backupAgeH = null;
         let bcount = 0;
-        try {
-          const rH = await env.DB.prepare("SELECT COUNT(*) AS n FROM members").first();
-          dbOk = !!rH;
-        } catch (e) { dbOk = false; }
+        /* الفحص بيقيس المخزن اللي البرنامج شغال عليه فعلاً:
+           وضع الجداول = جدول members · وضع المستند = المستند نفسه.
+           الفحص القديم كان بيطلب جدول members في الحالتين، فكان بيرجع down على وضع kv. */
+        if (hTbl) {
+          try {
+            const rH = await env.DB.prepare("SELECT COUNT(*) AS n FROM members").first();
+            dbOk = !!rH;
+          } catch (e) { dbOk = false; }
+        } else {
+          dbOk = !!(hDoc && Array.isArray(hDoc.members));
+        }
         try {
           const rawH = await env.SCOUT_KV.get("backups");
           kvOk = true;
@@ -7319,13 +7345,22 @@ if (p === "/api/master-pass" && req.method === "POST") {
           const lastH = blH.length ? blH[blH.length - 1] : null;
           if (lastH && lastH.ts) backupAgeH = Math.round((Date.now() - new Date(lastH.ts).getTime()) / 36e5);
         } catch (e) { kvOk = false; }
+        /* قراءة وكتابة حقيقية على المخزن — مفتاح واحد بيتكتب فوق نفسه */
+        try {
+          const pingH = "ok:" + Date.now();
+          await env.SCOUT_KV.put("health:ping", pingH);
+          const backH = await env.SCOUT_KV.get("health:ping");
+          writeOk = backH === pingH;
+        } catch (e) { writeOk = false; }
         const backupOk = backupAgeH != null && backupAgeH <= 36;
-        const status = !dbOk || !kvOk ? "down" : backupOk && hDoc ? "ok" : "degraded";
+        const status = !dbOk || !kvOk || !writeOk ? "down" : backupOk && hDoc ? "ok" : "degraded";
         return json({
           ok: !!hDoc,
           status,
           db: dbOk,
           kv: kvOk,
+          write: writeOk,
+          store: hTbl ? "tables" : "kv",
           backup_age_hours: backupAgeH,
           backups: bcount,
           backup_ok: backupOk,

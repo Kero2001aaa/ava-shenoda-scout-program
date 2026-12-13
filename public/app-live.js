@@ -4874,7 +4874,9 @@ window.BIRTH = (function () {
       '<input id="feYear" class="inp" style="max-width:140px" placeholder="السنة" value="' + esc(FE.year) + '">' +
       '<button class="btn" id="feYearGo">اعرض</button>' +
       FE.years.map((y) => '<button class="chip' + (y === FE.year ? ' on' : '') + '" data-y="' + esc(y) + '">' + esc(y) + '</button>').join('') +
-      '</div></div>';
+      '</div>' +
+      (!FE.year ? '<div class="muted" style="font-size:12px;margin-top:8px">اكتب السنة (مثلاً ٢٠٢٦) واضغط «اعرض» الأول، وبعدها حدّد السعر.</div>' : '') +
+      '</div>';
   }
 
   function addCard() {
